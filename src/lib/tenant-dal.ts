@@ -1,0 +1,1567 @@
+import crypto from 'node:crypto';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  like,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
+import { db } from '../db';
+import {
+  announcements,
+  auditLogs,
+  banners,
+  bans,
+  gifts,
+  giftTransactions,
+  memberAlerts,
+  memberIgnores,
+  memberLikes,
+  messages,
+  privateMessages,
+  roomMics,
+  rooms,
+  tenantMedia,
+  tenantMembers,
+  tenantRanks,
+  tenants,
+  tenantSessions,
+  tenantSettings,
+  watchLogs,
+  wordFilters,
+} from '../db/schema';
+import { normalizeArabicIdentifier, normalizeArabicText } from './arabic';
+
+export class DalError extends Error {
+  constructor(
+    public readonly code:
+      | 'INVALID_SLUG'
+      | 'INVALID_TENANT_ID'
+      | 'TENANT_NOT_FOUND'
+      | 'TENANT_SUSPENDED'
+      | 'NOT_FOUND'
+      | 'CONFLICT'
+      | 'FORBIDDEN',
+    public readonly status: 400 | 403 | 404 | 409,
+    message: string,
+    public readonly details?: unknown
+  ) {
+    super(message);
+    this.name = 'DalError';
+  }
+}
+
+export interface ResolvedTenant {
+  id: number;
+  slug: string;
+  name: string;
+  status: 'active' | 'suspended' | 'archived';
+  ownerUserId: number;
+  plan: string;
+  maxRooms: number;
+  maxOnline: number;
+  maxStorageMb: number;
+  logoMediaId: string | null;
+  createdAt: Date;
+}
+
+const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,62}$/;
+
+export function normalizeSlug(raw: string): string {
+  const normalized = raw.trim().toLowerCase();
+  if (!SLUG_REGEX.test(normalized)) {
+    throw new DalError('INVALID_SLUG', 400, 'معرف الشات غير صالح');
+  }
+  return normalized;
+}
+
+export async function resolveTenantBySlug(
+  slug: string,
+  opts?: { includeSuspended?: boolean }
+): Promise<ResolvedTenant | null> {
+  const normalized = slug.trim().toLowerCase();
+  if (!SLUG_REGEX.test(normalized)) {
+    return null;
+  }
+
+  const [row] = await db
+    .select()
+    .from(tenants)
+    .where(eq(tenants.slug, normalized))
+    .limit(1);
+
+  if (!row) {
+    return null;
+  }
+
+  if (row.status === 'archived') {
+    return null;
+  }
+
+  if (row.status !== 'active' && !opts?.includeSuspended) {
+    return null;
+  }
+
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    status: row.status,
+    ownerUserId: row.ownerUserId,
+    plan: row.plan,
+    maxRooms: row.maxRooms,
+    maxOnline: row.maxOnline,
+    maxStorageMb: row.maxStorageMb,
+    logoMediaId: row.logoMediaId,
+    createdAt: row.createdAt,
+  };
+}
+
+export async function requireActiveTenantBySlug(
+  slug: string
+): Promise<ResolvedTenant> {
+  normalizeSlug(slug);
+  const resolved = await resolveTenantBySlug(slug, { includeSuspended: true });
+  if (!resolved) {
+    throw new DalError('TENANT_NOT_FOUND', 404, 'الشات المطلوب غير موجود');
+  }
+  if (resolved.status === 'suspended') {
+    throw new DalError('TENANT_SUSPENDED', 403, 'هذا الشات موقوف مؤقتاً من الإدارة');
+  }
+  return resolved;
+}
+
+export type ActiveBanMatch = {
+  ban: typeof bans.$inferSelect;
+  matchedBy: 'memberId' | 'ipHash' | 'deviceFingerprint' | 'nickname' | 'username';
+};
+
+export function createTenantScope(tenantId: number) {
+  if (!Number.isSafeInteger(tenantId) || tenantId <= 0) {
+    throw new DalError('INVALID_TENANT_ID', 400, 'معرف المستأجر غير صالح');
+  }
+
+  const tid = tenantId;
+
+  return {
+    tenantId: tid,
+
+    // ========================
+    // Tenant & Settings
+    // ========================
+    async getTenant() {
+      const [row] = await db.select().from(tenants).where(eq(tenants.id, tid)).limit(1);
+      return row ?? null;
+    },
+
+    async getSettings() {
+      const [row] = await db
+        .select()
+        .from(tenantSettings)
+        .where(eq(tenantSettings.tenantId, tid))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async updateSettings(
+      patch: Partial<
+        Omit<typeof tenantSettings.$inferInsert, 'id' | 'tenantId' | 'updatedAt'>
+      >
+    ) {
+      await db
+        .update(tenantSettings)
+        .set({ ...patch, updatedAt: new Date() })
+        .where(eq(tenantSettings.tenantId, tid));
+      return this.getSettings();
+    },
+
+    // ========================
+    // Ranks
+    // ========================
+    async listRanks() {
+      return db
+        .select()
+        .from(tenantRanks)
+        .where(eq(tenantRanks.tenantId, tid))
+        .orderBy(desc(tenantRanks.weight));
+    },
+
+    async getRankById(rankId: number) {
+      const [row] = await db
+        .select()
+        .from(tenantRanks)
+        .where(and(eq(tenantRanks.tenantId, tid), eq(tenantRanks.id, rankId)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async getRankByKey(keyName: string) {
+      const [row] = await db
+        .select()
+        .from(tenantRanks)
+        .where(and(eq(tenantRanks.tenantId, tid), eq(tenantRanks.keyName, keyName)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async upsertRank(input: {
+      id?: number;
+      keyName: string;
+      nameAr: string;
+      weight: number;
+      color: string;
+      badgeIcon: string;
+      permissionsMask: string;
+      permissionsJson?: string[] | null;
+      isSystem?: boolean;
+    }) {
+      const now = new Date();
+      if (input.id) {
+        await db
+          .update(tenantRanks)
+          .set({
+            nameAr: input.nameAr,
+            weight: input.weight,
+            color: input.color,
+            badgeIcon: input.badgeIcon,
+            permissionsMask: input.permissionsMask,
+            permissionsJson: input.permissionsJson ?? null,
+          })
+          .where(and(eq(tenantRanks.tenantId, tid), eq(tenantRanks.id, input.id)));
+        return this.getRankById(input.id);
+      }
+
+      const existing = await this.getRankByKey(input.keyName);
+      if (existing) {
+        await db
+          .update(tenantRanks)
+          .set({
+            nameAr: input.nameAr,
+            weight: input.weight,
+            color: input.color,
+            badgeIcon: input.badgeIcon,
+            permissionsMask: input.permissionsMask,
+            permissionsJson: input.permissionsJson ?? null,
+          })
+          .where(and(eq(tenantRanks.tenantId, tid), eq(tenantRanks.id, existing.id)));
+        return this.getRankById(existing.id);
+      }
+
+      const [res] = await db.insert(tenantRanks).values({
+        tenantId: tid,
+        keyName: input.keyName.trim().toLowerCase(),
+        nameAr: input.nameAr,
+        weight: input.weight,
+        color: input.color,
+        badgeIcon: input.badgeIcon,
+        permissionsMask: input.permissionsMask,
+        permissionsJson: input.permissionsJson ?? null,
+        isSystem: input.isSystem ?? false,
+        createdAt: now,
+      });
+      return this.getRankById(Number(res.insertId));
+    },
+
+    async deleteRank(rankId: number): Promise<boolean> {
+      const rank = await this.getRankById(rankId);
+      if (!rank) return false;
+      if (
+        rank.isSystem ||
+        rank.keyName === 'owner' ||
+        rank.keyName === 'member' ||
+        rank.keyName === 'visitor'
+      ) {
+        throw new DalError('FORBIDDEN', 403, 'لا يمكن حذف الرتب الأساسية للنظام');
+      }
+      await db
+        .update(tenantMembers)
+        .set({ rankId: null, rankExpiresAt: null })
+        .where(and(eq(tenantMembers.tenantId, tid), eq(tenantMembers.rankId, rankId)));
+      const [res] = await db
+        .delete(tenantRanks)
+        .where(and(eq(tenantRanks.tenantId, tid), eq(tenantRanks.id, rankId)));
+      return res.affectedRows > 0;
+    },
+
+    // ========================
+    // Members
+    // ========================
+    async getMemberById(memberId: number) {
+      const [row] = await db
+        .select()
+        .from(tenantMembers)
+        .where(and(eq(tenantMembers.tenantId, tid), eq(tenantMembers.id, memberId)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async getMemberByUsername(username: string) {
+      const norm = username.trim().toLowerCase();
+      if (!norm) return null;
+      const [row] = await db
+        .select()
+        .from(tenantMembers)
+        .where(
+          and(
+            eq(tenantMembers.tenantId, tid),
+            eq(tenantMembers.usernameNormalized, norm)
+          )
+        )
+        .limit(1);
+      return row ?? null;
+    },
+
+    async getMemberByPlatformUserId(platformUserId: number) {
+      const [row] = await db
+        .select()
+        .from(tenantMembers)
+        .where(
+          and(
+            eq(tenantMembers.tenantId, tid),
+            eq(tenantMembers.platformUserId, platformUserId)
+          )
+        )
+        .limit(1);
+      return row ?? null;
+    },
+
+    async listMembers(filter?: {
+      search?: string;
+      onlyGuests?: boolean;
+      onlyRegistered?: boolean;
+      limit?: number;
+    }) {
+      const conditions: SQL[] = [eq(tenantMembers.tenantId, tid)];
+      if (filter?.onlyGuests) conditions.push(eq(tenantMembers.isGuest, true));
+      if (filter?.onlyRegistered) conditions.push(eq(tenantMembers.isGuest, false));
+      if (filter?.search && filter.search.trim().length > 0) {
+        const q = `%${filter.search.trim()}%`;
+        const searchCond = or(
+          like(tenantMembers.username, q),
+          like(tenantMembers.nickname, q)
+        );
+        if (searchCond) conditions.push(searchCond);
+      }
+      return db
+        .select()
+        .from(tenantMembers)
+        .where(and(...conditions))
+        .orderBy(desc(tenantMembers.likesCount), asc(tenantMembers.id))
+        .limit(filter?.limit ?? 200);
+    },
+
+    async listOnlineMembers(opts?: {
+      includeStealth?: boolean;
+      roomId?: number;
+      search?: string;
+      limit?: number;
+      windowMs?: number;
+    }) {
+      const includeStealth = opts?.includeStealth ?? false;
+      const cutoff = new Date(Date.now() - (opts?.windowMs ?? 45_000));
+      const conditions: SQL[] = [
+        eq(tenantMembers.tenantId, tid),
+        eq(tenantMembers.isActive, true),
+        gte(tenantMembers.lastSeenAt, cutoff),
+      ];
+      if (!includeStealth) {
+        conditions.push(eq(tenantMembers.isStealth, false));
+      }
+      if (opts?.roomId !== undefined) {
+        conditions.push(eq(tenantMembers.currentRoomId, opts.roomId));
+      }
+      if (opts?.search && opts.search.trim().length > 0) {
+        const q = `%${opts.search.trim()}%`;
+        const s = or(like(tenantMembers.nickname, q), like(tenantMembers.username, q));
+        if (s) conditions.push(s);
+      }
+
+      return db
+        .select()
+        .from(tenantMembers)
+        .where(and(...conditions))
+        .orderBy(desc(tenantMembers.isFeaturedVip), desc(tenantMembers.likesCount))
+        .limit(opts?.limit ?? 200);
+    },
+
+    async createMember(input: {
+      platformUserId?: number | null;
+      username: string;
+      nickname: string;
+      decoratedNick?: string | null;
+      passwordHash?: string | null;
+      isGuest?: boolean;
+      rankId?: number | null;
+      nickColor?: string;
+      msgColor?: string;
+      country?: string;
+      currentRoomId?: number | null;
+      lastIpHash?: string | null;
+      deviceFingerprint?: string | null;
+      isStealth?: boolean;
+    }) {
+      const now = new Date();
+      const usernameNorm = input.username.trim().toLowerCase();
+      const nicknameNorm = normalizeArabicIdentifier(input.nickname);
+
+      const [res] = await db.insert(tenantMembers).values({
+        tenantId: tid,
+        platformUserId: input.platformUserId ?? null,
+        username: usernameNorm,
+        usernameNormalized: usernameNorm,
+        nickname: input.nickname.trim(),
+        nicknameNormalized: nicknameNorm,
+        decoratedNick: input.decoratedNick ?? input.nickname.trim(),
+        passwordHash: input.passwordHash ?? null,
+        isGuest: input.isGuest ?? false,
+        isActive: true,
+        rankId: input.rankId ?? null,
+        nickColor: input.nickColor ?? '#ffffff',
+        msgColor: input.msgColor ?? '#e2e8f0',
+        country: input.country ?? 'SA',
+        currentRoomId: input.currentRoomId ?? null,
+        lastIpHash: input.lastIpHash ?? null,
+        deviceFingerprint: input.deviceFingerprint ?? null,
+        isStealth: input.isStealth ?? false,
+        previousNicksJson: [input.nickname.trim()],
+        lastSeenAt: now,
+        createdAt: now,
+      });
+
+      return this.getMemberById(Number(res.insertId));
+    },
+
+    async updateMember(
+      memberId: number,
+      patch: Partial<Omit<typeof tenantMembers.$inferInsert, 'id' | 'tenantId'>>
+    ) {
+      const normalizedPatch: Record<string, unknown> = { ...patch };
+      if (typeof patch.username === 'string') {
+        normalizedPatch.username = patch.username.trim().toLowerCase();
+        normalizedPatch.usernameNormalized = patch.username.trim().toLowerCase();
+      }
+      if (typeof patch.nickname === 'string') {
+        normalizedPatch.nickname = patch.nickname.trim();
+        normalizedPatch.nicknameNormalized = normalizeArabicIdentifier(patch.nickname);
+      }
+
+      await db
+        .update(tenantMembers)
+        .set(normalizedPatch)
+        .where(and(eq(tenantMembers.tenantId, tid), eq(tenantMembers.id, memberId)));
+
+      return this.getMemberById(memberId);
+    },
+
+    async touchPresence(memberId: number, sessionId?: string, roomId?: number | null) {
+      const now = new Date();
+      const memberPatch: Record<string, unknown> = { lastSeenAt: now };
+      if (roomId !== undefined) {
+        memberPatch.currentRoomId = roomId;
+      }
+      await db
+        .update(tenantMembers)
+        .set(memberPatch)
+        .where(and(eq(tenantMembers.tenantId, tid), eq(tenantMembers.id, memberId)));
+
+      if (sessionId) {
+        await db
+          .update(tenantSessions)
+          .set({ lastActiveAt: now })
+          .where(
+            and(
+              eq(tenantSessions.tenantId, tid),
+              eq(tenantSessions.id, sessionId),
+              eq(tenantSessions.isRevoked, false)
+            )
+          );
+      }
+    },
+
+    // ========================
+    // Sessions & Aliases
+    // ========================
+    async createSession(input: {
+      id?: string;
+      memberId: number;
+      platformUserId?: number | null;
+      nicknameSnapshot: string;
+      ipHash?: string | null;
+      deviceFingerprint?: string | null;
+      userAgent?: string | null;
+      isStealth?: boolean;
+      expiresAt: Date;
+    }) {
+      const now = new Date();
+      const id = input.id ?? crypto.randomUUID();
+      await db.insert(tenantSessions).values({
+        id,
+        tenantId: tid,
+        memberId: input.memberId,
+        platformUserId: input.platformUserId ?? null,
+        nicknameSnapshot: input.nicknameSnapshot,
+        ipHash: input.ipHash ?? null,
+        deviceFingerprint: input.deviceFingerprint ?? null,
+        userAgent: input.userAgent ? input.userAgent.slice(0, 255) : null,
+        isStealth: input.isStealth ?? false,
+        isRevoked: false,
+        expiresAt: input.expiresAt,
+        lastActiveAt: now,
+        createdAt: now,
+      });
+      return this.getActiveSession(id);
+    },
+
+    async getActiveSession(sessionId: string) {
+      const now = new Date();
+      const [row] = await db
+        .select()
+        .from(tenantSessions)
+        .where(
+          and(
+            eq(tenantSessions.tenantId, tid),
+            eq(tenantSessions.id, sessionId),
+            eq(tenantSessions.isRevoked, false),
+            gt(tenantSessions.expiresAt, now)
+          )
+        )
+        .limit(1);
+      return row ?? null;
+    },
+
+    async revokeSession(sessionId: string): Promise<boolean> {
+      const [res] = await db
+        .update(tenantSessions)
+        .set({ isRevoked: true })
+        .where(and(eq(tenantSessions.tenantId, tid), eq(tenantSessions.id, sessionId)));
+      return res.affectedRows > 0;
+    },
+
+    async revokeAllMemberSessions(memberId: number): Promise<number> {
+      const [res] = await db
+        .update(tenantSessions)
+        .set({ isRevoked: true })
+        .where(
+          and(eq(tenantSessions.tenantId, tid), eq(tenantSessions.memberId, memberId))
+        );
+      return res.affectedRows;
+    },
+
+    async revealAliases(query: {
+      memberId?: number;
+      ipHash?: string | null;
+      deviceFingerprint?: string | null;
+    }) {
+      const sessionConds: SQL[] = [];
+      const memberConds: SQL[] = [];
+
+      if (query.memberId) {
+        sessionConds.push(eq(tenantSessions.memberId, query.memberId));
+        memberConds.push(eq(tenantMembers.id, query.memberId));
+      }
+      if (query.ipHash && query.ipHash.trim()) {
+        sessionConds.push(eq(tenantSessions.ipHash, query.ipHash.trim()));
+        memberConds.push(eq(tenantMembers.lastIpHash, query.ipHash.trim()));
+      }
+      if (query.deviceFingerprint && query.deviceFingerprint.trim()) {
+        sessionConds.push(
+          eq(tenantSessions.deviceFingerprint, query.deviceFingerprint.trim())
+        );
+        memberConds.push(
+          eq(tenantMembers.deviceFingerprint, query.deviceFingerprint.trim())
+        );
+      }
+
+      if (sessionConds.length === 0) {
+        return [];
+      }
+
+      const sessRows = await db
+        .select({ nickname: tenantSessions.nicknameSnapshot })
+        .from(tenantSessions)
+        .where(and(eq(tenantSessions.tenantId, tid), or(...sessionConds)));
+
+      const memRows = await db
+        .select({
+          nickname: tenantMembers.nickname,
+          previousNicksJson: tenantMembers.previousNicksJson,
+        })
+        .from(tenantMembers)
+        .where(and(eq(tenantMembers.tenantId, tid), or(...memberConds)));
+
+      const aliases = new Set<string>();
+      for (const s of sessRows) {
+        if (s.nickname) aliases.add(s.nickname);
+      }
+      for (const m of memRows) {
+        if (m.nickname) aliases.add(m.nickname);
+        if (Array.isArray(m.previousNicksJson)) {
+          for (const prev of m.previousNicksJson) {
+            if (typeof prev === 'string' && prev.trim()) aliases.add(prev);
+          }
+        }
+      }
+      return Array.from(aliases);
+    },
+
+    // ========================
+    // Bans
+    // ========================
+    async checkActiveBan(query: {
+      memberId?: number | null;
+      ipHash?: string | null;
+      deviceFingerprint?: string | null;
+      nickname?: string | null;
+      username?: string | null;
+    }): Promise<ActiveBanMatch | null> {
+      const orConds: SQL[] = [];
+      const nickNorm =
+        query.nickname && query.nickname.trim()
+          ? normalizeArabicIdentifier(query.nickname)
+          : '';
+      const userNorm =
+        query.username && query.username.trim()
+          ? query.username.trim().toLowerCase()
+          : '';
+      const ipHash = query.ipHash?.trim() ?? '';
+      const fp = query.deviceFingerprint?.trim() ?? '';
+
+      if (query.memberId && query.memberId > 0) {
+        orConds.push(eq(bans.targetMemberId, query.memberId));
+      }
+      if (ipHash) {
+        orConds.push(eq(bans.banIpHash, ipHash));
+      }
+      if (fp) {
+        orConds.push(eq(bans.banFingerprint, fp));
+      }
+      if (nickNorm) {
+        orConds.push(eq(bans.targetNicknameNormalized, nickNorm));
+      }
+      if (userNorm) {
+        orConds.push(eq(bans.targetUsernameNormalized, userNorm));
+      }
+
+      if (orConds.length === 0) {
+        return null;
+      }
+
+      const now = new Date();
+      const [ban] = await db
+        .select()
+        .from(bans)
+        .where(
+          and(
+            eq(bans.tenantId, tid),
+            eq(bans.isActive, true),
+            ne(bans.banType, 'room_kick'),
+            or(isNull(bans.expiresAt), gt(bans.expiresAt, now)),
+            or(...orConds)
+          )
+        )
+        .orderBy(desc(bans.id))
+        .limit(1);
+
+      if (!ban) return null;
+
+      let matchedBy: ActiveBanMatch['matchedBy'] = 'memberId';
+      if (query.memberId && ban.targetMemberId === query.memberId) {
+        matchedBy = 'memberId';
+      } else if (ipHash && ban.banIpHash === ipHash) {
+        matchedBy = 'ipHash';
+      } else if (fp && ban.banFingerprint === fp) {
+        matchedBy = 'deviceFingerprint';
+      } else if (nickNorm && ban.targetNicknameNormalized === nickNorm) {
+        matchedBy = 'nickname';
+      } else if (userNorm && ban.targetUsernameNormalized === userNorm) {
+        matchedBy = 'username';
+      }
+
+      return { ban, matchedBy };
+    },
+
+    async createBan(input: {
+      targetMemberId?: number | null;
+      targetUsername?: string | null;
+      targetNickname?: string | null;
+      banIpHash?: string | null;
+      banFingerprint?: string | null;
+      banType: 'account' | 'ip' | 'device' | 'combined' | 'room_kick';
+      roomId?: number | null;
+      reason?: string | null;
+      issuedByMemberId?: number | null;
+      issuedByPlatformUserId?: number | null;
+      expiresAt?: Date | null;
+    }) {
+      const now = new Date();
+      const [res] = await db.insert(bans).values({
+        tenantId: tid,
+        targetMemberId: input.targetMemberId ?? null,
+        targetUsernameNormalized: input.targetUsername
+          ? input.targetUsername.trim().toLowerCase()
+          : null,
+        targetNicknameNormalized: input.targetNickname
+          ? normalizeArabicIdentifier(input.targetNickname)
+          : null,
+        banIpHash: input.banIpHash?.trim() || null,
+        banFingerprint: input.banFingerprint?.trim() || null,
+        banType: input.banType,
+        roomId: input.roomId ?? null,
+        reason: input.reason ?? 'مخالفة قوانين الشات',
+        issuedByMemberId: input.issuedByMemberId ?? null,
+        issuedByPlatformUserId: input.issuedByPlatformUserId ?? null,
+        expiresAt: input.expiresAt ?? null,
+        isActive: true,
+        createdAt: now,
+      });
+
+      const [created] = await db
+        .select()
+        .from(bans)
+        .where(and(eq(bans.tenantId, tid), eq(bans.id, Number(res.insertId))))
+        .limit(1);
+      return created;
+    },
+
+    async revokeBan(banId: number, liftedByMemberId?: number | null): Promise<boolean> {
+      const [res] = await db
+        .update(bans)
+        .set({
+          isActive: false,
+          liftedAt: new Date(),
+          liftedByMemberId: liftedByMemberId ?? null,
+        })
+        .where(and(eq(bans.tenantId, tid), eq(bans.id, banId)));
+      return res.affectedRows > 0;
+    },
+
+    async listActiveBans() {
+      const now = new Date();
+      return db
+        .select()
+        .from(bans)
+        .where(
+          and(
+            eq(bans.tenantId, tid),
+            eq(bans.isActive, true),
+            or(isNull(bans.expiresAt), gt(bans.expiresAt, now))
+          )
+        )
+        .orderBy(desc(bans.id));
+    },
+
+    // ========================
+    // Rooms & Mics
+    // ========================
+    async listRooms() {
+      return db
+        .select()
+        .from(rooms)
+        .where(eq(rooms.tenantId, tid))
+        .orderBy(desc(rooms.isDefault), asc(rooms.id));
+    },
+
+    async getRoomById(roomId: number) {
+      const [row] = await db
+        .select()
+        .from(rooms)
+        .where(and(eq(rooms.tenantId, tid), eq(rooms.id, roomId)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async createRoom(input: {
+      name: string;
+      description?: string | null;
+      welcomeMessage?: string | null;
+      passwordHash?: string | null;
+      isPasswordProtected?: boolean;
+      minLikes?: number;
+      maxUsers?: number;
+      voiceEnabled?: boolean;
+      micMinLikes?: number;
+      isTemporary?: boolean;
+      isDefault?: boolean;
+      color?: string;
+      createdByMemberId?: number | null;
+    }) {
+      const now = new Date();
+      const [res] = await db.insert(rooms).values({
+        tenantId: tid,
+        name: input.name.trim(),
+        description: input.description ?? null,
+        welcomeMessage: input.welcomeMessage ?? null,
+        passwordHash: input.passwordHash ?? null,
+        isPasswordProtected: input.isPasswordProtected ?? false,
+        minLikes: input.minLikes ?? 0,
+        maxUsers: input.maxUsers ?? 50,
+        voiceEnabled: input.voiceEnabled ?? true,
+        micMinLikes: input.micMinLikes ?? 0,
+        isTemporary: input.isTemporary ?? false,
+        isFrozen: false,
+        isDefault: input.isDefault ?? false,
+        color: input.color ?? '#d97706',
+        createdByMemberId: input.createdByMemberId ?? null,
+        lastActivityAt: now,
+        createdAt: now,
+      });
+
+      const roomId = Number(res.insertId);
+      for (let slot = 0; slot < 5; slot++) {
+        await db.insert(roomMics).values({
+          tenantId: tid,
+          roomId,
+          slotIndex: slot,
+          holderMemberId: null,
+          isMutedByMod: false,
+          isSpeaking: false,
+          updatedAt: now,
+        });
+      }
+
+      return this.getRoomById(roomId);
+    },
+
+    async updateRoom(
+      roomId: number,
+      patch: Partial<Omit<typeof rooms.$inferInsert, 'id' | 'tenantId'>>
+    ) {
+      await db
+        .update(rooms)
+        .set(patch)
+        .where(and(eq(rooms.tenantId, tid), eq(rooms.id, roomId)));
+      return this.getRoomById(roomId);
+    },
+
+    async deleteRoom(roomId: number): Promise<boolean> {
+      const room = await this.getRoomById(roomId);
+      if (!room || room.isDefault) return false;
+      await db
+        .delete(roomMics)
+        .where(and(eq(roomMics.tenantId, tid), eq(roomMics.roomId, roomId)));
+      const [res] = await db
+        .delete(rooms)
+        .where(and(eq(rooms.tenantId, tid), eq(rooms.id, roomId)));
+      return res.affectedRows > 0;
+    },
+
+    async cleanupEmptyTempRooms(): Promise<number> {
+      const graceCutoff = new Date(Date.now() - 60_000);
+      const tempRooms = await db
+        .select()
+        .from(rooms)
+        .where(
+          and(
+            eq(rooms.tenantId, tid),
+            eq(rooms.isTemporary, true),
+            eq(rooms.isDefault, false)
+          )
+        );
+
+      if (tempRooms.length === 0) return 0;
+
+      const onlineCutoff = new Date(Date.now() - 45_000);
+      const activeMembers = await db
+        .select({ currentRoomId: tenantMembers.currentRoomId })
+        .from(tenantMembers)
+        .where(
+          and(
+            eq(tenantMembers.tenantId, tid),
+            gte(tenantMembers.lastSeenAt, onlineCutoff)
+          )
+        );
+
+      const occupiedRoomIds = new Set(
+        activeMembers.map((m) => m.currentRoomId).filter((id): id is number => id !== null)
+      );
+
+      const toDelete = tempRooms
+        .filter((r) => !occupiedRoomIds.has(r.id) && r.lastActivityAt < graceCutoff)
+        .map((r) => r.id);
+
+      if (toDelete.length === 0) return 0;
+
+      await db
+        .delete(roomMics)
+        .where(and(eq(roomMics.tenantId, tid), inArray(roomMics.roomId, toDelete)));
+      const [res] = await db
+        .delete(rooms)
+        .where(and(eq(rooms.tenantId, tid), inArray(rooms.id, toDelete)));
+      return res.affectedRows;
+    },
+
+    async listRoomMics(roomId: number) {
+      return db
+        .select()
+        .from(roomMics)
+        .where(and(eq(roomMics.tenantId, tid), eq(roomMics.roomId, roomId)))
+        .orderBy(asc(roomMics.slotIndex));
+    },
+
+    async setRoomMic(
+      roomId: number,
+      slotIndex: number,
+      patch: {
+        holderMemberId?: number | null;
+        isMutedByMod?: boolean;
+        isSpeaking?: boolean;
+      }
+    ) {
+      await db
+        .update(roomMics)
+        .set({ ...patch, updatedAt: new Date() })
+        .where(
+          and(
+            eq(roomMics.tenantId, tid),
+            eq(roomMics.roomId, roomId),
+            eq(roomMics.slotIndex, slotIndex)
+          )
+        );
+      return this.listRoomMics(roomId);
+    },
+
+    // ========================
+    // Messages & PM
+    // ========================
+    async listMessagesAfter(roomId: number, afterId = 0, limit = 50) {
+      return db
+        .select()
+        .from(messages)
+        .where(
+          and(
+            eq(messages.tenantId, tid),
+            eq(messages.roomId, roomId),
+            eq(messages.isDeleted, false),
+            gt(messages.id, afterId)
+          )
+        )
+        .orderBy(asc(messages.id))
+        .limit(limit);
+    },
+
+    async insertMessage(input: {
+      roomId: number;
+      senderMemberId: number;
+      senderNickSnapshot: string;
+      senderRankSnapshot?: string | null;
+      senderColorSnapshot?: string | null;
+      platformBadge?: string | null;
+      kind?: 'text' | 'image' | 'system' | 'gift' | 'quiz' | 'poll' | 'announcement';
+      content: string;
+      mediaId?: string | null;
+      replyToMessageId?: number | null;
+      mentionsJson?: string[] | null;
+    }) {
+      const now = new Date();
+      const [res] = await db.insert(messages).values({
+        tenantId: tid,
+        roomId: input.roomId,
+        senderMemberId: input.senderMemberId,
+        senderNickSnapshot: input.senderNickSnapshot,
+        senderRankSnapshot: input.senderRankSnapshot ?? null,
+        senderColorSnapshot: input.senderColorSnapshot ?? null,
+        platformBadge: input.platformBadge ?? null,
+        kind: input.kind ?? 'text',
+        content: input.content,
+        mediaId: input.mediaId ?? null,
+        replyToMessageId: input.replyToMessageId ?? null,
+        mentionsJson: input.mentionsJson ?? null,
+        isDeleted: false,
+        createdAt: now,
+      });
+
+      const [row] = await db
+        .select()
+        .from(messages)
+        .where(and(eq(messages.tenantId, tid), eq(messages.id, Number(res.insertId))))
+        .limit(1);
+      return row;
+    },
+
+    async softDeleteMessage(messageId: number, actorMemberId: number): Promise<boolean> {
+      const [res] = await db
+        .update(messages)
+        .set({ isDeleted: true, deletedByMemberId: actorMemberId })
+        .where(and(eq(messages.tenantId, tid), eq(messages.id, messageId)));
+      return res.affectedRows > 0;
+    },
+
+    async deleteMemberMessages(
+      targetMemberId: number,
+      actorMemberId: number,
+      roomId?: number
+    ): Promise<number> {
+      const conds: SQL[] = [
+        eq(messages.tenantId, tid),
+        eq(messages.senderMemberId, targetMemberId),
+      ];
+      if (roomId !== undefined) conds.push(eq(messages.roomId, roomId));
+      const [res] = await db
+        .update(messages)
+        .set({ isDeleted: true, deletedByMemberId: actorMemberId })
+        .where(and(...conds));
+      return res.affectedRows;
+    },
+
+    async listPrivateMessagesAfter(memberId: number, afterId = 0, limit = 50) {
+      return db
+        .select()
+        .from(privateMessages)
+        .where(
+          and(
+            eq(privateMessages.tenantId, tid),
+            eq(privateMessages.isDeleted, false),
+            gt(privateMessages.id, afterId),
+            or(
+              eq(privateMessages.toMemberId, memberId),
+              eq(privateMessages.fromMemberId, memberId)
+            )
+          )
+        )
+        .orderBy(asc(privateMessages.id))
+        .limit(limit);
+    },
+
+    async insertPrivateMessage(input: {
+      fromMemberId: number;
+      toMemberId: number;
+      kind?: 'text' | 'image' | 'gift' | 'warning';
+      content: string;
+      mediaId?: string | null;
+      isForcedOverride?: boolean;
+    }) {
+      const now = new Date();
+      const [res] = await db.insert(privateMessages).values({
+        tenantId: tid,
+        fromMemberId: input.fromMemberId,
+        toMemberId: input.toMemberId,
+        kind: input.kind ?? 'text',
+        content: input.content,
+        mediaId: input.mediaId ?? null,
+        isForcedOverride: input.isForcedOverride ?? false,
+        isRead: false,
+        isDeleted: false,
+        createdAt: now,
+      });
+
+      const [row] = await db
+        .select()
+        .from(privateMessages)
+        .where(
+          and(
+            eq(privateMessages.tenantId, tid),
+            eq(privateMessages.id, Number(res.insertId))
+          )
+        )
+        .limit(1);
+      return row;
+    },
+
+    // ========================
+    // Word Filters
+    // ========================
+    async listWordFilters(onlyActive = true) {
+      const conds: SQL[] = [eq(wordFilters.tenantId, tid)];
+      if (onlyActive) conds.push(eq(wordFilters.isActive, true));
+      return db
+        .select()
+        .from(wordFilters)
+        .where(and(...conds))
+        .orderBy(asc(wordFilters.id));
+    },
+
+    async upsertWordFilter(input: {
+      id?: number;
+      pattern: string;
+      matchType?: 'exact' | 'substring' | 'regex';
+      action?: 'replace' | 'block' | 'warn' | 'mute' | 'ban';
+      replacement?: string;
+      muteDurationMinutes?: number | null;
+      isActive?: boolean;
+    }) {
+      const norm = normalizeArabicText(input.pattern);
+      if (input.id) {
+        await db
+          .update(wordFilters)
+          .set({
+            pattern: input.pattern,
+            normalizedPattern: norm,
+            matchType: input.matchType ?? 'substring',
+            action: input.action ?? 'replace',
+            replacement: input.replacement ?? '***',
+            muteDurationMinutes: input.muteDurationMinutes ?? null,
+            isActive: input.isActive ?? true,
+          })
+          .where(and(eq(wordFilters.tenantId, tid), eq(wordFilters.id, input.id)));
+        const [row] = await db
+          .select()
+          .from(wordFilters)
+          .where(and(eq(wordFilters.tenantId, tid), eq(wordFilters.id, input.id)))
+          .limit(1);
+        return row;
+      }
+
+      const [res] = await db.insert(wordFilters).values({
+        tenantId: tid,
+        pattern: input.pattern,
+        normalizedPattern: norm,
+        matchType: input.matchType ?? 'substring',
+        action: input.action ?? 'replace',
+        replacement: input.replacement ?? '***',
+        muteDurationMinutes: input.muteDurationMinutes ?? null,
+        isActive: input.isActive ?? true,
+        createdAt: new Date(),
+      });
+      const [row] = await db
+        .select()
+        .from(wordFilters)
+        .where(and(eq(wordFilters.tenantId, tid), eq(wordFilters.id, Number(res.insertId))))
+        .limit(1);
+      return row;
+    },
+
+    async deleteWordFilter(filterId: number): Promise<boolean> {
+      const [res] = await db
+        .delete(wordFilters)
+        .where(and(eq(wordFilters.tenantId, tid), eq(wordFilters.id, filterId)));
+      return res.affectedRows > 0;
+    },
+
+    // ========================
+    // Media (Isolated MEDIUMBLOB)
+    // ========================
+    async insertMedia(input: {
+      id: string;
+      uploaderMemberId: number | null;
+      kind: 'avatar' | 'cover' | 'banner' | 'chat' | 'wall' | 'room' | 'logo' | 'gift';
+      mimeType: string;
+      sizeBytes: number;
+      data: Buffer;
+    }) {
+      const now = new Date();
+      await db.insert(tenantMedia).values({
+        id: input.id,
+        tenantId: tid,
+        uploaderMemberId: input.uploaderMemberId,
+        kind: input.kind,
+        mimeType: input.mimeType,
+        sizeBytes: input.sizeBytes,
+        data: input.data,
+        createdAt: now,
+      });
+      return { id: input.id, tenantId: tid, mimeType: input.mimeType, sizeBytes: input.sizeBytes };
+    },
+
+    async getMediaById(mediaId: string) {
+      const [row] = await db
+        .select()
+        .from(tenantMedia)
+        .where(and(eq(tenantMedia.tenantId, tid), eq(tenantMedia.id, mediaId)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async deleteMediaById(mediaId: string): Promise<boolean> {
+      const [res] = await db
+        .delete(tenantMedia)
+        .where(and(eq(tenantMedia.tenantId, tid), eq(tenantMedia.id, mediaId)));
+      return res.affectedRows > 0;
+    },
+
+    // ========================
+    // Banners, Gifts, Audit, Watch, Social
+    // ========================
+    async listBanners(placement?: 'login_top' | 'chat_top' | 'sidebar') {
+      const conds: SQL[] = [eq(banners.tenantId, tid), eq(banners.isActive, true)];
+      if (placement) conds.push(eq(banners.placement, placement));
+      return db
+        .select()
+        .from(banners)
+        .where(and(...conds))
+        .orderBy(asc(banners.sortOrder), desc(banners.id));
+    },
+
+    async upsertBanner(input: {
+      id?: number;
+      title: string;
+      placement: 'login_top' | 'chat_top' | 'sidebar';
+      mediaId?: string | null;
+      linkUrl?: string | null;
+      sortOrder?: number;
+      isActive?: boolean;
+    }) {
+      if (input.id) {
+        await db
+          .update(banners)
+          .set({
+            title: input.title,
+            placement: input.placement,
+            mediaId: input.mediaId ?? null,
+            linkUrl: input.linkUrl ?? null,
+            sortOrder: input.sortOrder ?? 0,
+            isActive: input.isActive ?? true,
+          })
+          .where(and(eq(banners.tenantId, tid), eq(banners.id, input.id)));
+        const [row] = await db
+          .select()
+          .from(banners)
+          .where(and(eq(banners.tenantId, tid), eq(banners.id, input.id)))
+          .limit(1);
+        return row;
+      }
+      const [res] = await db.insert(banners).values({
+        tenantId: tid,
+        title: input.title,
+        placement: input.placement,
+        mediaId: input.mediaId ?? null,
+        linkUrl: input.linkUrl ?? null,
+        sortOrder: input.sortOrder ?? 0,
+        isActive: input.isActive ?? true,
+        createdAt: new Date(),
+      });
+      const [row] = await db
+        .select()
+        .from(banners)
+        .where(and(eq(banners.tenantId, tid), eq(banners.id, Number(res.insertId))))
+        .limit(1);
+      return row;
+    },
+
+    async deleteBanner(bannerId: number): Promise<boolean> {
+      const [res] = await db
+        .delete(banners)
+        .where(and(eq(banners.tenantId, tid), eq(banners.id, bannerId)));
+      return res.affectedRows > 0;
+    },
+
+    async listGifts() {
+      return db
+        .select()
+        .from(gifts)
+        .where(and(eq(gifts.tenantId, tid), eq(gifts.isActive, true)))
+        .orderBy(asc(gifts.pointsValue));
+    },
+
+    async upsertGift(input: {
+      id?: number;
+      name: string;
+      iconEmoji?: string;
+      mediaId?: string | null;
+      pointsValue?: number;
+      animationStyle?: string;
+      isActive?: boolean;
+    }) {
+      if (input.id) {
+        await db
+          .update(gifts)
+          .set({
+            name: input.name,
+            iconEmoji: input.iconEmoji ?? '🎁',
+            mediaId: input.mediaId ?? null,
+            pointsValue: input.pointsValue ?? 10,
+            animationStyle: input.animationStyle ?? 'sparkle',
+            isActive: input.isActive ?? true,
+          })
+          .where(and(eq(gifts.tenantId, tid), eq(gifts.id, input.id)));
+        const [row] = await db
+          .select()
+          .from(gifts)
+          .where(and(eq(gifts.tenantId, tid), eq(gifts.id, input.id)))
+          .limit(1);
+        return row;
+      }
+      const [res] = await db.insert(gifts).values({
+        tenantId: tid,
+        name: input.name,
+        iconEmoji: input.iconEmoji ?? '🎁',
+        mediaId: input.mediaId ?? null,
+        pointsValue: input.pointsValue ?? 10,
+        animationStyle: input.animationStyle ?? 'sparkle',
+        isActive: input.isActive ?? true,
+        createdAt: new Date(),
+      });
+      const [row] = await db
+        .select()
+        .from(gifts)
+        .where(and(eq(gifts.tenantId, tid), eq(gifts.id, Number(res.insertId))))
+        .limit(1);
+      return row;
+    },
+
+    async sendGiftTransaction(input: {
+      giftId: number;
+      senderMemberId: number;
+      receiverMemberId: number;
+      roomId?: number | null;
+      note?: string | null;
+    }) {
+      const [gift] = await db
+        .select()
+        .from(gifts)
+        .where(and(eq(gifts.tenantId, tid), eq(gifts.id, input.giftId)))
+        .limit(1);
+      if (!gift) {
+        throw new DalError('NOT_FOUND', 404, 'الهدية غير موجودة');
+      }
+      const now = new Date();
+      const [res] = await db.insert(giftTransactions).values({
+        tenantId: tid,
+        giftId: gift.id,
+        senderMemberId: input.senderMemberId,
+        receiverMemberId: input.receiverMemberId,
+        roomId: input.roomId ?? null,
+        note: input.note ?? null,
+        pointsAwarded: gift.pointsValue,
+        createdAt: now,
+      });
+
+      await db
+        .update(tenantMembers)
+        .set({ points: sql`${tenantMembers.points} + ${gift.pointsValue}` })
+        .where(
+          and(
+            eq(tenantMembers.tenantId, tid),
+            eq(tenantMembers.id, input.receiverMemberId)
+          )
+        );
+
+      return { transactionId: Number(res.insertId), gift };
+    },
+
+    async writeAuditLog(input: {
+      actorPlatformUserId?: number | null;
+      actorMemberId?: number | null;
+      actorLabel: string;
+      action: string;
+      targetType?: string | null;
+      targetId?: string | null;
+      targetLabel?: string | null;
+      reason?: string | null;
+      metadataJson?: Record<string, unknown> | null;
+    }) {
+      const [res] = await db.insert(auditLogs).values({
+        tenantId: tid,
+        actorPlatformUserId: input.actorPlatformUserId ?? null,
+        actorMemberId: input.actorMemberId ?? null,
+        actorLabel: input.actorLabel,
+        action: input.action,
+        targetType: input.targetType ?? null,
+        targetId: input.targetId ?? null,
+        targetLabel: input.targetLabel ?? null,
+        reason: input.reason ?? null,
+        metadataJson: input.metadataJson ?? null,
+        createdAt: new Date(),
+      });
+      return Number(res.insertId);
+    },
+
+    async listAuditLogs(limit = 100) {
+      return db
+        .select()
+        .from(auditLogs)
+        .where(eq(auditLogs.tenantId, tid))
+        .orderBy(desc(auditLogs.id))
+        .limit(limit);
+    },
+
+    async writeWatchLog(input: {
+      targetMemberId: number;
+      watcherMemberId?: number | null;
+      eventType: string;
+      summary: string;
+      roomId?: number | null;
+    }) {
+      const [res] = await db.insert(watchLogs).values({
+        tenantId: tid,
+        targetMemberId: input.targetMemberId,
+        watcherMemberId: input.watcherMemberId ?? null,
+        eventType: input.eventType,
+        summary: input.summary,
+        roomId: input.roomId ?? null,
+        createdAt: new Date(),
+      });
+      return Number(res.insertId);
+    },
+
+    async listWatchLogs(targetMemberId?: number, limit = 100) {
+      const conds: SQL[] = [eq(watchLogs.tenantId, tid)];
+      if (targetMemberId !== undefined) {
+        conds.push(eq(watchLogs.targetMemberId, targetMemberId));
+      }
+      return db
+        .select()
+        .from(watchLogs)
+        .where(and(...conds))
+        .orderBy(desc(watchLogs.id))
+        .limit(limit);
+    },
+
+    async isIgnored(memberId: number, ignoredMemberId: number): Promise<boolean> {
+      const [row] = await db
+        .select({ id: memberIgnores.id })
+        .from(memberIgnores)
+        .where(
+          and(
+            eq(memberIgnores.tenantId, tid),
+            eq(memberIgnores.memberId, memberId),
+            eq(memberIgnores.ignoredMemberId, ignoredMemberId)
+          )
+        )
+        .limit(1);
+      return Boolean(row);
+    },
+
+    async toggleIgnore(memberId: number, ignoredMemberId: number): Promise<boolean> {
+      const exists = await this.isIgnored(memberId, ignoredMemberId);
+      if (exists) {
+        await db
+          .delete(memberIgnores)
+          .where(
+            and(
+              eq(memberIgnores.tenantId, tid),
+              eq(memberIgnores.memberId, memberId),
+              eq(memberIgnores.ignoredMemberId, ignoredMemberId)
+            )
+          );
+        return false;
+      }
+      await db.insert(memberIgnores).values({
+        tenantId: tid,
+        memberId,
+        ignoredMemberId,
+        createdAt: new Date(),
+      });
+      return true;
+    },
+
+    async listIgnoredIds(memberId: number): Promise<number[]> {
+      const rows = await db
+        .select({ ignoredMemberId: memberIgnores.ignoredMemberId })
+        .from(memberIgnores)
+        .where(
+          and(eq(memberIgnores.tenantId, tid), eq(memberIgnores.memberId, memberId))
+        );
+      return rows.map((r) => r.ignoredMemberId);
+    },
+
+    async giveLike(
+      likerMemberId: number,
+      targetMemberId: number,
+      cooldownHours = 24
+    ): Promise<{ liked: boolean; likesCount: number }> {
+      const cutoff = new Date(Date.now() - cooldownHours * 60 * 60 * 1000);
+      const [recent] = await db
+        .select({ id: memberLikes.id })
+        .from(memberLikes)
+        .where(
+          and(
+            eq(memberLikes.tenantId, tid),
+            eq(memberLikes.likerMemberId, likerMemberId),
+            eq(memberLikes.targetMemberId, targetMemberId),
+            gte(memberLikes.createdAt, cutoff)
+          )
+        )
+        .limit(1);
+
+      if (recent) {
+        const target = await this.getMemberById(targetMemberId);
+        return { liked: false, likesCount: target?.likesCount ?? 0 };
+      }
+
+      await db.insert(memberLikes).values({
+        tenantId: tid,
+        likerMemberId,
+        targetMemberId,
+        createdAt: new Date(),
+      });
+      await db
+        .update(tenantMembers)
+        .set({ likesCount: sql`${tenantMembers.likesCount} + 1` })
+        .where(
+          and(eq(tenantMembers.tenantId, tid), eq(tenantMembers.id, targetMemberId))
+        );
+      const updated = await this.getMemberById(targetMemberId);
+      return { liked: true, likesCount: updated?.likesCount ?? 0 };
+    },
+
+    async createAlert(input: {
+      fromMemberId?: number | null;
+      toMemberId: number;
+      isOfficialWarning?: boolean;
+      message: string;
+    }) {
+      const [res] = await db.insert(memberAlerts).values({
+        tenantId: tid,
+        fromMemberId: input.fromMemberId ?? null,
+        toMemberId: input.toMemberId,
+        isOfficialWarning: input.isOfficialWarning ?? false,
+        message: input.message.slice(0, 255),
+        isRead: false,
+        createdAt: new Date(),
+      });
+      return Number(res.insertId);
+    },
+
+    async listAlertsAfter(memberId: number, afterId = 0, limit = 30) {
+      return db
+        .select()
+        .from(memberAlerts)
+        .where(
+          and(
+            eq(memberAlerts.tenantId, tid),
+            eq(memberAlerts.toMemberId, memberId),
+            gt(memberAlerts.id, afterId)
+          )
+        )
+        .orderBy(asc(memberAlerts.id))
+        .limit(limit);
+    },
+
+    async createAnnouncement(input: {
+      senderMemberId?: number | null;
+      senderLabel: string;
+      message: string;
+      supersOnly?: boolean;
+      expiresAt?: Date | null;
+    }) {
+      const [res] = await db.insert(announcements).values({
+        tenantId: tid,
+        senderMemberId: input.senderMemberId ?? null,
+        senderLabel: input.senderLabel,
+        message: input.message,
+        supersOnly: input.supersOnly ?? false,
+        expiresAt: input.expiresAt ?? null,
+        createdAt: new Date(),
+      });
+      return Number(res.insertId);
+    },
+
+    async getLatestAnnouncement(includeStaffOnly: boolean) {
+      const now = new Date();
+      const conds: SQL[] = [
+        eq(announcements.tenantId, tid),
+        or(isNull(announcements.expiresAt), gt(announcements.expiresAt, now))!,
+      ];
+      if (!includeStaffOnly) {
+        conds.push(eq(announcements.supersOnly, false));
+      }
+      const [row] = await db
+        .select()
+        .from(announcements)
+        .where(and(...conds))
+        .orderBy(desc(announcements.id))
+        .limit(1);
+      return row ?? null;
+    },
+  };
+}
+
+export type TenantScope = ReturnType<typeof createTenantScope>;

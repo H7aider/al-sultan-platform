@@ -1,0 +1,563 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import mysql from 'mysql2/promise';
+
+const envLocalPath = path.resolve(process.cwd(), '.env.local');
+if (!process.env.TIDB_HOST && fs.existsSync(envLocalPath) && typeof process.loadEnvFile === 'function') {
+  process.loadEnvFile(envLocalPath);
+}
+
+const EXPECTED_TABLES = [
+  'platform_users',
+  'tenants',
+  'tenant_settings',
+  'tenant_ranks',
+  'tenant_members',
+  'tenant_sessions',
+  'rooms',
+  'messages',
+  'private_messages',
+  'webrtc_signals',
+  'wall_posts',
+  'wall_comments',
+  'bans',
+  'word_filters',
+  'banners',
+  'gifts',
+  'gift_transactions',
+  'user_ratings',
+  'events',
+  'event_entries',
+  'tenant_media',
+  'audit_logs',
+  'watch_logs',
+  'room_mics',
+  'member_ignores',
+  'member_likes',
+  'member_alerts',
+  'announcements',
+] as const;
+
+const TABLE_DDLS: string[] = [
+  `CREATE TABLE IF NOT EXISTS \`platform_users\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`username\` VARCHAR(64) NOT NULL,
+    \`display_name\` VARCHAR(120) NOT NULL,
+    \`email\` VARCHAR(191) NULL,
+    \`password_hash\` VARCHAR(255) NOT NULL,
+    \`role\` ENUM('super_admin','support','owner') NOT NULL DEFAULT 'owner',
+    \`is_active\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`last_login_at\` DATETIME(3) NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    \`updated_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_platform_users_username\` (\`username\`),
+    UNIQUE KEY \`uq_platform_users_email\` (\`email\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`tenants\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`slug\` VARCHAR(64) NOT NULL,
+    \`name\` VARCHAR(120) NOT NULL,
+    \`owner_user_id\` BIGINT UNSIGNED NOT NULL,
+    \`status\` ENUM('active','suspended','archived') NOT NULL DEFAULT 'active',
+    \`plan\` VARCHAR(32) NOT NULL DEFAULT 'royal',
+    \`max_rooms\` INT NOT NULL DEFAULT 25,
+    \`max_online\` INT NOT NULL DEFAULT 500,
+    \`max_storage_mb\` INT NOT NULL DEFAULT 512,
+    \`logo_media_id\` CHAR(36) NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    \`updated_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_tenants_slug\` (\`slug\`),
+    KEY \`idx_tenants_owner\` (\`owner_user_id\`, \`status\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`tenant_settings\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`chat_title\` VARCHAR(120) NOT NULL,
+    \`welcome_message\` TEXT NULL,
+    \`theme_preset\` VARCHAR(32) NOT NULL DEFAULT 'royal-dark',
+    \`primary_color\` VARCHAR(32) NOT NULL DEFAULT '#d97706',
+    \`accent_color\` VARCHAR(32) NOT NULL DEFAULT '#6366f1',
+    \`bg_color\` VARCHAR(32) NOT NULL DEFAULT '#0f172a',
+    \`login_bg_media_id\` CHAR(36) NULL,
+    \`allow_guests\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`allow_registration\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`default_room_id\` BIGINT UNSIGNED NULL,
+    \`rules_json\` JSON NULL,
+    \`staff_login_title\` VARCHAR(120) NULL,
+    \`staff_login_subtitle\` TEXT NULL,
+    \`staff_login_show_roster\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`staff_login_logo_media_id\` CHAR(36) NULL,
+    \`like_cooldown_hours\` INT NOT NULL DEFAULT 24,
+    \`updated_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_tenant_settings_tenant\` (\`tenant_id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`tenant_ranks\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`key_name\` VARCHAR(64) NOT NULL,
+    \`name_ar\` VARCHAR(80) NOT NULL,
+    \`weight\` INT NOT NULL DEFAULT 10,
+    \`color\` VARCHAR(32) NOT NULL DEFAULT '#38bdf8',
+    \`badge_icon\` VARCHAR(32) NOT NULL DEFAULT 'user',
+    \`permissions_mask\` VARCHAR(32) NOT NULL DEFAULT '0',
+    \`permissions_json\` JSON NULL,
+    \`is_system\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`created_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_tenant_ranks_key\` (\`tenant_id\`, \`key_name\`),
+    KEY \`idx_tenant_ranks_weight\` (\`tenant_id\`, \`weight\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`tenant_members\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`platform_user_id\` BIGINT UNSIGNED NULL,
+    \`username\` VARCHAR(64) NOT NULL,
+    \`username_normalized\` VARCHAR(64) NOT NULL,
+    \`nickname\` VARCHAR(120) NOT NULL,
+    \`nickname_normalized\` VARCHAR(120) NOT NULL,
+    \`decorated_nick\` VARCHAR(255) NULL,
+    \`password_hash\` VARCHAR(255) NULL,
+    \`is_guest\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`is_active\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`rank_id\` BIGINT UNSIGNED NULL,
+    \`rank_expires_at\` DATETIME(3) NULL,
+    \`nick_color\` VARCHAR(32) NOT NULL DEFAULT '#ffffff',
+    \`msg_color\` VARCHAR(32) NOT NULL DEFAULT '#e2e8f0',
+    \`msg_bg\` VARCHAR(32) NULL,
+    \`vip_style_json\` JSON NULL,
+    \`is_featured_vip\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`avatar_media_id\` CHAR(36) NULL,
+    \`cover_media_id\` CHAR(36) NULL,
+    \`status_bio\` VARCHAR(255) NULL,
+    \`country\` VARCHAR(64) NOT NULL DEFAULT 'SA',
+    \`likes_count\` INT NOT NULL DEFAULT 0,
+    \`points\` INT NOT NULL DEFAULT 0,
+    \`rating_sum\` INT NOT NULL DEFAULT 0,
+    \`rating_count\` INT NOT NULL DEFAULT 0,
+    \`pm_disabled\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`alerts_disabled\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`is_muted_until\` DATETIME(3) NULL,
+    \`is_watched\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`is_stealth\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`current_room_id\` BIGINT UNSIGNED NULL,
+    \`last_ip_hash\` VARCHAR(64) NULL,
+    \`device_fingerprint\` VARCHAR(128) NULL,
+    \`previous_nicks_json\` JSON NULL,
+    \`badges_json\` JSON NULL,
+    \`last_daily_reward_at\` DATETIME(3) NULL,
+    \`last_seen_at\` DATETIME(3) NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_tenant_members_user\` (\`tenant_id\`, \`username_normalized\`),
+    KEY \`idx_tenant_members_nick\` (\`tenant_id\`, \`nickname_normalized\`),
+    KEY \`idx_tenant_members_platform\` (\`tenant_id\`, \`platform_user_id\`),
+    KEY \`idx_tenant_members_online\` (\`tenant_id\`, \`last_seen_at\`),
+    KEY \`idx_tenant_members_room\` (\`tenant_id\`, \`current_room_id\`),
+    KEY \`idx_tenant_members_fp\` (\`tenant_id\`, \`device_fingerprint\`),
+    KEY \`idx_tenant_members_ip\` (\`tenant_id\`, \`last_ip_hash\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`tenant_sessions\` (
+    \`id\` CHAR(36) NOT NULL PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`member_id\` BIGINT UNSIGNED NOT NULL,
+    \`platform_user_id\` BIGINT UNSIGNED NULL,
+    \`nickname_snapshot\` VARCHAR(120) NOT NULL,
+    \`ip_hash\` VARCHAR(64) NULL,
+    \`device_fingerprint\` VARCHAR(128) NULL,
+    \`user_agent\` VARCHAR(255) NULL,
+    \`is_stealth\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`is_revoked\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`expires_at\` DATETIME(3) NOT NULL,
+    \`last_active_at\` DATETIME(3) NOT NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_tenant_sessions_member\` (\`tenant_id\`, \`member_id\`, \`is_revoked\`),
+    KEY \`idx_tenant_sessions_fp\` (\`tenant_id\`, \`device_fingerprint\`),
+    KEY \`idx_tenant_sessions_ip\` (\`tenant_id\`, \`ip_hash\`),
+    KEY \`idx_tenant_sessions_exp\` (\`tenant_id\`, \`expires_at\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`rooms\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`name\` VARCHAR(100) NOT NULL,
+    \`description\` VARCHAR(255) NULL,
+    \`welcome_message\` TEXT NULL,
+    \`password_hash\` VARCHAR(255) NULL,
+    \`is_password_protected\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`min_likes\` INT NOT NULL DEFAULT 0,
+    \`max_users\` INT NOT NULL DEFAULT 50,
+    \`voice_enabled\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`mic_min_likes\` INT NOT NULL DEFAULT 0,
+    \`is_temporary\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`is_frozen\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`is_default\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`icon_media_id\` CHAR(36) NULL,
+    \`color\` VARCHAR(32) NOT NULL DEFAULT '#d97706',
+    \`created_by_member_id\` BIGINT UNSIGNED NULL,
+    \`last_activity_at\` DATETIME(3) NOT NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_rooms_tenant\` (\`tenant_id\`, \`is_temporary\`, \`is_default\`),
+    KEY \`idx_rooms_activity\` (\`tenant_id\`, \`last_activity_at\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`messages\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`room_id\` BIGINT UNSIGNED NOT NULL,
+    \`sender_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`sender_nick_snapshot\` VARCHAR(120) NOT NULL,
+    \`sender_rank_snapshot\` VARCHAR(80) NULL,
+    \`sender_color_snapshot\` VARCHAR(32) NULL,
+    \`platform_badge\` VARCHAR(32) NULL,
+    \`kind\` ENUM('text','image','system','gift','quiz','poll','announcement') NOT NULL DEFAULT 'text',
+    \`content\` TEXT NOT NULL,
+    \`media_id\` CHAR(36) NULL,
+    \`reply_to_message_id\` BIGINT UNSIGNED NULL,
+    \`mentions_json\` JSON NULL,
+    \`reactions_json\` JSON NULL,
+    \`is_deleted\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`deleted_by_member_id\` BIGINT UNSIGNED NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_messages_sync\` (\`tenant_id\`, \`room_id\`, \`id\`),
+    KEY \`idx_messages_sender\` (\`tenant_id\`, \`sender_member_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`private_messages\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`from_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`to_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`kind\` ENUM('text','image','gift','warning') NOT NULL DEFAULT 'text',
+    \`content\` TEXT NOT NULL,
+    \`media_id\` CHAR(36) NULL,
+    \`is_forced_override\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`is_read\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`is_deleted\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_pm_to_sync\` (\`tenant_id\`, \`to_member_id\`, \`id\`),
+    KEY \`idx_pm_from_sync\` (\`tenant_id\`, \`from_member_id\`, \`id\`),
+    KEY \`idx_pm_pair\` (\`tenant_id\`, \`from_member_id\`, \`to_member_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`webrtc_signals\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`call_id\` CHAR(36) NOT NULL,
+    \`room_id\` BIGINT UNSIGNED NULL,
+    \`from_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`to_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`call_mode\` ENUM('audio','video','mic') NOT NULL DEFAULT 'audio',
+    \`signal_type\` ENUM('ring','offer','answer','ice','accept','reject','hangup') NOT NULL,
+    \`payload_json\` JSON NOT NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_webrtc_to_sync\` (\`tenant_id\`, \`to_member_id\`, \`id\`),
+    KEY \`idx_webrtc_created\` (\`tenant_id\`, \`created_at\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`wall_posts\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`author_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`content\` TEXT NOT NULL,
+    \`media_id\` CHAR(36) NULL,
+    \`youtube_url\` VARCHAR(255) NULL,
+    \`likes_count\` INT NOT NULL DEFAULT 0,
+    \`liked_by_json\` JSON NULL,
+    \`comments_count\` INT NOT NULL DEFAULT 0,
+    \`is_pinned\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`is_deleted\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_wall_posts_feed\` (\`tenant_id\`, \`is_deleted\`, \`id\`),
+    KEY \`idx_wall_posts_author\` (\`tenant_id\`, \`author_member_id\`, \`created_at\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`wall_comments\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`post_id\` BIGINT UNSIGNED NOT NULL,
+    \`author_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`content\` TEXT NOT NULL,
+    \`is_deleted\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_wall_comments_post\` (\`tenant_id\`, \`post_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`bans\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`target_member_id\` BIGINT UNSIGNED NULL,
+    \`target_username_normalized\` VARCHAR(64) NULL,
+    \`target_nickname_normalized\` VARCHAR(120) NULL,
+    \`ban_ip_hash\` VARCHAR(64) NULL,
+    \`ban_fingerprint\` VARCHAR(128) NULL,
+    \`ban_type\` ENUM('account','ip','device','combined','room_kick') NOT NULL DEFAULT 'account',
+    \`room_id\` BIGINT UNSIGNED NULL,
+    \`reason\` VARCHAR(255) NULL,
+    \`issued_by_member_id\` BIGINT UNSIGNED NULL,
+    \`issued_by_platform_user_id\` BIGINT UNSIGNED NULL,
+    \`expires_at\` DATETIME(3) NULL,
+    \`is_active\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`lifted_at\` DATETIME(3) NULL,
+    \`lifted_by_member_id\` BIGINT UNSIGNED NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_bans_member\` (\`tenant_id\`, \`target_member_id\`, \`is_active\`),
+    KEY \`idx_bans_ip\` (\`tenant_id\`, \`ban_ip_hash\`, \`is_active\`),
+    KEY \`idx_bans_fp\` (\`tenant_id\`, \`ban_fingerprint\`, \`is_active\`),
+    KEY \`idx_bans_nick\` (\`tenant_id\`, \`target_nickname_normalized\`, \`is_active\`),
+    KEY \`idx_bans_user\` (\`tenant_id\`, \`target_username_normalized\`, \`is_active\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`word_filters\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`pattern\` VARCHAR(191) NOT NULL,
+    \`normalized_pattern\` VARCHAR(191) NOT NULL,
+    \`match_type\` ENUM('exact','substring','regex') NOT NULL DEFAULT 'substring',
+    \`action\` ENUM('replace','block','warn','mute','ban') NOT NULL DEFAULT 'replace',
+    \`replacement\` VARCHAR(64) NOT NULL DEFAULT '***',
+    \`mute_duration_minutes\` INT NULL,
+    \`is_active\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_word_filters_tenant\` (\`tenant_id\`, \`is_active\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`banners\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`title\` VARCHAR(120) NOT NULL,
+    \`placement\` ENUM('login_top','chat_top','sidebar') NOT NULL DEFAULT 'login_top',
+    \`media_id\` CHAR(36) NULL,
+    \`link_url\` VARCHAR(255) NULL,
+    \`sort_order\` INT NOT NULL DEFAULT 0,
+    \`is_active\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`starts_at\` DATETIME(3) NULL,
+    \`ends_at\` DATETIME(3) NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_banners_tenant\` (\`tenant_id\`, \`placement\`, \`is_active\`, \`sort_order\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`gifts\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`name\` VARCHAR(80) NOT NULL,
+    \`icon_emoji\` VARCHAR(32) NOT NULL DEFAULT '🎁',
+    \`media_id\` CHAR(36) NULL,
+    \`points_value\` INT NOT NULL DEFAULT 10,
+    \`animation_style\` VARCHAR(32) NOT NULL DEFAULT 'sparkle',
+    \`is_active\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_gifts_tenant\` (\`tenant_id\`, \`is_active\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`gift_transactions\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`gift_id\` BIGINT UNSIGNED NOT NULL,
+    \`sender_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`receiver_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`room_id\` BIGINT UNSIGNED NULL,
+    \`note\` VARCHAR(255) NULL,
+    \`points_awarded\` INT NOT NULL DEFAULT 0,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_gift_tx_receiver\` (\`tenant_id\`, \`receiver_member_id\`, \`created_at\`),
+    KEY \`idx_gift_tx_tenant\` (\`tenant_id\`, \`created_at\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`user_ratings\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`rater_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`target_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`stars\` TINYINT UNSIGNED NOT NULL,
+    \`review_text\` VARCHAR(255) NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    \`updated_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_user_ratings_pair\` (\`tenant_id\`, \`rater_member_id\`, \`target_member_id\`),
+    KEY \`idx_user_ratings_target\` (\`tenant_id\`, \`target_member_id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`events\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`room_id\` BIGINT UNSIGNED NULL,
+    \`kind\` ENUM('quiz','poll','wheel','kick_rival') NOT NULL,
+    \`title\` VARCHAR(160) NOT NULL,
+    \`payload_json\` JSON NOT NULL,
+    \`status\` ENUM('active','ended') NOT NULL DEFAULT 'active',
+    \`winner_member_id\` BIGINT UNSIGNED NULL,
+    \`created_by_member_id\` BIGINT UNSIGNED NULL,
+    \`ends_at\` DATETIME(3) NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_events_active\` (\`tenant_id\`, \`room_id\`, \`status\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`event_entries\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`event_id\` BIGINT UNSIGNED NOT NULL,
+    \`member_id\` BIGINT UNSIGNED NOT NULL,
+    \`answer_value\` VARCHAR(255) NOT NULL,
+    \`is_correct\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`points_earned\` INT NOT NULL DEFAULT 0,
+    \`created_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_event_entries_member\` (\`tenant_id\`, \`event_id\`, \`member_id\`),
+    KEY \`idx_event_entries_event\` (\`tenant_id\`, \`event_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`tenant_media\` (
+    \`id\` CHAR(36) NOT NULL PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`uploader_member_id\` BIGINT UNSIGNED NULL,
+    \`kind\` ENUM('avatar','cover','banner','chat','wall','room','logo','gift') NOT NULL,
+    \`mime_type\` VARCHAR(64) NOT NULL,
+    \`size_bytes\` INT NOT NULL,
+    \`data\` MEDIUMBLOB NOT NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_tenant_media_tenant\` (\`tenant_id\`, \`kind\`, \`created_at\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`audit_logs\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NULL,
+    \`actor_platform_user_id\` BIGINT UNSIGNED NULL,
+    \`actor_member_id\` BIGINT UNSIGNED NULL,
+    \`actor_label\` VARCHAR(120) NOT NULL,
+    \`action\` VARCHAR(64) NOT NULL,
+    \`target_type\` VARCHAR(64) NULL,
+    \`target_id\` VARCHAR(64) NULL,
+    \`target_label\` VARCHAR(120) NULL,
+    \`reason\` VARCHAR(255) NULL,
+    \`metadata_json\` JSON NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_audit_tenant\` (\`tenant_id\`, \`id\`),
+    KEY \`idx_audit_actor\` (\`tenant_id\`, \`actor_member_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`watch_logs\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`target_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`watcher_member_id\` BIGINT UNSIGNED NULL,
+    \`event_type\` VARCHAR(64) NOT NULL,
+    \`summary\` VARCHAR(255) NOT NULL,
+    \`room_id\` BIGINT UNSIGNED NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_watch_logs_target\` (\`tenant_id\`, \`target_member_id\`, \`id\`),
+    KEY \`idx_watch_logs_tenant\` (\`tenant_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`room_mics\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`room_id\` BIGINT UNSIGNED NOT NULL,
+    \`slot_index\` TINYINT UNSIGNED NOT NULL,
+    \`holder_member_id\` BIGINT UNSIGNED NULL,
+    \`is_muted_by_mod\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`is_speaking\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`updated_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_room_mics_slot\` (\`tenant_id\`, \`room_id\`, \`slot_index\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`member_ignores\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`member_id\` BIGINT UNSIGNED NOT NULL,
+    \`ignored_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_member_ignores_pair\` (\`tenant_id\`, \`member_id\`, \`ignored_member_id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`member_likes\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`liker_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`target_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_member_likes_pair\` (\`tenant_id\`, \`liker_member_id\`, \`target_member_id\`, \`created_at\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`member_alerts\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`from_member_id\` BIGINT UNSIGNED NULL,
+    \`to_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`is_official_warning\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`message\` VARCHAR(255) NOT NULL,
+    \`is_read\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_member_alerts_sync\` (\`tenant_id\`, \`to_member_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`announcements\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`sender_member_id\` BIGINT UNSIGNED NULL,
+    \`sender_label\` VARCHAR(120) NOT NULL,
+    \`message\` TEXT NOT NULL,
+    \`supers_only\` BOOLEAN NOT NULL DEFAULT FALSE,
+    \`expires_at\` DATETIME(3) NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_announcements_sync\` (\`tenant_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+];
+
+async function migrate(): Promise<void> {
+  const host = process.env.TIDB_HOST || 'gateway01.ap-northeast-1.prod.aws.tidbcloud.com';
+  const port = Number(process.env.TIDB_PORT || 4000);
+  const user = process.env.TIDB_USER || '';
+  const password = process.env.TIDB_PASSWORD || '';
+  const database = process.env.TIDB_DATABASE || 'al_sultan';
+
+  if (!user || !password) {
+    throw new Error('TIDB_USER and TIDB_PASSWORD must be configured.');
+  }
+
+  const conn = await mysql.createConnection({
+    host,
+    port,
+    user,
+    password,
+    charset: 'utf8mb4',
+    ssl: {
+      minVersion: 'TLSv1.2',
+      rejectUnauthorized: true,
+    },
+    multipleStatements: false,
+  });
+
+  try {
+    await conn.query(
+      `CREATE DATABASE IF NOT EXISTS \`${database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+    );
+    await conn.query(`USE \`${database}\``);
+    await conn.query(`SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci`);
+
+    for (const ddl of TABLE_DDLS) {
+      await conn.query(ddl);
+    }
+
+    const [rows] = await conn.query<mysql.RowDataPacket[]>('SHOW TABLES');
+    const existing = new Set<string>(
+      rows.map((r) => String(Object.values(r)[0]).toLowerCase())
+    );
+
+    const missing = EXPECTED_TABLES.filter((t) => !existing.has(t));
+    if (missing.length > 0) {
+      throw new Error(`Missing tables after migration: ${missing.join(', ')}`);
+    }
+
+    console.log(
+      `[db:migrate] Database '${database}' ready with all ${EXPECTED_TABLES.length} tables verified.`
+    );
+  } finally {
+    await conn.end();
+  }
+}
+
+migrate().catch((err) => {
+  console.error('[db:migrate] Failed:', err);
+  process.exit(1);
+});

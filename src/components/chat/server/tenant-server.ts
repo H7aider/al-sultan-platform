@@ -1,0 +1,294 @@
+import { cookies } from 'next/headers';
+import type { tenantSettings } from '@/db/schema';
+import {
+  AuthError,
+  requireTenantAuth,
+  tenantCookieName,
+  type TenantAuthContext,
+} from '@/lib/auth';
+import { hasPermission } from '@/lib/permissions';
+import {
+  createTenantScope,
+  DalError,
+  resolveTenantBySlug,
+  type ResolvedTenant,
+} from '@/lib/tenant-dal';
+import type {
+  ActiveEventDTO,
+  AnnouncementDTO,
+  BanNotice,
+  BannerDTO,
+  ChatMemberDTO,
+  ChatMessageDTO,
+  ChatRoomDTO,
+  GiftDTO,
+  LobbyPreviewMember,
+  RoomMicDTO,
+  SerializableViewer,
+  TenantPublicInfo,
+  TenantRankDTO,
+} from '../types';
+import {
+  getActiveBannersForTenant,
+  getEnrichedOnlineMembers,
+  getEnrichedRoomMics,
+  getLatestActiveEvent,
+  getPlatformRolesMap,
+  getSanitizedRoomsWithCounts,
+  mapMessageToDTO,
+  mapRanksToDTO,
+  resolveDefaultRoomId,
+  resolveMemberEffectiveRank,
+  serializeSelfContext,
+  toPlatformBadge,
+} from './chat-helpers';
+
+export interface TenantLayoutData {
+  tenant: ResolvedTenant | null;
+  settings: typeof tenantSettings.$inferSelect | null;
+}
+
+export async function loadTenantForLayout(slug: string): Promise<TenantLayoutData> {
+  const tenant = await resolveTenantBySlug(slug, { includeSuspended: true });
+  if (!tenant) {
+    return { tenant: null, settings: null };
+  }
+  const scope = createTenantScope(tenant.id);
+  const settings = await scope.getSettings();
+  return { tenant, settings };
+}
+
+export function toTenantPublicInfo(
+  tenant: ResolvedTenant,
+  settings: TenantLayoutData['settings']
+): TenantPublicInfo {
+  return {
+    id: tenant.id,
+    slug: tenant.slug,
+    name: tenant.name,
+    status: tenant.status,
+    logoMediaId: tenant.logoMediaId,
+    maxRooms: tenant.maxRooms,
+    maxOnline: tenant.maxOnline,
+    maxStorageMb: tenant.maxStorageMb,
+    settings: {
+      chatTitle: settings?.chatTitle || tenant.name,
+      welcomeMessage: settings?.welcomeMessage ?? null,
+      themePreset: settings?.themePreset ?? 'royal-dark',
+      primaryColor: settings?.primaryColor ?? '#d97706',
+      accentColor: settings?.accentColor ?? '#6366f1',
+      bgColor: settings?.bgColor ?? '#0f172a',
+      loginBgMediaId: settings?.loginBgMediaId ?? null,
+      allowGuests: settings?.allowGuests ?? true,
+      allowRegistration: settings?.allowRegistration ?? true,
+      defaultRoomId: settings?.defaultRoomId ?? null,
+      staffLoginTitle: settings?.staffLoginTitle ?? null,
+      staffLoginSubtitle: settings?.staffLoginSubtitle ?? null,
+      staffLoginShowRoster: settings?.staffLoginShowRoster ?? true,
+      staffLoginLogoMediaId: settings?.staffLoginLogoMediaId ?? null,
+      likeCooldownHours: settings?.likeCooldownHours ?? 24,
+    },
+  };
+}
+
+export async function loadLobbyPreview(slug: string): Promise<{
+  onlineCount: number;
+  onlinePreview: LobbyPreviewMember[];
+  loginBanners: BannerDTO[];
+  roomCount: number;
+} | null> {
+  const tenant = await resolveTenantBySlug(slug, { includeSuspended: false });
+  if (!tenant) return null;
+  const scope = createTenantScope(tenant.id);
+  const [onlineMembers, ranksList, loginBanners, roomsList] = await Promise.all([
+    scope.listOnlineMembers({ includeStealth: false, limit: 30 }),
+    scope.listRanks(),
+    getActiveBannersForTenant(scope, 'login_top'),
+    scope.listRooms(),
+  ]);
+
+  const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
+  const platformIds = onlineMembers
+    .map((m) => m.platformUserId)
+    .filter((id): id is number => id !== null && id > 0);
+  const platformRolesMap = await getPlatformRolesMap(platformIds);
+
+  const onlinePreview: LobbyPreviewMember[] = onlineMembers.map((m) => {
+    const pRole = m.platformUserId ? platformRolesMap.get(m.platformUserId) ?? null : null;
+    const effectivePlatform =
+      pRole === 'super_admin' || pRole === 'support' ? pRole : null;
+    const eff = resolveMemberEffectiveRank(m, ranksMap, effectivePlatform);
+    return {
+      id: m.id,
+      nickname: m.nickname,
+      decoratedNick: m.decoratedNick ?? m.nickname,
+      nickColor: m.nickColor,
+      rankNameAr: eff.rankNameAr,
+      rankColor: eff.rankColor,
+      avatarMediaId: m.avatarMediaId,
+      isFeaturedVip: m.isFeaturedVip,
+      platformBadge: toPlatformBadge(effectivePlatform),
+    };
+  });
+
+  return {
+    onlineCount: onlinePreview.length,
+    onlinePreview,
+    loginBanners,
+    roomCount: roomsList.length,
+  };
+}
+
+export interface TenantBootstrapData {
+  viewer: SerializableViewer;
+  ranks: TenantRankDTO[];
+  rooms: ChatRoomDTO[];
+  activeRoomId: number | null;
+  activeRoomMics: RoomMicDTO[];
+  onlineMembers: ChatMemberDTO[];
+  initialMessages: ChatMessageDTO[];
+  ignoredIds: number[];
+  gifts: GiftDTO[];
+  banners: BannerDTO[];
+  announcement: AnnouncementDTO | null;
+  activeEvent: ActiveEventDTO | null;
+}
+
+export async function verifyTenantServerSession(slug: string): Promise<{
+  authCtx: TenantAuthContext | null;
+  banNotice: BanNotice | null;
+}> {
+  const cookieStore = await cookies();
+  const cookieName = tenantCookieName(slug);
+  const token = cookieStore.get(cookieName)?.value;
+  if (!token) {
+    return { authCtx: null, banNotice: null };
+  }
+
+  const fakeReq = new Request('http://localhost/internal', {
+    headers: {
+      cookie: `${cookieName}=${encodeURIComponent(token)}`,
+    },
+  });
+
+  try {
+    const authCtx = await requireTenantAuth(fakeReq, slug);
+    return { authCtx, banNotice: null };
+  } catch (err) {
+    if (err instanceof AuthError && err.code === 'TENANT_BANNED') {
+      const details = (err.details ?? {}) as { expiresAt?: Date | string | null; matchedBy?: string };
+      return {
+        authCtx: null,
+        banNotice: {
+          reason: err.message,
+          expiresAt: details.expiresAt
+            ? new Date(details.expiresAt).toISOString()
+            : null,
+          matchedBy: details.matchedBy,
+        },
+      };
+    }
+    if (err instanceof AuthError || err instanceof DalError) {
+      return { authCtx: null, banNotice: null };
+    }
+    return { authCtx: null, banNotice: null };
+  }
+}
+
+export async function loadChatBootstrap(
+  authCtx: TenantAuthContext
+): Promise<TenantBootstrapData | null> {
+  const { scope, tenant } = authCtx;
+  const member = await scope.getMemberById(authCtx.memberId);
+  if (!member) return null;
+
+  const defaultRoomId = await resolveDefaultRoomId(scope);
+  const activeRoomId = member.currentRoomId ?? defaultRoomId;
+  if (member.currentRoomId === null && activeRoomId !== null) {
+    await scope.touchPresence(member.id, authCtx.sessionId, activeRoomId);
+    member.currentRoomId = activeRoomId;
+  } else {
+    await scope.touchPresence(member.id, authCtx.sessionId);
+  }
+
+  const canSeeStealth =
+    authCtx.platformRole === 'super_admin' ||
+    authCtx.rankWeight >= 100 ||
+    hasPermission(authCtx, 'REVEAL_NICKS');
+
+  const includeStaffAnnouncements =
+    authCtx.rankWeight >= 50 ||
+    authCtx.platformRole === 'super_admin' ||
+    authCtx.platformRole === 'support';
+
+  const canManageEvents =
+    authCtx.platformRole === 'super_admin' ||
+    authCtx.rankWeight >= 50 ||
+    hasPermission(authCtx, 'MANAGE_EVENTS');
+
+  const [
+    ranksList,
+    roomsList,
+    onlineMembers,
+    ignoredIds,
+    giftsList,
+    bannersList,
+    announcementRow,
+    activeEvent,
+    activeRoomMics,
+    rawMessages,
+  ] = await Promise.all([
+    scope.listRanks(),
+    getSanitizedRoomsWithCounts(scope),
+    getEnrichedOnlineMembers(scope, {
+      includeStealth: canSeeStealth,
+      selfMemberId: authCtx.memberId,
+    }),
+    scope.listIgnoredIds(authCtx.memberId),
+    scope.listGifts(),
+    getActiveBannersForTenant(scope),
+    scope.getLatestAnnouncement(includeStaffAnnouncements),
+    getLatestActiveEvent(tenant.id, activeRoomId, canManageEvents),
+    activeRoomId ? getEnrichedRoomMics(tenant.id, scope, activeRoomId) : Promise.resolve([]),
+    activeRoomId ? scope.listMessagesAfter(activeRoomId, 0, 50) : Promise.resolve([]),
+  ]);
+
+  const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
+  const ignoredSet = new Set(ignoredIds);
+
+  return {
+    viewer: serializeSelfContext(authCtx, member, ranksMap),
+    ranks: mapRanksToDTO(ranksList),
+    rooms: roomsList,
+    activeRoomId,
+    activeRoomMics,
+    onlineMembers,
+    initialMessages: rawMessages
+      .filter((m) => !ignoredSet.has(m.senderMemberId))
+      .map(mapMessageToDTO),
+    ignoredIds,
+    gifts: giftsList.map((g) => ({
+      id: g.id,
+      name: g.name,
+      iconEmoji: g.iconEmoji,
+      mediaId: g.mediaId,
+      pointsValue: g.pointsValue,
+      animationStyle: g.animationStyle,
+    })),
+    banners: bannersList,
+    announcement: announcementRow
+      ? {
+          id: announcementRow.id,
+          senderMemberId: announcementRow.senderMemberId,
+          senderLabel: announcementRow.senderLabel,
+          message: announcementRow.message,
+          supersOnly: announcementRow.supersOnly,
+          expiresAt: announcementRow.expiresAt
+            ? announcementRow.expiresAt.toISOString()
+            : null,
+          createdAt: announcementRow.createdAt.toISOString(),
+        }
+      : null,
+    activeEvent,
+  };
+}

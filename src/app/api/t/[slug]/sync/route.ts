@@ -1,0 +1,251 @@
+import { NextResponse } from 'next/server';
+import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
+import { hasPermission } from '@/lib/permissions';
+import {
+  checkRoomKickBan,
+  cleanupStaleWebrtcAndMics,
+  getActiveBannersForTenant,
+  getEnrichedOnlineMembers,
+  getEnrichedRoomMics,
+  getLatestActiveEvent,
+  getRouteParams,
+  getSanitizedRoomsWithCounts,
+  listSignalsAfter,
+  mapMessageToDTO,
+  resolveDefaultRoomId,
+  serializeSelfContext,
+} from '@/components/chat/server/chat-helpers';
+
+function parseCursor(raw: string | null): number {
+  if (!raw) return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
+export async function GET(
+  req: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const { slug } = await getRouteParams(context);
+    const authCtx = await requireTenantAuth(req, slug);
+    const { scope, tenant } = authCtx;
+
+    const url = new URL(req.url);
+    const queryRoomId = parseCursor(url.searchParams.get('roomId'));
+    const afterMessageId = parseCursor(url.searchParams.get('afterMessageId'));
+    const afterPmId = parseCursor(url.searchParams.get('afterPmId'));
+    const afterSignalId = parseCursor(url.searchParams.get('afterSignalId'));
+    const afterAlertId = parseCursor(url.searchParams.get('afterAlertId'));
+
+    await scope.touchPresence(authCtx.memberId, authCtx.sessionId);
+    await scope.cleanupEmptyTempRooms();
+    await cleanupStaleWebrtcAndMics(tenant.id);
+
+    const member = await scope.getMemberById(authCtx.memberId);
+    if (!member) {
+      return NextResponse.json(
+        { error: 'العضوية غير موجودة', code: 'MEMBER_NOT_FOUND' },
+        { status: 404 }
+      );
+    }
+
+    const defaultRoomId = await resolveDefaultRoomId(scope);
+    let effectiveRoomId: number | null = member.currentRoomId ?? defaultRoomId;
+
+    if (effectiveRoomId !== null) {
+      const roomExists = await scope.getRoomById(effectiveRoomId);
+      if (!roomExists) {
+        effectiveRoomId = defaultRoomId;
+      }
+
+      if (effectiveRoomId !== null && authCtx.platformRole !== 'super_admin') {
+        const roomKick = await checkRoomKickBan(tenant.id, authCtx.memberId, effectiveRoomId);
+        if (roomKick) {
+          const fallbackRoomId =
+            defaultRoomId !== null && defaultRoomId !== effectiveRoomId
+              ? defaultRoomId
+              : null;
+          if (fallbackRoomId !== null) {
+            const fallbackKick = await checkRoomKickBan(
+              tenant.id,
+              authCtx.memberId,
+              fallbackRoomId
+            );
+            effectiveRoomId = fallbackKick ? null : fallbackRoomId;
+          } else {
+            effectiveRoomId = null;
+          }
+        }
+      }
+
+      if (member.currentRoomId !== effectiveRoomId) {
+        await scope.updateMember(member.id, { currentRoomId: effectiveRoomId });
+        member.currentRoomId = effectiveRoomId;
+      }
+    }
+
+    // If the client was polling for a different room (e.g. before move_user, kick_room,
+    // or temp-room deletion), reset the message cursor so the new room's messages load cleanly.
+    const effectiveAfterMessageId =
+      queryRoomId > 0 && queryRoomId !== effectiveRoomId ? 0 : afterMessageId;
+
+    const canSeeStealth =
+      authCtx.platformRole === 'super_admin' ||
+      authCtx.rankWeight >= 100 ||
+      hasPermission(authCtx, 'REVEAL_NICKS');
+
+    const includeStaffAnnouncements =
+      authCtx.rankWeight >= 50 ||
+      authCtx.platformRole === 'super_admin' ||
+      authCtx.platformRole === 'support';
+
+    const canWatchLogs =
+      authCtx.platformRole === 'super_admin' ||
+      authCtx.rankWeight >= 80 ||
+      hasPermission(authCtx, 'WATCH_USER');
+
+    const canManageEvents =
+      authCtx.platformRole === 'super_admin' ||
+      authCtx.rankWeight >= 50 ||
+      hasPermission(authCtx, 'MANAGE_EVENTS');
+
+    const [
+      ranksList,
+      onlineMembers,
+      ignoredIds,
+      roomsList,
+      rawMessages,
+      rawPms,
+      signals,
+      rawAlerts,
+      announcementRow,
+      bannersList,
+      watchLogsList,
+      activeEvent,
+      activeRoomRow,
+      activeRoomMics,
+    ] = await Promise.all([
+      scope.listRanks(),
+      getEnrichedOnlineMembers(scope, {
+        includeStealth: canSeeStealth,
+        selfMemberId: authCtx.memberId,
+      }),
+      scope.listIgnoredIds(authCtx.memberId),
+      getSanitizedRoomsWithCounts(scope),
+      effectiveRoomId
+        ? scope.listMessagesAfter(effectiveRoomId, effectiveAfterMessageId, 60)
+        : Promise.resolve([]),
+      scope.listPrivateMessagesAfter(authCtx.memberId, afterPmId, 60),
+      listSignalsAfter(tenant.id, authCtx.memberId, afterSignalId, 50),
+      scope.listAlertsAfter(authCtx.memberId, afterAlertId, 30),
+      scope.getLatestAnnouncement(includeStaffAnnouncements),
+      getActiveBannersForTenant(scope),
+      canWatchLogs ? scope.listWatchLogs(undefined, 30) : Promise.resolve([]),
+      getLatestActiveEvent(tenant.id, effectiveRoomId, canManageEvents),
+      effectiveRoomId ? scope.getRoomById(effectiveRoomId) : Promise.resolve(null),
+      effectiveRoomId
+        ? getEnrichedRoomMics(tenant.id, scope, effectiveRoomId)
+        : Promise.resolve([]),
+    ]);
+
+    const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
+    const ignoredSet = new Set(ignoredIds);
+
+    const sanitizedActiveRoom = activeRoomRow
+      ? {
+          id: activeRoomRow.id,
+          name: activeRoomRow.name,
+          description: activeRoomRow.description,
+          welcomeMessage: activeRoomRow.welcomeMessage,
+          isPasswordProtected: activeRoomRow.isPasswordProtected,
+          minLikes: activeRoomRow.minLikes,
+          maxUsers: activeRoomRow.maxUsers,
+          voiceEnabled: activeRoomRow.voiceEnabled,
+          micMinLikes: activeRoomRow.micMinLikes,
+          isTemporary: activeRoomRow.isTemporary,
+          isFrozen: activeRoomRow.isFrozen,
+          isDefault: activeRoomRow.isDefault,
+          iconMediaId: activeRoomRow.iconMediaId,
+          color: activeRoomRow.color,
+          createdByMemberId: activeRoomRow.createdByMemberId,
+          onlineCount:
+            roomsList.find((r) => r.id === activeRoomRow.id)?.onlineCount ?? 0,
+          lastActivityAt: activeRoomRow.lastActivityAt.toISOString(),
+        }
+      : null;
+
+    return NextResponse.json({
+      serverTime: new Date().toISOString(),
+      self: serializeSelfContext(authCtx, member, ranksMap),
+      onlineMembers,
+      ignoredIds,
+      rooms: roomsList,
+      activeRoomState: {
+        room: sanitizedActiveRoom,
+        mics: activeRoomMics,
+      },
+      messages: rawMessages
+        .filter((m) => !ignoredSet.has(m.senderMemberId))
+        .map(mapMessageToDTO),
+      privateMessages: rawPms
+        .filter((pm) => {
+          if (pm.fromMemberId === authCtx.memberId) return true;
+          if (pm.isForcedOverride) return true;
+          return !ignoredSet.has(pm.fromMemberId);
+        })
+        .map((pm) => ({
+          id: pm.id,
+          fromMemberId: pm.fromMemberId,
+          toMemberId: pm.toMemberId,
+          kind: pm.kind,
+          content: pm.content,
+          mediaId: pm.mediaId,
+          isForcedOverride: pm.isForcedOverride,
+          isRead: pm.isRead,
+          createdAt: pm.createdAt.toISOString(),
+        })),
+      signals,
+      alerts: rawAlerts
+        .filter((a) => {
+          if (a.isOfficialWarning || a.fromMemberId === null) return true;
+          return !ignoredSet.has(a.fromMemberId);
+        })
+        .map((a) => ({
+          id: a.id,
+          fromMemberId: a.fromMemberId,
+          toMemberId: a.toMemberId,
+          isOfficialWarning: a.isOfficialWarning,
+          message: a.message,
+          isRead: a.isRead,
+          createdAt: a.createdAt.toISOString(),
+        })),
+      announcement: announcementRow
+        ? {
+            id: announcementRow.id,
+            senderMemberId: announcementRow.senderMemberId,
+            senderLabel: announcementRow.senderLabel,
+            message: announcementRow.message,
+            supersOnly: announcementRow.supersOnly,
+            expiresAt: announcementRow.expiresAt
+              ? announcementRow.expiresAt.toISOString()
+              : null,
+            createdAt: announcementRow.createdAt.toISOString(),
+          }
+        : null,
+      banners: bannersList,
+      watchLogs: watchLogsList.map((w) => ({
+        id: w.id,
+        targetMemberId: w.targetMemberId,
+        watcherMemberId: w.watcherMemberId,
+        eventType: w.eventType,
+        summary: w.summary,
+        roomId: w.roomId,
+        createdAt: w.createdAt.toISOString(),
+      })),
+      activeEvent,
+    });
+  } catch (err) {
+    return authErrorResponse(err);
+  }
+}

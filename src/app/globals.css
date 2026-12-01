@@ -1,0 +1,10 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-cairo), var(--font-tajawal), system-ui, sans-serif;
+  --font-display: var(--font-tajawal), var(--font-cairo), sans-serif;
+}
+
+html {
+  direction: rtl;
+}

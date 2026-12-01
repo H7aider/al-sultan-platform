@@ -1,0 +1,584 @@
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Mic,
+  MicOff,
+  PhoneOff,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { hasPermission } from '@/lib/permissions';
+import { buildTenantFetchHeaders } from './fingerprint';
+import type {
+  ChatMemberDTO,
+  ChatRoomDTO,
+  RoomMicDTO,
+  SerializableViewer,
+  WebRtcSignalDTO,
+} from './types';
+
+interface RoomMicStageProps {
+  slug: string;
+  viewer: SerializableViewer;
+  room: ChatRoomDTO | null;
+  mics: RoomMicDTO[];
+  roomOccupants?: ChatMemberDTO[];
+  incomingMicSignals: WebRtcSignalDTO[];
+  onRefreshMics: () => Promise<void>;
+}
+
+const RTC_CONFIG: RTCConfiguration = {
+  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+};
+
+export function RoomMicStage({
+  slug,
+  viewer,
+  room,
+  mics,
+  roomOccupants = [],
+  incomingMicSignals,
+  onRefreshMics,
+}: RoomMicStageProps) {
+  const [muteAllLocal, setMuteAllLocal] = useState(false);
+  const [busySlot, setBusySlot] = useState<number | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [remoteStreams, setRemoteStreams] = useState<Record<number, MediaStream>>({});
+
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const peersRef = useRef<Map<number, RTCPeerConnection>>(new Map());
+  const pendingIceRef = useRef<Map<number, RTCIceCandidateInit[]>>(new Map());
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const speakingIntervalRef = useRef<number | null>(null);
+  const lastProcessedSignalIdRef = useRef<number>(0);
+
+  const myHeldMic = mics.find((m) => m.holderMemberId === viewer.memberId) ?? null;
+
+  const viewerActor = {
+    memberId: viewer.memberId,
+    rankWeight: viewer.rankWeight,
+    permissionsMask: viewer.permissionsMask,
+    platformRole: viewer.platformRole,
+  };
+  const canControlMics = hasPermission(viewerActor, 'MIC_CONTROL');
+
+  async function flushPendingIce(peerId: number, pc: RTCPeerConnection) {
+    const queued = pendingIceRef.current.get(peerId);
+    if (!queued || queued.length === 0) return;
+    pendingIceRef.current.delete(peerId);
+    for (const cand of queued) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(cand));
+      } catch {
+        // ignore stale candidate
+      }
+    }
+  }
+
+  function cleanupLocalAudio() {
+    if (speakingIntervalRef.current) {
+      window.clearInterval(speakingIntervalRef.current);
+      speakingIntervalRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+    }
+    peersRef.current.forEach((pc) => pc.close());
+    peersRef.current.clear();
+    pendingIceRef.current.clear();
+    setRemoteStreams({});
+  }
+
+  useEffect(() => {
+    return () => {
+      cleanupLocalAudio();
+    };
+  }, [room?.id]);
+
+  // Mute outgoing track immediately when mod mutes this holder
+  useEffect(() => {
+    if (!localStreamRef.current) return;
+    const muted = Boolean(myHeldMic?.isMutedByMod);
+    localStreamRef.current.getAudioTracks().forEach((track) => {
+      track.enabled = !muted;
+    });
+  }, [myHeldMic?.isMutedByMod]);
+
+  // Handle incoming P2P callMode === 'mic' WebRTC signals
+  useEffect(() => {
+    const newSignals = incomingMicSignals.filter(
+      (s) => s.callMode === 'mic' && s.id > lastProcessedSignalIdRef.current
+    );
+    if (newSignals.length === 0) return;
+
+    for (const sig of newSignals) {
+      lastProcessedSignalIdRef.current = Math.max(
+        lastProcessedSignalIdRef.current,
+        sig.id
+      );
+
+      void (async () => {
+        try {
+          if (sig.signalType === 'offer' && sig.payloadJson.sdp) {
+            const existingPc = peersRef.current.get(sig.fromMemberId);
+            if (existingPc) {
+              existingPc.close();
+            }
+            const pc = new RTCPeerConnection(RTC_CONFIG);
+            peersRef.current.set(sig.fromMemberId, pc);
+            if (localStreamRef.current) {
+              localStreamRef.current
+                .getTracks()
+                .forEach((t) => pc.addTrack(t, localStreamRef.current!));
+            }
+            pc.ontrack = (ev) => {
+              const stream = ev.streams[0];
+              if (stream) {
+                setRemoteStreams((prev) => ({ ...prev, [sig.fromMemberId]: stream }));
+              }
+            };
+            pc.onicecandidate = (ev) => {
+              if (ev.candidate) {
+                void fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/signal`, {
+                  method: 'POST',
+                  headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+                  body: JSON.stringify({
+                    callId: sig.callId,
+                    roomId: room?.id ?? null,
+                    toMemberId: sig.fromMemberId,
+                    callMode: 'mic',
+                    signalType: 'ice',
+                    payload: { candidate: ev.candidate.toJSON() },
+                  }),
+                });
+              }
+            };
+
+            await pc.setRemoteDescription(
+              new RTCSessionDescription(
+                sig.payloadJson.sdp as RTCSessionDescriptionInit
+              )
+            );
+            await flushPendingIce(sig.fromMemberId, pc);
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            await fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/signal`, {
+              method: 'POST',
+              headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+              body: JSON.stringify({
+                callId: sig.callId,
+                roomId: room?.id ?? null,
+                toMemberId: sig.fromMemberId,
+                callMode: 'mic',
+                signalType: 'answer',
+                payload: { sdp: pc.localDescription?.toJSON() },
+              }),
+            });
+          } else if (sig.signalType === 'answer' && sig.payloadJson.sdp) {
+            const pc = peersRef.current.get(sig.fromMemberId);
+            if (pc && !pc.currentRemoteDescription) {
+              await pc.setRemoteDescription(
+                new RTCSessionDescription(
+                  sig.payloadJson.sdp as RTCSessionDescriptionInit
+                )
+              );
+              await flushPendingIce(sig.fromMemberId, pc);
+            }
+          } else if (sig.signalType === 'ice' && sig.payloadJson.candidate) {
+            const cand = sig.payloadJson.candidate as RTCIceCandidateInit;
+            const pc = peersRef.current.get(sig.fromMemberId);
+            if (pc && pc.remoteDescription) {
+              await pc.addIceCandidate(new RTCIceCandidate(cand));
+            } else {
+              const queue = pendingIceRef.current.get(sig.fromMemberId) ?? [];
+              queue.push(cand);
+              pendingIceRef.current.set(sig.fromMemberId, queue);
+            }
+          } else if (sig.signalType === 'hangup') {
+            pendingIceRef.current.delete(sig.fromMemberId);
+            const pc = peersRef.current.get(sig.fromMemberId);
+            if (pc) {
+              pc.close();
+              peersRef.current.delete(sig.fromMemberId);
+            }
+            setRemoteStreams((prev) => {
+              const next = { ...prev };
+              delete next[sig.fromMemberId];
+              return next;
+            });
+          }
+        } catch {
+          // ignore transient WebRTC mic signaling error
+        }
+      })();
+    }
+  }, [incomingMicSignals, room?.id, slug]);
+
+  async function postMicAction(payload: Record<string, unknown>) {
+    const res = await fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/mic`, {
+      method: 'POST',
+      headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      setStatusNotice(data.error || 'تعذر تنفيذ إجراء المايك');
+      return false;
+    }
+    await onRefreshMics();
+    return true;
+  }
+
+  async function handleClaimMic(slotIndex: number) {
+    if (!room) return;
+    setStatusNotice(null);
+    setBusySlot(slotIndex);
+    try {
+      const ok = await postMicAction({
+        action: 'claim',
+        roomId: room.id,
+        slotIndex,
+      });
+      if (!ok) return;
+
+      if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: false,
+          });
+          localStreamRef.current = stream;
+
+          // Connect P2P audio to other active mic holders and passive listeners in the room
+          const otherHolders = mics
+            .map((m) => m.holderMemberId)
+            .filter(
+              (id): id is number => id !== null && id !== viewer.memberId
+            );
+          const roomListenerIds = roomOccupants
+            .filter(
+              (m) =>
+                m.id !== viewer.memberId &&
+                m.currentRoomId === room.id &&
+                !m.isStealth
+            )
+            .map((m) => m.id);
+          const targetPeerIds = Array.from(
+            new Set([...otherHolders, ...roomListenerIds])
+          ).slice(0, 15);
+
+          for (const targetId of targetPeerIds) {
+            const existingPc = peersRef.current.get(targetId);
+            if (existingPc) {
+              existingPc.close();
+            }
+            const pc = new RTCPeerConnection(RTC_CONFIG);
+            peersRef.current.set(targetId, pc);
+            stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+            pc.ontrack = (ev) => {
+              if (ev.streams[0]) {
+                setRemoteStreams((prev) => ({ ...prev, [targetId]: ev.streams[0] }));
+              }
+            };
+            const callId = crypto.randomUUID();
+            pc.onicecandidate = (ev) => {
+              if (ev.candidate) {
+                void fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/signal`, {
+                  method: 'POST',
+                  headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+                  body: JSON.stringify({
+                    callId,
+                    roomId: room.id,
+                    toMemberId: targetId,
+                    callMode: 'mic',
+                    signalType: 'ice',
+                    payload: { candidate: ev.candidate.toJSON() },
+                  }),
+                });
+              }
+            };
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            await fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/signal`, {
+              method: 'POST',
+              headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+              body: JSON.stringify({
+                callId,
+                roomId: room.id,
+                toMemberId: targetId,
+                callMode: 'mic',
+                signalType: 'offer',
+                payload: { sdp: pc.localDescription?.toJSON() },
+              }),
+            });
+          }
+
+          // Simple volume activity check for speaking wave
+          const Ctx = window.AudioContext;
+          if (Ctx) {
+            const audioCtx = new Ctx();
+            audioCtxRef.current = audioCtx;
+            const source = audioCtx.createMediaStreamSource(stream);
+            const analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 256;
+            source.connect(analyser);
+            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+            let lastSpeaking = false;
+            speakingIntervalRef.current = window.setInterval(() => {
+              analyser.getByteFrequencyData(dataArray);
+              const avg =
+                dataArray.reduce((sum, v) => sum + v, 0) / dataArray.length;
+              const nowSpeaking = avg > 24;
+              if (nowSpeaking !== lastSpeaking) {
+                lastSpeaking = nowSpeaking;
+                void fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/mic`, {
+                  method: 'POST',
+                  headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+                  body: JSON.stringify({
+                    action: 'speaking',
+                    roomId: room.id,
+                    slotIndex,
+                    isSpeaking: nowSpeaking,
+                  }),
+                });
+              }
+            }, 900);
+          }
+        } catch {
+          setStatusNotice(
+            'تم حجز المايك، لكن تعذر الوصول إلى الميكروفون في هذا المتصفح'
+          );
+        }
+      }
+    } finally {
+      setBusySlot(null);
+    }
+  }
+
+  async function handleLeaveMic(slotIndex: number) {
+    if (!room) return;
+    setBusySlot(slotIndex);
+    try {
+      const peerIds = Array.from(peersRef.current.keys());
+      for (const peerId of peerIds) {
+        void fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/signal`, {
+          method: 'POST',
+          headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            roomId: room.id,
+            toMemberId: peerId,
+            callMode: 'mic',
+            signalType: 'hangup',
+            payload: {},
+          }),
+        }).catch(() => {});
+      }
+      cleanupLocalAudio();
+      await postMicAction({
+        action: 'leave',
+        roomId: room.id,
+        slotIndex,
+      });
+    } finally {
+      setBusySlot(null);
+    }
+  }
+
+  if (!room || !room.voiceEnabled) {
+    return null;
+  }
+
+  const orderedSlots = [0, 1, 2, 3, 4].map(
+    (idx) =>
+      mics.find((m) => m.slotIndex === idx) ?? {
+        id: idx,
+        roomId: room.id,
+        slotIndex: idx,
+        holderMemberId: null,
+        holderNickname: null,
+        holderDecoratedNick: null,
+        holderAvatarMediaId: null,
+        holderNickColor: null,
+        isMutedByMod: false,
+        isSpeaking: false,
+        updatedAt: '',
+      }
+  );
+
+  return (
+    <section className="shrink-0 border-b border-white/10 bg-slate-900/80 px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {orderedSlots.map((slot) => {
+            const isOccupied = slot.holderMemberId !== null;
+            const isMine = slot.holderMemberId === viewer.memberId;
+
+            return (
+              <div
+                key={slot.slotIndex}
+                id={`mic${slot.slotIndex}`}
+                data-testid={`mic-slot-${slot.slotIndex}`}
+                className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition ${
+                  slot.isSpeaking && !slot.isMutedByMod
+                    ? 'border-emerald-400 bg-emerald-500/15 ring-1 ring-emerald-400/50'
+                    : isOccupied
+                    ? 'border-amber-400/40 bg-slate-950/80'
+                    : 'border-white/10 bg-slate-950/40 hover:border-white/25'
+                }`}
+              >
+                {!isOccupied ? (
+                  <button
+                    type="button"
+                    disabled={busySlot === slot.slotIndex}
+                    onClick={() => handleClaimMic(slot.slotIndex)}
+                    className="flex items-center gap-1 text-slate-300 hover:text-white"
+                    title={`استلام مايك #${slot.slotIndex + 1}`}
+                  >
+                    <Mic className="h-3.5 w-3.5 text-slate-400" />
+                    <span className="text-[11px] font-medium">
+                      مايك {slot.slotIndex + 1}
+                    </span>
+                  </button>
+                ) : (
+                  <>
+                    {slot.holderAvatarMediaId ? (
+                      <img
+                        src={`/api/t/${slug}/media/${slot.holderAvatarMediaId}`}
+                        alt={slot.holderNickname || 'mic'}
+                        className="h-5 w-5 rounded-full object-cover"
+                      />
+                    ) : (
+                      <span
+                        className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                        style={{ backgroundColor: slot.holderNickColor || '#d97706' }}
+                      >
+                        {(slot.holderNickname || '؟').slice(0, 1)}
+                      </span>
+                    )}
+
+                    <span
+                      className="max-w-20 truncate text-[11px] font-bold"
+                      style={{ color: slot.holderNickColor || '#ffffff' }}
+                    >
+                      {slot.holderDecoratedNick || slot.holderNickname}
+                    </span>
+
+                    {slot.isMutedByMod && (
+                      <span className="rounded bg-rose-500/20 px-1 text-[9px] text-rose-300">
+                        مكتوم
+                      </span>
+                    )}
+
+                    {isMine && (
+                      <button
+                        type="button"
+                        onClick={() => handleLeaveMic(slot.slotIndex)}
+                        className="rounded p-0.5 text-rose-400 hover:bg-rose-500/20"
+                        title="ترك المايك"
+                      >
+                        <PhoneOff className="h-3 w-3" />
+                      </button>
+                    )}
+
+                    {canControlMics && !isMine && (
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            postMicAction({
+                              action: slot.isMutedByMod ? 'mod_unmute' : 'mod_mute',
+                              roomId: room.id,
+                              slotIndex: slot.slotIndex,
+                            })
+                          }
+                          className="rounded p-0.5 text-amber-300 hover:bg-amber-500/20"
+                          title={slot.isMutedByMod ? 'فك كتم المايك' : 'كتم المايك'}
+                        >
+                          {slot.isMutedByMod ? (
+                            <Mic className="h-3 w-3" />
+                          ) : (
+                            <MicOff className="h-3 w-3" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            postMicAction({
+                              action: 'mod_pull',
+                              roomId: room.id,
+                              slotIndex: slot.slotIndex,
+                            })
+                          }
+                          className="rounded px-1 text-[10px] font-bold text-rose-300 hover:bg-rose-500/20"
+                          title="سحب المايك"
+                        >
+                          سحب
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            id="muteall"
+            type="button"
+            onClick={() => setMuteAllLocal((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+              muteAllLocal
+                ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                : 'border-white/10 bg-slate-950/60 text-slate-300 hover:text-white'
+            }`}
+          >
+            {muteAllLocal ? (
+              <VolumeX className="h-3.5 w-3.5" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5" />
+            )}
+            <span>{muteAllLocal ? 'إلغاء كتم السماع' : 'كتم الكل'}</span>
+          </button>
+        </div>
+      </div>
+
+      {statusNotice && (
+        <p className="mt-1.5 text-[11px] text-amber-300">{statusNotice}</p>
+      )}
+
+      {/* Hidden remote audio elements for room mic streams */}
+      {Object.entries(remoteStreams).map(([memberId, stream]) => (
+        <RemoteMicAudio
+          key={memberId}
+          stream={stream}
+          muted={muteAllLocal}
+        />
+      ))}
+    </section>
+  );
+}
+
+function RemoteMicAudio({
+  stream,
+  muted,
+}: {
+  stream: MediaStream;
+  muted: boolean;
+}) {
+  const ref = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.srcObject = stream;
+      ref.current.muted = muted;
+    }
+  }, [stream, muted]);
+  return <audio ref={ref} autoPlay playsInline className="hidden" />;
+}

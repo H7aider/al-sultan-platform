@@ -1,0 +1,193 @@
+import { NextResponse } from 'next/server';
+import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
+import { matchWordFilters } from '@/lib/arabic';
+import { fetchTenantMedia } from '@/lib/media';
+import {
+  getRouteParams,
+  serializeSelfContext,
+} from '@/components/chat/server/chat-helpers';
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+
+export async function PATCH(
+  req: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const { slug } = await getRouteParams(context);
+    const authCtx = await requireTenantAuth(req, slug);
+    const { scope } = authCtx;
+
+    const member = await scope.getMemberById(authCtx.memberId);
+    if (!member) {
+      return NextResponse.json(
+        { error: 'العضوية غير موجودة', code: 'MEMBER_NOT_FOUND' },
+        { status: 404 }
+      );
+    }
+
+    const body = (await req.json().catch(() => ({}))) as {
+      nickname?: string;
+      decoratedNick?: string | null;
+      nickColor?: string;
+      msgColor?: string;
+      msgBg?: string | null;
+      statusBio?: string | null;
+      country?: string;
+      avatarMediaId?: string | null;
+      coverMediaId?: string | null;
+      pmDisabled?: boolean;
+      alertsDisabled?: boolean;
+    };
+
+    const patch: Record<string, unknown> = {};
+    const filters = await scope.listWordFilters(true);
+
+    if (typeof body.nickname === 'string') {
+      const trimmed = body.nickname.trim();
+      if (trimmed.length < 2 || trimmed.length > 40) {
+        return NextResponse.json(
+          { error: 'الاسم المستعار يجب أن يكون بين حرفين و40 حرفاً', code: 'INVALID_NICKNAME' },
+          { status: 400 }
+        );
+      }
+      const wf = matchWordFilters(trimmed, filters);
+      if (wf.blocked) {
+        return NextResponse.json(
+          { error: 'الاسم المستعار يحتوي على كلمات غير مسموح بها', code: 'WORD_FILTER_BLOCKED' },
+          { status: 400 }
+        );
+      }
+      const finalNick = wf.sanitizedText.trim();
+      if (finalNick.length < 2 || finalNick.length > 40) {
+        return NextResponse.json(
+          {
+            error: 'الاسم المستعار غير صالح أو قصير جداً بعد التصفية (يجب أن يكون حرفين على الأقل)',
+            code: 'INVALID_NICKNAME',
+          },
+          { status: 400 }
+        );
+      }
+      patch.nickname = finalNick;
+      const prev = Array.isArray(member.previousNicksJson)
+        ? [...member.previousNicksJson]
+        : [];
+      if (!prev.includes(member.nickname)) prev.push(member.nickname);
+      if (!prev.includes(finalNick)) prev.push(finalNick);
+      patch.previousNicksJson = prev.slice(-20);
+      if (body.decoratedNick === undefined) {
+        patch.decoratedNick = finalNick;
+      }
+    }
+
+    if (body.decoratedNick !== undefined) {
+      if (body.decoratedNick === null || body.decoratedNick.trim() === '') {
+        patch.decoratedNick = (patch.nickname as string | undefined) ?? member.nickname;
+      } else {
+        const trimmedDec = body.decoratedNick.trim().slice(0, 120);
+        const wf = matchWordFilters(trimmedDec, filters);
+        if (wf.blocked) {
+          return NextResponse.json(
+            { error: 'الزخرفة تحتوي على كلمات غير مسموح بها', code: 'WORD_FILTER_BLOCKED' },
+            { status: 400 }
+          );
+        }
+        const cleanDec = wf.sanitizedText.trim();
+        if (cleanDec.length < 2) {
+          return NextResponse.json(
+            {
+              error: 'الاسم المزخرف غير صالح أو قصير جداً بعد التصفية',
+              code: 'INVALID_NICKNAME',
+            },
+            { status: 400 }
+          );
+        }
+        patch.decoratedNick = cleanDec;
+      }
+    }
+
+    if (typeof body.nickColor === 'string' && HEX_COLOR_RE.test(body.nickColor.trim())) {
+      patch.nickColor = body.nickColor.trim();
+    }
+    if (typeof body.msgColor === 'string' && HEX_COLOR_RE.test(body.msgColor.trim())) {
+      patch.msgColor = body.msgColor.trim();
+    }
+    if (body.msgBg === null || body.msgBg === '') {
+      patch.msgBg = null;
+    } else if (typeof body.msgBg === 'string' && HEX_COLOR_RE.test(body.msgBg.trim())) {
+      patch.msgBg = body.msgBg.trim();
+    }
+
+    if (body.statusBio !== undefined) {
+      if (body.statusBio === null || body.statusBio.trim() === '') {
+        patch.statusBio = null;
+      } else {
+        const bio = body.statusBio.trim().slice(0, 200);
+        const wf = matchWordFilters(bio, filters);
+        if (wf.blocked) {
+          return NextResponse.json(
+            { error: 'الحالة الشخصية تحتوي على كلمات غير مسموح بها', code: 'WORD_FILTER_BLOCKED' },
+            { status: 400 }
+          );
+        }
+        patch.statusBio = wf.sanitizedText;
+      }
+    }
+
+    if (typeof body.country === 'string' && /^[A-Z]{2,8}$/i.test(body.country.trim())) {
+      patch.country = body.country.trim().toUpperCase();
+    }
+
+    if (body.avatarMediaId !== undefined) {
+      if (body.avatarMediaId === null || body.avatarMediaId === '') {
+        patch.avatarMediaId = null;
+      } else {
+        const media = await fetchTenantMedia(scope, body.avatarMediaId);
+        if (!media) {
+          return NextResponse.json(
+            { error: 'الصورة الشخصية غير موجودة في هذا الشات', code: 'MEDIA_NOT_FOUND' },
+            { status: 404 }
+          );
+        }
+        patch.avatarMediaId = media.id;
+      }
+    }
+
+    if (body.coverMediaId !== undefined) {
+      if (body.coverMediaId === null || body.coverMediaId === '') {
+        patch.coverMediaId = null;
+      } else {
+        const media = await fetchTenantMedia(scope, body.coverMediaId);
+        if (!media) {
+          return NextResponse.json(
+            { error: 'صورة الغلاف غير موجودة في هذا الشات', code: 'MEDIA_NOT_FOUND' },
+            { status: 404 }
+          );
+        }
+        patch.coverMediaId = media.id;
+      }
+    }
+
+    if (typeof body.pmDisabled === 'boolean') {
+      patch.pmDisabled = body.pmDisabled;
+    }
+    if (typeof body.alertsDisabled === 'boolean') {
+      patch.alertsDisabled = body.alertsDisabled;
+    }
+
+    const updated =
+      Object.keys(patch).length > 0
+        ? await scope.updateMember(authCtx.memberId, patch)
+        : member;
+
+    const ranksList = await scope.listRanks();
+    const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
+
+    return NextResponse.json({
+      ok: true,
+      self: serializeSelfContext(authCtx, updated ?? member, ranksMap),
+    });
+  } catch (err) {
+    return authErrorResponse(err);
+  }
+}
