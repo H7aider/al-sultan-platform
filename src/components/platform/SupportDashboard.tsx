@@ -179,7 +179,7 @@ export default function SupportDashboard({
             filtered.map((tenant) => (
               <div
                 key={tenant.id}
-                className="flex flex-col justify-between rounded-2xl border border-white/10 bg-slate-900/75 p-5 backdrop-blur-xl transition hover:border-sky-500/40"
+                className="flex flex-col justify-between rounded-2xl border border-white/10 bg-slate-900/90 p-5 [content-visibility:auto] [contain-intrinsic-size:260px] transition hover:border-sky-500/40"
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">

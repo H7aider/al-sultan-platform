@@ -135,8 +135,10 @@ export default function SuperAdminDashboard({
 
   const [tenantSearch, setTenantSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [visibleTenantsCount, setVisibleTenantsCount] = useState(30);
   const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState('all');
+  const [visibleUsersCount, setVisibleUsersCount] = useState(50);
   const [auditScope, setAuditScope] = useState<'all' | 'platform' | 'tenants'>('all');
 
   const [stealthEntry, setStealthEntry] = useState(false);
@@ -274,6 +276,11 @@ export default function SuperAdminDashboard({
     });
   }, [tenants, tenantSearch, statusFilter]);
 
+  const visibleTenants = useMemo(
+    () => filteredTenants.slice(0, visibleTenantsCount),
+    [filteredTenants, visibleTenantsCount]
+  );
+
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     return users.filter((u) => {
@@ -286,6 +293,11 @@ export default function SuperAdminDashboard({
       );
     });
   }, [users, userSearch, userRoleFilter]);
+
+  const visibleUsers = useMemo(
+    () => filteredUsers.slice(0, visibleUsersCount),
+    [filteredUsers, visibleUsersCount]
+  );
 
   const filteredAudit = useMemo(() => {
     if (auditScope === 'platform') {
@@ -690,14 +702,20 @@ export default function SuperAdminDashboard({
                   <input
                     type="text"
                     value={tenantSearch}
-                    onChange={(e) => setTenantSearch(e.target.value)}
+                    onChange={(e) => {
+                      setTenantSearch(e.target.value);
+                      setVisibleTenantsCount(30);
+                    }}
                     placeholder="ابحث بالاسم أو الرابط أو المالك..."
                     className="w-64 rounded-xl border border-white/10 bg-slate-950/80 py-2 pe-3 ps-9 text-sm text-white placeholder:text-slate-500 focus:border-amber-500/50 focus:outline-none"
                   />
                 </div>
                 <select
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    setVisibleTenantsCount(30);
+                  }}
                   className="rounded-xl border border-white/10 bg-slate-950/80 px-3 py-2 text-sm text-white focus:border-amber-500/50 focus:outline-none"
                 >
                   <option value="all">جميع الحالات</option>
@@ -725,13 +743,14 @@ export default function SuperAdminDashboard({
                   لا توجد شاتات مطابقة للبحث الحالي.
                 </div>
               ) : (
-                filteredTenants.map((tenant) => {
-                  const badge = STATUS_BADGES[tenant.status] ?? STATUS_BADGES.active;
-                  return (
-                    <div
-                      key={tenant.id}
-                      className="rounded-2xl border border-white/10 bg-slate-900/75 p-5 backdrop-blur-xl transition hover:border-amber-500/30"
-                    >
+                <>
+                  {visibleTenants.map((tenant) => {
+                    const badge = STATUS_BADGES[tenant.status] ?? STATUS_BADGES.active;
+                    return (
+                      <div
+                        key={tenant.id}
+                        className="rounded-2xl border border-white/10 bg-slate-900/90 p-5 transition hover:border-amber-500/30"
+                      >
                       <div className="flex flex-wrap items-start justify-between gap-4">
                         <div className="space-y-2">
                           <div className="flex flex-wrap items-center gap-2.5">
@@ -871,8 +890,23 @@ export default function SuperAdminDashboard({
                         </div>
                       </div>
                     </div>
-                  );
-                })
+                    );
+                  })}
+                  {filteredTenants.length > visibleTenants.length && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-slate-900/70 px-5 py-3 text-xs text-slate-300">
+                      <span>
+                        عرض {visibleTenants.length} من أصل {filteredTenants.length} شات
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setVisibleTenantsCount((c) => c + 30)}
+                        className="rounded-xl border border-amber-500/35 bg-amber-500/15 px-4 py-2 font-bold text-amber-200 transition hover:bg-amber-500/25"
+                      >
+                        عرض المزيد (30 شات إضافي)
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </section>
@@ -888,14 +922,20 @@ export default function SuperAdminDashboard({
                   <input
                     type="text"
                     value={userSearch}
-                    onChange={(e) => setUserSearch(e.target.value)}
+                    onChange={(e) => {
+                      setUserSearch(e.target.value);
+                      setVisibleUsersCount(50);
+                    }}
                     placeholder="بحث في المستخدمين..."
                     className="w-60 rounded-xl border border-white/10 bg-slate-950/80 py-2 pe-3 ps-9 text-sm text-white placeholder:text-slate-500 focus:border-amber-500/50 focus:outline-none"
                   />
                 </div>
                 <select
                   value={userRoleFilter}
-                  onChange={(e) => setUserRoleFilter(e.target.value)}
+                  onChange={(e) => {
+                    setUserRoleFilter(e.target.value);
+                    setVisibleUsersCount(50);
+                  }}
                   className="rounded-xl border border-white/10 bg-slate-950/80 px-3 py-2 text-sm text-white focus:border-amber-500/50 focus:outline-none"
                 >
                   <option value="all">جميع الأدوار</option>
@@ -929,7 +969,7 @@ export default function SuperAdminDashboard({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/10">
-                    {filteredUsers.map((u) => (
+                    {visibleUsers.map((u) => (
                       <tr key={u.id} className="hover:bg-white/[0.02]">
                         <td className="px-4 py-3 font-semibold text-white">
                           {u.displayName}
@@ -986,6 +1026,20 @@ export default function SuperAdminDashboard({
                 </table>
               </div>
             </div>
+            {filteredUsers.length > visibleUsers.length && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-slate-900/70 px-5 py-3 text-xs text-slate-300">
+                <span>
+                  عرض {visibleUsers.length} من أصل {filteredUsers.length} مستخدم
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVisibleUsersCount((c) => c + 50)}
+                  className="rounded-xl border border-amber-500/35 bg-amber-500/15 px-4 py-2 font-bold text-amber-200 transition hover:bg-amber-500/25"
+                >
+                  عرض المزيد (50 مستخدم إضافي)
+                </button>
+              </div>
+            )}
           </section>
         )}
 
