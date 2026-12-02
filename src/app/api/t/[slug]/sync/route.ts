@@ -38,11 +38,14 @@ export async function GET(
     const afterSignalId = parseCursor(url.searchParams.get('afterSignalId'));
     const afterAlertId = parseCursor(url.searchParams.get('afterAlertId'));
 
-    await scope.touchPresence(authCtx.memberId, authCtx.sessionId);
-    await scope.cleanupEmptyTempRooms();
-    await cleanupStaleWebrtcAndMics(tenant.id);
+    const [, , , member, defaultRoomId] = await Promise.all([
+      scope.touchPresence(authCtx.memberId, authCtx.sessionId),
+      scope.cleanupEmptyTempRooms(),
+      cleanupStaleWebrtcAndMics(tenant.id),
+      scope.getMemberById(authCtx.memberId),
+      resolveDefaultRoomId(scope),
+    ]);
 
-    const member = await scope.getMemberById(authCtx.memberId);
     if (!member) {
       return NextResponse.json(
         { error: 'العضوية غير موجودة', code: 'MEMBER_NOT_FOUND' },
@@ -50,7 +53,6 @@ export async function GET(
       );
     }
 
-    const defaultRoomId = await resolveDefaultRoomId(scope);
     let effectiveRoomId: number | null = member.currentRoomId ?? defaultRoomId;
 
     if (effectiveRoomId !== null) {

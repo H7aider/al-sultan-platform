@@ -18,6 +18,7 @@ import { validMediaFixture } from '../helpers/media-fixtures';
 test.describe('Tier 3 — Moderation, Ranks, Wall, Ratings & Events (T3-11..T3-18)', () => {
   test('T3-11: Avatar Upload + Delete Avatar Moderation + Audit Log', async ({
     browser,
+    request,
   }) => {
     const ownerCtx = await browser.newContext({ baseURL: BASE_URL });
     const memCtx = await browser.newContext({ baseURL: BASE_URL });
@@ -26,7 +27,7 @@ test.describe('Tier 3 — Moderation, Ranks, Wall, Ratings & Events (T3-11..T3-1
       const { tenant } = await provisionTenantViaSuperAdmin(ownerCtx.request);
       await apiOverrideEnterTenant(ownerCtx.request, tenant.id);
 
-      const member = await apiTenantRegister(memCtx.request, tenant.slug);
+      const member = await apiTenantRegister(request, tenant.slug);
       const png = validMediaFixture('png', 'avatar-mod.png');
       const upRes = await memCtx.request.post(
         `${BASE_URL}/api/t/${tenant.slug}/media`,
@@ -417,6 +418,7 @@ test.describe('Tier 3 — Moderation, Ranks, Wall, Ratings & Events (T3-11..T3-1
 
   test('T3-16: 5-Star Rating + Member Card + Ignore (Messages Hidden While Rating Remains)', async ({
     browser,
+    request,
   }) => {
     const ownerCtx = await browser.newContext({ baseURL: BASE_URL });
     const ctxA = await browser.newContext({ baseURL: BASE_URL });
@@ -425,7 +427,7 @@ test.describe('Tier 3 — Moderation, Ranks, Wall, Ratings & Events (T3-11..T3-1
       await apiPlatformLogin(ownerCtx.request, SEEDED_PLATFORM_USERS.superAdmin);
       const { tenant } = await provisionTenantViaSuperAdmin(ownerCtx.request);
 
-      const memA = await apiTenantRegister(ctxA.request, tenant.slug);
+      const memA = await apiTenantRegister(request, tenant.slug);
       const memB = await apiTenantRegister(ctxB.request, tenant.slug);
 
       const rateRes = await ctxA.request.post(
@@ -567,6 +569,7 @@ test.describe('Tier 3 — Moderation, Ranks, Wall, Ratings & Events (T3-11..T3-1
 
   test('T3-18: Send Gift + Points Increment + Room Celebration + Profile Badge/History', async ({
     browser,
+    request,
   }) => {
     const ownerCtx = await browser.newContext({ baseURL: BASE_URL });
     const recCtx = await browser.newContext({ baseURL: BASE_URL });
@@ -575,7 +578,7 @@ test.describe('Tier 3 — Moderation, Ranks, Wall, Ratings & Events (T3-11..T3-1
       const { tenant } = await provisionTenantViaSuperAdmin(ownerCtx.request);
       await apiOverrideEnterTenant(ownerCtx.request, tenant.id);
 
-      const recipient = await apiTenantRegister(recCtx.request, tenant.slug, {
+      const recipient = await apiTenantRegister(request, tenant.slug, {
         nickname: `متألق_${uniqueId('gf').slice(-4)}`,
       });
       const initialPoints = recipient.self.points;

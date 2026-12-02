@@ -131,6 +131,7 @@ export function ChatWorkspace({
   const afterAlertIdRef = useRef<number>(0);
   const activeRoomIdRef = useRef<number | null>(initialData.activeRoomId);
   const syncInFlightRef = useRef<boolean>(false);
+  const ejectedRef = useRef<boolean>(false);
   const syncEpochRef = useRef<number>(0);
   const pendingSyncOptsRef = useRef<{
     forceRoomId?: number | null;
@@ -178,6 +179,9 @@ export function ChatWorkspace({
 
   const runSync = useCallback(
     async (opts?: { forceRoomId?: number | null; resetMessages?: boolean }) => {
+      if (ejectedRef.current) {
+        return;
+      }
       if (syncInFlightRef.current) {
         if (opts?.forceRoomId !== undefined || opts?.resetMessages) {
           pendingSyncOptsRef.current = opts;
@@ -216,6 +220,7 @@ export function ChatWorkspace({
             errData.code === 'UNAUTHORIZED' ||
             errData.code === 'MEMBER_INACTIVE'
           ) {
+            ejectedRef.current = true;
             router.refresh();
             return;
           }
@@ -370,13 +375,13 @@ export function ChatWorkspace({
   // 1s sync loop + visibilitychange catch-up
   useEffect(() => {
     const timer = window.setInterval(() => {
-      if (!document.hidden) {
+      if (!document.hidden && !ejectedRef.current) {
         void runSync();
       }
     }, 1000);
 
     const onVisibility = () => {
-      if (!document.hidden) {
+      if (!document.hidden && !ejectedRef.current) {
         void runSync();
       }
     };
@@ -409,6 +414,7 @@ export function ChatWorkspace({
     setActiveRoomId(roomId);
     setMics(data.mics ?? []);
     setMessages([]);
+    setReplyTo(null);
     afterMessageIdRef.current = 0;
     await runSync({ forceRoomId: roomId, resetMessages: true });
     return { ok: true };
@@ -431,6 +437,7 @@ export function ChatWorkspace({
       activeRoomIdRef.current = data.fallbackRoomId;
       setActiveRoomId(data.fallbackRoomId);
       setMessages([]);
+      setReplyTo(null);
       afterMessageIdRef.current = 0;
       await runSync({ forceRoomId: data.fallbackRoomId, resetMessages: true });
     }
@@ -700,10 +707,14 @@ export function ChatWorkspace({
         </div>
       )}
 
-      {/* Desktop 3-Column Grid */}
-      <div className="hidden lg:grid flex-1 min-h-0 lg:grid-cols-[260px_minmax(0,1fr)_280px] xl:grid-cols-[280px_minmax(0,1fr)_310px]">
+      {/* Responsive Workspace: 3-Column Desktop Grid + Single-Pane Mobile View */}
+      <div className="flex flex-1 min-h-0 flex-col lg:grid lg:grid-cols-[260px_minmax(0,1fr)_280px] xl:grid-cols-[280px_minmax(0,1fr)_310px]">
         {/* Right in RTL (Start): Room Sidebar */}
-        <div className="min-h-0 overflow-hidden">
+        <div
+          className={`${
+            mobileTab === 'rooms' ? 'flex-1 min-h-0 overflow-hidden' : 'hidden'
+          } lg:block lg:flex-none lg:min-h-0 lg:overflow-hidden`}
+        >
           <RoomSidebar
             slug={tenant.slug}
             viewer={viewer}
@@ -712,16 +723,34 @@ export function ChatWorkspace({
             activeCenterTab={centerTab}
             sidebarBanners={sidebarBanners}
             primaryColor={tenant.settings.primaryColor}
-            onSelectCenterTab={setCenterTab}
-            onJoinRoom={handleJoinRoom}
+            onSelectCenterTab={(tab) => {
+              setCenterTab(tab);
+              setMobileTab(tab);
+            }}
+            onJoinRoom={async (id, pwd) => {
+              const res = await handleJoinRoom(id, pwd);
+              if (res.ok) {
+                setCenterTab('chat');
+                setMobileTab('chat');
+              }
+              return res;
+            }}
             onRoomCreated={() => runSync()}
           />
         </div>
 
-        {/* Center: Chat / Wall / Events */}
-        <main className="flex min-h-0 flex-col bg-slate-950/40">
+        {/* Center: Chat / Wall / Events (+ mobile PM/Settings tab cards) */}
+        <main
+          className={`${
+            mobileTab === 'rooms' || mobileTab === 'members' ? 'hidden' : 'flex flex-1'
+          } lg:flex lg:flex-none min-h-0 flex-col bg-slate-950/40`}
+        >
           {centerTab === 'chat' && (
-            <>
+            <div
+              className={`${
+                mobileTab === 'pm' || mobileTab === 'settings' ? 'hidden lg:flex' : 'flex'
+              } flex-1 min-h-0 flex-col`}
+            >
               <RoomMicStage
                 slug={tenant.slug}
                 viewer={viewer}
@@ -729,6 +758,7 @@ export function ChatWorkspace({
                 mics={mics}
                 roomOccupants={onlineMembers}
                 incomingMicSignals={signals}
+                onMicsUpdated={setMics}
                 onRefreshMics={() => runSync()}
               />
               <ChatFeed
@@ -747,14 +777,24 @@ export function ChatWorkspace({
                 activeRoom={activeRoom}
                 replyTo={replyTo}
                 primaryColor={tenant.settings.primaryColor}
-                onCancelReply={() => setReplyTo(null)}
+                onCancelReply={(expectedId) =>
+                  setReplyTo((prev) =>
+                    expectedId === undefined || (prev?.id ?? null) === expectedId
+                      ? null
+                      : prev
+                  )
+                }
                 onSendMessage={handleSendMessage}
               />
-            </>
+            </div>
           )}
 
           {centerTab === 'wall' && (
-            <div className="flex-1 overflow-y-auto p-4 md:p-6">
+            <div
+              className={`${
+                mobileTab === 'pm' || mobileTab === 'settings' ? 'hidden lg:block' : 'block'
+              } flex-1 overflow-y-auto p-3 sm:p-4 lg:p-6`}
+            >
               {slots?.wallTabSlot ?? (
                 <WallPanel
                   slug={tenant.slug}
@@ -767,7 +807,11 @@ export function ChatWorkspace({
           )}
 
           {centerTab === 'events' && (
-            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4">
+            <div
+              className={`${
+                mobileTab === 'pm' || mobileTab === 'settings' ? 'hidden lg:block' : 'block'
+              } flex-1 overflow-y-auto p-3 sm:p-4 lg:p-6 space-y-4`}
+            >
               {slots?.eventsTabSlot ? (
                 <>
                   {activeEvent && (
@@ -793,10 +837,40 @@ export function ChatWorkspace({
               )}
             </div>
           )}
+
+          {mobileTab === 'pm' && (
+            <div className="lg:hidden flex-1 overflow-y-auto p-3">
+              <button
+                type="button"
+                onClick={() => setPmOpen(true)}
+                className="w-full rounded-xl py-3 text-sm font-bold text-white"
+                style={{ backgroundColor: tenant.settings.primaryColor }}
+              >
+                فتح محادثات الخاص ({unreadPmCount} غير مقروءة)
+              </button>
+            </div>
+          )}
+
+          {mobileTab === 'settings' && (
+            <div className="lg:hidden flex-1 overflow-y-auto p-4">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="w-full rounded-xl py-3 text-sm font-bold text-white"
+                style={{ backgroundColor: tenant.settings.primaryColor }}
+              >
+                فتح إعدادات الحساب
+              </button>
+            </div>
+          )}
         </main>
 
         {/* Left in RTL (End): Members Sidebar */}
-        <div className="min-h-0 overflow-hidden">
+        <div
+          className={`${
+            mobileTab === 'members' ? 'flex-1 min-h-0 overflow-hidden' : 'hidden'
+          } lg:block lg:flex-none lg:min-h-0 lg:overflow-hidden`}
+        >
           <MembersSidebar
             slug={tenant.slug}
             viewer={viewer}
@@ -809,138 +883,10 @@ export function ChatWorkspace({
         </div>
       </div>
 
-      {/* Mobile View (< 1024px) */}
-      <div className="flex lg:hidden flex-1 min-h-0 flex-col bg-slate-950/40">
-        {mobileTab === 'chat' && (
-          <>
-            <RoomMicStage
-              slug={tenant.slug}
-              viewer={viewer}
-              room={activeRoom}
-              mics={mics}
-              roomOccupants={onlineMembers}
-              incomingMicSignals={signals}
-              onRefreshMics={() => runSync()}
-            />
-            <ChatFeed
-              slug={tenant.slug}
-              viewer={viewer}
-              messages={messages}
-              onlineMembers={onlineMembers}
-              onReplyMessage={setReplyTo}
-              onReactMessage={handleReactMessage}
-              onDeleteMessage={handleDeleteMessage}
-              onMemberClick={handleMemberClickById}
-            />
-            <ChatComposer
-              slug={tenant.slug}
-              viewer={viewer}
-              activeRoom={activeRoom}
-              replyTo={replyTo}
-              primaryColor={tenant.settings.primaryColor}
-              onCancelReply={() => setReplyTo(null)}
-              onSendMessage={handleSendMessage}
-            />
-          </>
-        )}
-
-        {mobileTab === 'members' && (
-          <div className="flex-1 min-h-0 overflow-hidden">
-            <MembersSidebar
-              slug={tenant.slug}
-              viewer={viewer}
-              members={onlineMembers}
-              rooms={rooms}
-              unreadPmCount={unreadPmCount}
-              onSelectMember={setSelectedMember}
-              onOpenPmDrawer={() => setMobileTab('pm')}
-            />
-          </div>
-        )}
-
-        {mobileTab === 'rooms' && (
-          <div className="flex-1 min-h-0 overflow-hidden">
-            <RoomSidebar
-              slug={tenant.slug}
-              viewer={viewer}
-              rooms={rooms}
-              activeRoomId={activeRoomId}
-              activeCenterTab="chat"
-              sidebarBanners={sidebarBanners}
-              primaryColor={tenant.settings.primaryColor}
-              onSelectCenterTab={() => setMobileTab('chat')}
-              onJoinRoom={async (id, pwd) => {
-                const res = await handleJoinRoom(id, pwd);
-                if (res.ok) setMobileTab('chat');
-                return res;
-              }}
-              onRoomCreated={() => runSync()}
-            />
-          </div>
-        )}
-
-        {mobileTab === 'pm' && (
-          <div className="flex-1 overflow-y-auto p-3">
-            <button
-              type="button"
-              onClick={() => setPmOpen(true)}
-              className="w-full rounded-xl py-3 text-sm font-bold text-white"
-              style={{ backgroundColor: tenant.settings.primaryColor }}
-            >
-              فتح محادثات الخاص ({unreadPmCount} غير مقروءة)
-            </button>
-          </div>
-        )}
-
-        {mobileTab === 'wall' && (
-          <div className="flex-1 overflow-y-auto p-3 sm:p-4">
-            {slots?.wallTabSlot ?? (
-              <WallPanel
-                slug={tenant.slug}
-                viewer={viewer}
-                primaryColor={tenant.settings.primaryColor}
-                onRefreshSync={() => runSync()}
-              />
-            )}
-          </div>
-        )}
-
-        {mobileTab === 'events' && (
-          <div className="flex-1 overflow-y-auto p-3 sm:p-4">
-            {slots?.eventsTabSlot ?? (
-              <EventsPanel
-                slug={tenant.slug}
-                viewer={viewer}
-                activeRoomId={activeRoomId}
-                onlineMembers={onlineMembers}
-                gifts={initialData.gifts}
-                activeEvent={activeEvent}
-                primaryColor={tenant.settings.primaryColor}
-                onOpenGiftModal={(target) => setGiftModalTarget(target)}
-                onRefreshSync={() => runSync()}
-              />
-            )}
-          </div>
-        )}
-
-        {mobileTab === 'settings' && (
-          <div className="flex-1 overflow-y-auto p-4">
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="w-full rounded-xl py-3 text-sm font-bold text-white"
-              style={{ backgroundColor: tenant.settings.primaryColor }}
-            >
-              فتح إعدادات الحساب
-            </button>
-          </div>
-        )}
-      </div>
-
       {/* Mobile Bottom Nav */}
       <nav
         aria-label="التنقل السفلي"
-        className="lg:hidden shrink-0 grid grid-cols-7 border-t border-white/10 bg-slate-900/95 text-[10px]"
+        className="relative z-[45] lg:hidden shrink-0 grid grid-cols-7 border-t border-white/10 bg-slate-900/95 text-[10px]"
       >
         {(
           [
@@ -961,8 +907,23 @@ export function ChatWorkspace({
               type="button"
               onClick={() => {
                 setMobileTab(item.key);
-                if (item.key === 'pm') setPmOpen(true);
-                if (item.key === 'settings') setSettingsOpen(true);
+                if (
+                  item.key === 'chat' ||
+                  item.key === 'wall' ||
+                  item.key === 'events'
+                ) {
+                  setCenterTab(item.key);
+                }
+                if (item.key === 'pm') {
+                  setPmOpen(true);
+                  setSettingsOpen(false);
+                } else if (item.key === 'settings') {
+                  setSettingsOpen(true);
+                  setPmOpen(false);
+                } else {
+                  setPmOpen(false);
+                  setSettingsOpen(false);
+                }
               }}
               className={`flex flex-col items-center justify-center gap-0.5 py-2 transition ${
                 active ? 'text-amber-400 font-bold' : 'text-slate-400'

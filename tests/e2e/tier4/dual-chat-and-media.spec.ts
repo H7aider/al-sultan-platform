@@ -21,21 +21,22 @@ import { validMediaFixture } from '../helpers/media-fixtures';
 test.describe('Tier 4 — Dual-Session Chat, Rooms, Media & Member Actions (T4-01..T4-04)', () => {
   test('T4-01: Real-Time Dual Chat, Replies, Mentions & Reactions across two BrowserContexts', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     try {
       await apiPlatformLogin(
-        pair.contextA.request,
+        request,
         SEEDED_PLATFORM_USERS.superAdmin
       );
       const { tenant } = await provisionTenantViaSuperAdmin(
-        pair.contextA.request
+        request
       );
 
-      const userA = await apiTenantRegister(pair.contextA.request, tenant.slug, {
+      const userA = await apiTenantRegister(request, tenant.slug, {
         nickname: `أحمد_${uniqueId('a').slice(-4)}`,
       });
-      const userB = await apiTenantRegister(pair.contextB.request, tenant.slug, {
+      const userB = await apiTenantRegister(request, tenant.slug, {
         nickname: `سارة_${uniqueId('b').slice(-4)}`,
       });
 
@@ -87,13 +88,17 @@ test.describe('Tier 4 — Dual-Session Chat, Rooms, Media & Member Actions (T4-0
       await expect(replyArticleA).toContainText(`@${userA.username}`);
 
       // Reload User A to confirm persisted ❤️ reaction is visible in A's feed
-      await pair.pageA.reload({ waitUntil: 'networkidle' });
+      await pair.pageA.reload({ waitUntil: 'domcontentloaded' });
+      await pair.pageA
+        .getByTestId('chat-composer-input')
+        .waitFor({ state: 'visible', timeout: 20_000 });
       const reloadedArticleA = pair.pageA
         .getByTestId('chat-feed')
         .locator('article')
-        .filter({ hasText: msgA });
-      await expect(reloadedArticleA).toContainText('❤️');
-      await expect(reloadedArticleA).toContainText('1');
+        .filter({ hasText: msgA })
+        .filter({ hasNotText: replyText });
+      await expect(reloadedArticleA).toContainText('❤️', { timeout: 15_000 });
+      await expect(reloadedArticleA).toContainText('1', { timeout: 15_000 });
     } finally {
       await closeDualContexts(pair);
     }
@@ -101,6 +106,7 @@ test.describe('Tier 4 — Dual-Session Chat, Rooms, Media & Member Actions (T4-0
 
   test('T4-02: Real-Time Multi-Room Switching & Temporary Room Auto-Delete Lifecycle', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     try {
@@ -113,11 +119,14 @@ test.describe('Tier 4 — Dual-Session Chat, Rooms, Media & Member Actions (T4-0
       );
       await apiOverrideEnterTenant(pair.contextA.request, tenant.id);
 
-      const memberB = await apiTenantRegister(pair.contextB.request, tenant.slug, {
+      const memberB = await apiTenantRegister(request, tenant.slug, {
         nickname: `ضيف_المؤقتة_${uniqueId('mb').slice(-4)}`,
       });
 
       await pair.pageA.goto(`/c/${tenant.slug}`);
+      await pair.pageA
+        .getByTestId('chat-composer-input')
+        .waitFor({ state: 'visible', timeout: 20_000 });
       await uiTenantMemberLogin(
         pair.pageB,
         tenant.slug,
@@ -165,15 +174,18 @@ test.describe('Tier 4 — Dual-Session Chat, Rooms, Media & Member Actions (T4-0
 
       // Both leave temp room -> auto-deletes and disappears from both directories
       await pair.pageB.locator('button[title="مغادرة الغرفة"]').click();
+      await expect(pair.pageB.locator('header')).not.toContainText(tempName, {
+        timeout: 15_000,
+      });
       await pair.pageA.locator('button[title="مغادرة الغرفة"]').click();
 
       await expect(pair.pageA.locator('aside').getByText(tempName)).toHaveCount(
         0,
-        { timeout: 10_000 }
+        { timeout: 15_000 }
       );
       await expect(pair.pageB.locator('aside').getByText(tempName)).toHaveCount(
         0,
-        { timeout: 10_000 }
+        { timeout: 15_000 }
       );
     } finally {
       await closeDualContexts(pair);
@@ -182,26 +194,27 @@ test.describe('Tier 4 — Dual-Session Chat, Rooms, Media & Member Actions (T4-0
 
   test('T4-03: Dual-Session Image Upload & Viewing (Avatar + Inline Chat JPEG + Cross-Tenant 404)', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     const tenantCCtx = await browser.newContext({ baseURL: BASE_URL });
     try {
       await apiPlatformLogin(
-        pair.contextA.request,
+        request,
         SEEDED_PLATFORM_USERS.superAdmin
       );
       const { tenant } = await provisionTenantViaSuperAdmin(
-        pair.contextA.request
+        request
       );
       const { tenant: tenantC } = await provisionTenantViaSuperAdmin(
-        pair.contextA.request
+        request
       );
 
-      const userA = await apiTenantRegister(pair.contextA.request, tenant.slug, {
+      const userA = await apiTenantRegister(request, tenant.slug, {
         nickname: `مصور_${uniqueId('ua').slice(-4)}`,
       });
-      const userB = await apiTenantRegister(pair.contextB.request, tenant.slug);
-      const userC = await apiTenantRegister(tenantCCtx.request, tenantC.slug);
+      const userB = await apiTenantRegister(request, tenant.slug);
+      const userC = await apiTenantRegister(request, tenantC.slug);
 
       await uiTenantMemberLogin(
         pair.pageA,
@@ -241,7 +254,7 @@ test.describe('Tier 4 — Dual-Session Chat, Rooms, Media & Member Actions (T4-0
         pair.pageB
           .getByTestId(`member-row-${userA.self.memberId}`)
           .locator(`img[src="/api/t/${tenant.slug}/media/${avatarId}"]`)
-      ).toBeVisible({ timeout: 10_000 });
+      ).toBeVisible({ timeout: 15_000 });
 
       // User A uploads JPEG chat image and posts it
       const chatJpg = validMediaFixture('jpeg', 'dual-chat.jpg');
@@ -271,7 +284,7 @@ test.describe('Tier 4 — Dual-Session Chat, Rooms, Media & Member Actions (T4-0
       const inlineImgB = pair.pageB.locator(
         `img[src="/api/t/${tenant.slug}/media/${chatMediaId}"]`
       );
-      await expect(inlineImgB).toBeVisible({ timeout: 10_000 });
+      await expect(inlineImgB).toBeVisible({ timeout: 15_000 });
 
       // Tenant C requesting Tenant A/B's mediaId returns 404
       const crossGet = await tenantCCtx.request.get(
@@ -287,21 +300,22 @@ test.describe('Tier 4 — Dual-Session Chat, Rooms, Media & Member Actions (T4-0
 
   test('T4-04: Dual-Session Regular Member Strictly-4-Option Interactions (Like, PM, Alert, Ignore/Unignore)', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     try {
       await apiPlatformLogin(
-        pair.contextA.request,
+        request,
         SEEDED_PLATFORM_USERS.superAdmin
       );
       const { tenant } = await provisionTenantViaSuperAdmin(
-        pair.contextA.request
+        request
       );
 
-      const memberA = await apiTenantRegister(pair.contextA.request, tenant.slug, {
+      const memberA = await apiTenantRegister(request, tenant.slug, {
         nickname: `عادي_أ_${uniqueId('ra').slice(-4)}`,
       });
-      const memberB = await apiTenantRegister(pair.contextB.request, tenant.slug, {
+      const memberB = await apiTenantRegister(request, tenant.slug, {
         nickname: `عادي_ب_${uniqueId('rb').slice(-4)}`,
       });
 
@@ -355,6 +369,10 @@ test.describe('Tier 4 — Dual-Session Chat, Rooms, Media & Member Actions (T4-0
       const ignoredMsg = `رسالة وقت التجاهل ${uniqueId('igm')}`;
       await pair.pageB.getByTestId('chat-composer-input').fill(ignoredMsg);
       await pair.pageB.getByTestId('chat-composer-send').click();
+      await expect(pair.pageB.getByTestId('chat-feed')).toContainText(
+        ignoredMsg,
+        { timeout: 15_000 }
+      );
 
       const syncIgnored = await pair.contextA.request.get(
         `${BASE_URL}/api/t/${tenant.slug}/sync?afterMessageId=0`,

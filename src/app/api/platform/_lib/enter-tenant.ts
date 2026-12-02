@@ -119,13 +119,13 @@ export async function handleEnterTenant(
           nickColor: '#f59e0b',
           msgColor: '#fef3c7',
           currentRoomId: defaultRoomId,
-          isStealth: false,
+          isStealth,
         });
       } else {
         member = await scope.updateMember(member.id, {
           platformUserId: auth.userId,
           isActive: true,
-          isStealth: false,
+          isStealth,
           currentRoomId: member.currentRoomId ?? defaultRoomId,
         });
       }
@@ -156,13 +156,13 @@ export async function handleEnterTenant(
           nickColor: '#38bdf8',
           msgColor: '#e0f2fe',
           currentRoomId: defaultRoomId,
-          isStealth: false,
+          isStealth,
         });
       } else {
         member = await scope.updateMember(member.id, {
           platformUserId: auth.userId,
           isActive: true,
-          isStealth: false,
+          isStealth,
           currentRoomId: member.currentRoomId ?? defaultRoomId,
         });
       }
@@ -175,6 +175,8 @@ export async function handleEnterTenant(
           'لا تملك صلاحية الدخول كمالك لهذا الشات'
         );
       }
+
+      isStealth = body.stealth === true;
 
       let ownerRank = await scope.getRankByKey('owner');
       if (!ownerRank) {
@@ -214,14 +216,14 @@ export async function handleEnterTenant(
           nickColor: '#f59e0b',
           msgColor: '#fef3c7',
           currentRoomId: defaultRoomId,
-          isStealth: false,
+          isStealth,
         });
       } else {
         member = await scope.updateMember(member.id, {
           platformUserId: auth.userId,
           rankId: ownerRank?.id ?? member.rankId,
           isActive: true,
-          isStealth: false,
+          isStealth,
           currentRoomId: member.currentRoomId ?? defaultRoomId,
         });
       }

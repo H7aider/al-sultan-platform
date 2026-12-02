@@ -23,6 +23,7 @@ import {
   tenantCookieName,
 } from '@/lib/auth';
 import { ALL_PERMISSIONS_MASK, SUPPORT_DEFAULT_MASK } from '@/lib/permissions';
+import { createTenantScope } from '@/lib/tenant-dal';
 import { POST as loginPost } from '@/app/api/platform/auth/login/route';
 import { POST as logoutPost } from '@/app/api/platform/auth/logout/route';
 import { GET as meGet } from '@/app/api/platform/auth/me/route';
@@ -688,6 +689,15 @@ describe('Milestone M2: Platform Portal, RBAC, Provisioning & Unified Entry', ()
       expect(authSa.isPlatformOverride).toBe(true);
       expect(authSa.isStealth).toBe(true);
 
+      // Stealth override must persist on tenantMembers so non-stealth onlineMembers hides Super Admin
+      const tenantScope = createTenantScope(provisionedTenantId);
+      const saMemberStealth = await tenantScope.getMemberById(authSa.memberId);
+      expect(saMemberStealth?.isStealth).toBe(true);
+      const publicOnlineWhileStealth = await tenantScope.listOnlineMembers({
+        includeStealth: false,
+      });
+      expect(publicOnlineWhileStealth.some((m) => m.id === authSa.memberId)).toBe(false);
+
       // Place an active ban on Super Admin's memberId inside this tenant — Super Admin MUST still bypass!
       await db.insert(bans).values({
         tenantId: provisionedTenantId,
@@ -719,6 +729,13 @@ describe('Milestone M2: Platform Portal, RBAC, Provisioning & Unified Entry', ()
       );
       expect(authSaVisible.platformRole).toBe('super_admin');
       expect(authSaVisible.isStealth).toBe(false);
+
+      const saMemberVisible = await tenantScope.getMemberById(authSaVisible.memberId);
+      expect(saMemberVisible?.isStealth).toBe(false);
+      const publicOnlineWhenVisible = await tenantScope.listOnlineMembers({
+        includeStealth: false,
+      });
+      expect(publicOnlineWhenVisible.some((m) => m.id === authSaVisible.memberId)).toBe(true);
 
       // C. Support entry -> rankWeight 900, SUPPORT_DEFAULT_MASK
       const suppRes = await enterPost(

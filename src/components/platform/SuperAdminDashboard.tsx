@@ -258,6 +258,9 @@ export default function SuperAdminDashboard({
     [users]
   );
 
+  const effectiveNewTenantOwnerId =
+    newTenantOwnerId || (eligibleOwners[0] ? String(eligibleOwners[0].id) : '');
+
   const filteredTenants = useMemo(() => {
     const q = tenantSearch.trim().toLowerCase();
     return tenants.filter((t) => {
@@ -347,7 +350,7 @@ export default function SuperAdminDashboard({
         body: JSON.stringify({
           name: newTenantName,
           slug: newTenantSlug,
-          ownerUserId: Number(newTenantOwnerId),
+          ownerUserId: Number(effectiveNewTenantOwnerId),
           plan: newTenantPlan,
           maxRooms: Number(newTenantMaxRooms),
           maxOnline: Number(newTenantMaxOnline),
@@ -1142,7 +1145,7 @@ export default function SuperAdminDashboard({
                   </label>
                   <select
                     required
-                    value={newTenantOwnerId}
+                    value={effectiveNewTenantOwnerId}
                     onChange={(e) => setNewTenantOwnerId(e.target.value)}
                     className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm text-white"
                   >
@@ -1252,8 +1255,8 @@ export default function SuperAdminDashboard({
                 </button>
                 <button
                   type="submit"
-                  disabled={creatingTenant}
-                  className="rounded-xl bg-gradient-to-l from-amber-400 to-amber-600 px-6 py-2.5 text-sm font-extrabold text-slate-950"
+                  disabled={creatingTenant || eligibleOwners.length === 0}
+                  className="rounded-xl bg-gradient-to-l from-amber-400 to-amber-600 px-6 py-2.5 text-sm font-extrabold text-slate-950 disabled:opacity-60"
                 >
                   {creatingTenant ? 'جاري التجهيز...' : 'إنشاء ومنح الشات الآن'}
                 </button>

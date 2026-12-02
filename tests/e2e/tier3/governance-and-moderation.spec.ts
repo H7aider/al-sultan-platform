@@ -248,16 +248,17 @@ test.describe('Tier 3 — Cross-Feature Governance & Moderation Workflows (T3-01
 
   test('T3-03: Super Admin Absolute Override vs Owner Controls (Locked Room + Unbannable)', async ({
     browser,
+    request,
   }) => {
     const superCtx = await browser.newContext({ baseURL: BASE_URL });
     const ownerCtx = await browser.newContext({ baseURL: BASE_URL });
     const testCtx = await browser.newContext({ baseURL: BASE_URL });
     try {
-      await apiPlatformLogin(superCtx.request, SEEDED_PLATFORM_USERS.superAdmin);
-      const ownerCreds = await createPlatformUserViaSuperAdmin(superCtx.request, {
+      await apiPlatformLogin(request, SEEDED_PLATFORM_USERS.superAdmin);
+      const ownerCreds = await createPlatformUserViaSuperAdmin(request, {
         role: 'owner',
       });
-      const { tenant } = await provisionTenantViaSuperAdmin(superCtx.request, {
+      const { tenant } = await provisionTenantViaSuperAdmin(request, {
         ownerUserId: ownerCreds.user.id,
       });
 
@@ -404,6 +405,7 @@ test.describe('Tier 3 — Cross-Feature Governance & Moderation Workflows (T3-01
 
   test('T3-05: Staff Login Route + Rank Expiry (Promote for 7 Days -> Staff Login -> Kick -> Registry Stats)', async ({
     browser,
+    request,
   }) => {
     const ownerCtx = await browser.newContext({ baseURL: BASE_URL });
     const modCtx = await browser.newContext({ baseURL: BASE_URL });
@@ -426,7 +428,7 @@ test.describe('Tier 3 — Cross-Feature Governance & Moderation Workflows (T3-01
       );
       expect(slPut.status()).toBe(200);
 
-      const modUser = await apiTenantRegister(modCtx.request, tenant.slug, {
+      const modUser = await apiTenantRegister(request, tenant.slug, {
         nickname: `مرشح_إشراف_${uniqueId('md').slice(-4)}`,
       });
       const targetUser = await apiTenantRegister(targetCtx.request, tenant.slug);
@@ -504,6 +506,7 @@ test.describe('Tier 3 — Cross-Feature Governance & Moderation Workflows (T3-01
 
   test('T3-06: VIP Featured Names + Theme Studio + Banner Manager End-to-End', async ({
     browser,
+    request,
   }) => {
     const adminCtx = await browser.newContext({ baseURL: BASE_URL });
     const viewerCtx = await browser.newContext({ baseURL: BASE_URL });
@@ -512,7 +515,7 @@ test.describe('Tier 3 — Cross-Feature Governance & Moderation Workflows (T3-01
       const { tenant } = await provisionTenantViaSuperAdmin(adminCtx.request);
       await apiOverrideEnterTenant(adminCtx.request, tenant.id);
 
-      const vipMember = await apiTenantRegister(viewerCtx.request, tenant.slug, {
+      const vipMember = await apiTenantRegister(request, tenant.slug, {
         nickname: `نجم_مميز_${uniqueId('vp').slice(-4)}`,
       });
 
@@ -797,6 +800,7 @@ test.describe('Tier 3 — Cross-Feature Governance & Moderation Workflows (T3-01
 
   test('T3-10: Freeze Room + Broadcast Announcement + Official Warning + Unfreeze', async ({
     browser,
+    request,
   }) => {
     const ownerCtx = await browser.newContext({ baseURL: BASE_URL });
     const memCtx = await browser.newContext({ baseURL: BASE_URL });
@@ -807,7 +811,7 @@ test.describe('Tier 3 — Cross-Feature Governance & Moderation Workflows (T3-01
       );
       await apiOverrideEnterTenant(ownerCtx.request, tenant.id);
 
-      const member = await apiTenantRegister(memCtx.request, tenant.slug);
+      const member = await apiTenantRegister(request, tenant.slug);
       const memPage = await memCtx.newPage();
       await uiTenantMemberLogin(
         memPage,

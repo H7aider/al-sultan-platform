@@ -37,7 +37,9 @@ test.describe('Tier 1 — F5: Platform Landing & Auth', () => {
   }) => {
     await uiPlatformLogin(page, SEEDED_PLATFORM_USERS.superAdmin);
     await expect(page).toHaveURL(/\/platform\/super-admin/);
-    await expect(page.getByText('لوحة المدير الأعلى العام')).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'لوحة المدير الأعلى العام' })
+    ).toBeVisible();
   });
 
   test('T1-F5-03: /platform/login authenticates Support Staff and redirects to /platform/support', async ({
@@ -46,7 +48,7 @@ test.describe('Tier 1 — F5: Platform Landing & Auth', () => {
     await uiPlatformLogin(page, SEEDED_PLATFORM_USERS.support);
     await expect(page).toHaveURL(/\/platform\/support/);
     await expect(
-      page.getByText('بوابة فريق الدعم الفني والمساندة')
+      page.getByRole('heading', { name: 'بوابة فريق الدعم الفني والمساندة' })
     ).toBeVisible();
   });
 
@@ -214,6 +216,7 @@ test.describe('Tier 1 — F7: Super Admin Absolute Override Entry', () => {
     const overrideButtons = page.getByRole('button', {
       name: 'دخول بصفتي المدير الأعلى العام',
     });
+    await expect(overrideButtons.first()).toBeVisible({ timeout: 15_000 });
     expect(await overrideButtons.count()).toBeGreaterThanOrEqual(2);
   });
 
@@ -247,7 +250,7 @@ test.describe('Tier 1 — F7: Super Admin Absolute Override Entry', () => {
 
     // Owner enters via platform
     await uiPlatformLogin(page, SEEDED_PLATFORM_USERS.superAdmin);
-    await apiOverrideEnterTenant(request, tenant.id);
+    await apiOverrideEnterTenant(page.context().request, tenant.id);
 
     // Also register a regular member so there is a target row if owner is self
     const member = await apiTenantRegister(request, tenant.slug);
@@ -494,9 +497,12 @@ test.describe('Tier 1 — F9: Chat Owner Portal', () => {
     page,
   }) => {
     await uiPlatformLogin(page, SEEDED_PLATFORM_USERS.ownerFahad);
-    await page
+    const sultanCard = page
+      .locator('div.rounded-3xl')
+      .filter({ hasText: `/c/${SEEDED_TENANTS.sultanVip.slug}` })
+      .first();
+    await sultanCard
       .getByRole('button', { name: 'دخول الشات كمالك' })
-      .first()
       .click();
     await page.waitForURL(new RegExp(`/c/${SEEDED_TENANTS.sultanVip.slug}$`), {
       timeout: 20_000,

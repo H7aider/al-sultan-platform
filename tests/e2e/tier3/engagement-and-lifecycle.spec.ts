@@ -75,6 +75,7 @@ test.describe('Tier 3 — Engagement, Multi-Chat, Lifecycle & Responsive Parity 
 
   test('T3-20: Room Mic Stage + Owner Mic Moderation (Mute & Pull Mic)', async ({
     browser,
+    request,
   }) => {
     const ownerCtx = await browser.newContext({ baseURL: BASE_URL });
     const memCtx = await browser.newContext({ baseURL: BASE_URL });
@@ -83,7 +84,7 @@ test.describe('Tier 3 — Engagement, Multi-Chat, Lifecycle & Responsive Parity 
       const { tenant } = await provisionTenantViaSuperAdmin(ownerCtx.request);
       await apiOverrideEnterTenant(ownerCtx.request, tenant.id);
 
-      const speaker = await apiTenantRegister(memCtx.request, tenant.slug, {
+      const speaker = await apiTenantRegister(request, tenant.slug, {
         nickname: `متحدث_ت3_${uniqueId('sp').slice(-4)}`,
       });
 
@@ -172,6 +173,7 @@ test.describe('Tier 3 — Engagement, Multi-Chat, Lifecycle & Responsive Parity 
 
   test('T3-22: Lucky Wheel Daily Points + Live Poll Voting & Persistence', async ({
     browser,
+    request,
   }) => {
     const ownerCtx = await browser.newContext({ baseURL: BASE_URL });
     const memCtx = await browser.newContext({ baseURL: BASE_URL });
@@ -180,7 +182,7 @@ test.describe('Tier 3 — Engagement, Multi-Chat, Lifecycle & Responsive Parity 
       const { tenant } = await provisionTenantViaSuperAdmin(ownerCtx.request);
       await apiOverrideEnterTenant(ownerCtx.request, tenant.id);
 
-      const member = await apiTenantRegister(memCtx.request, tenant.slug);
+      const member = await apiTenantRegister(request, tenant.slug);
 
       // Member spins Lucky Wheel
       const spinRes = await memCtx.request.post(
@@ -310,10 +312,11 @@ test.describe('Tier 3 — Engagement, Multi-Chat, Lifecycle & Responsive Parity 
       const c2Theme = await ownerCtx.request.get(
         `${BASE_URL}/api/t/${chat2.slug}/admin/theme`
       );
+      expect(c2Theme.status()).toBe(200);
       const c2ThemeBody = (await c2Theme.json()) as {
-        settings: { themePreset: string };
+        theme: { themePreset: string };
       };
-      expect(c2ThemeBody.settings.themePreset).toBe('royal-dark');
+      expect(c2ThemeBody.theme.themePreset).toBe('royal-dark');
 
       const c2Filters = await ownerCtx.request.get(
         `${BASE_URL}/api/t/${chat2.slug}/admin/word-filters`
@@ -416,6 +419,7 @@ test.describe('Tier 3 — Engagement, Multi-Chat, Lifecycle & Responsive Parity 
 
   test('T3-25: Desktop 3-Column (1440x900) + Mobile Bottom-Nav (390x844) Parity Without Data Loss', async ({
     browser,
+    request,
   }) => {
     const adminCtx = await browser.newContext({ baseURL: BASE_URL });
     const desktopCtx = await browser.newContext({
@@ -431,7 +435,7 @@ test.describe('Tier 3 — Engagement, Multi-Chat, Lifecycle & Responsive Parity 
     try {
       await apiPlatformLogin(adminCtx.request, SEEDED_PLATFORM_USERS.superAdmin);
       const { tenant } = await provisionTenantViaSuperAdmin(adminCtx.request);
-      const member = await apiTenantRegister(desktopCtx.request, tenant.slug);
+      const member = await apiTenantRegister(request, tenant.slug);
 
       // Desktop 1440x900
       const deskPage = await desktopCtx.newPage();
@@ -475,10 +479,14 @@ test.describe('Tier 3 — Engagement, Multi-Chat, Lifecycle & Responsive Parity 
       await expect(mobPage.getByText('الغرفة العامة').first()).toBeVisible();
 
       await nav.getByRole('button', { name: 'الحائط' }).click();
-      await expect(mobPage.getByText(/الحائط/).first()).toBeVisible();
+      await expect(
+        mobPage.locator('main').getByText(/الحائط/).first()
+      ).toBeVisible();
 
       await nav.getByRole('button', { name: 'الفعاليات' }).click();
-      await expect(mobPage.getByText(/الفعاليات/).first()).toBeVisible();
+      await expect(
+        mobPage.locator('main').getByText(/الفعاليات/).first()
+      ).toBeVisible();
 
       await nav.getByRole('button', { name: 'الضبط' }).click();
       await expect(mobPage.getByText('إعدادات الحساب والخصوصية')).toBeVisible();

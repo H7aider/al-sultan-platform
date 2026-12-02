@@ -5,7 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeDbPool, db, pool } from '@/db';
 import {
   bans,
+  memberAlerts,
   messages,
+  privateMessages,
   tenantMedia,
   tenantMembers,
   tenantRanks,
@@ -760,6 +762,158 @@ describe('Milestone M1 — TiDB Schema, Core Libs & Multi-Tenant Isolation', () 
       expect(aliasesB).toContain(`لقب_سابق_بغداد_${unique}`);
       expect(aliasesB).not.toContain(`معزول_سلطان_${unique}`);
       expect(aliasesB).not.toContain(`لقب_سابق_سلطان_${unique}`);
+    });
+
+    it('returns the latest limit rows in ascending id order when afterId <= 0 and increments when afterId > 0', async () => {
+      const unique = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const rankA = await scopeA.getRankByKey('member');
+      const roomsA = await scopeA.listRooms();
+      const roomA = roomsA[0];
+
+      const insertedMemberIds: number[] = [];
+      const insertedMessageIds: number[] = [];
+      const insertedPmIds: number[] = [];
+      const insertedAlertIds: number[] = [];
+
+      try {
+        const sender = await scopeA.createMember({
+          username: `win_sender_${unique}`,
+          nickname: `مرسل_${unique}`,
+          rankId: rankA?.id ?? null,
+          currentRoomId: roomA.id,
+        });
+        const receiver = await scopeA.createMember({
+          username: `win_recv_${unique}`,
+          nickname: `مستلم_${unique}`,
+          rankId: rankA?.id ?? null,
+          currentRoomId: roomA.id,
+        });
+        insertedMemberIds.push(sender!.id, receiver!.id);
+
+        // Messages: insert 3 active + 1 soft-deleted message
+        const m1 = await scopeA.insertMessage({
+          roomId: roomA.id,
+          senderMemberId: sender!.id,
+          senderNickSnapshot: sender!.nickname,
+          content: `رسالة-نافذة-1-${unique}`,
+        });
+        const m2 = await scopeA.insertMessage({
+          roomId: roomA.id,
+          senderMemberId: sender!.id,
+          senderNickSnapshot: sender!.nickname,
+          content: `رسالة-نافذة-2-${unique}`,
+        });
+        const m3 = await scopeA.insertMessage({
+          roomId: roomA.id,
+          senderMemberId: sender!.id,
+          senderNickSnapshot: sender!.nickname,
+          content: `رسالة-نافذة-3-${unique}`,
+        });
+        const mDeleted = await scopeA.insertMessage({
+          roomId: roomA.id,
+          senderMemberId: sender!.id,
+          senderNickSnapshot: sender!.nickname,
+          content: `رسالة-محذوفة-${unique}`,
+        });
+        insertedMessageIds.push(m1.id, m2.id, m3.id, mDeleted.id);
+        await scopeA.softDeleteMessage(mDeleted.id, sender!.id);
+
+        const latestMsgs = await scopeA.listMessagesAfter(roomA.id, 0, 2);
+        expect(latestMsgs.map((m) => m.id)).toEqual([m2.id, m3.id]);
+        expect(latestMsgs[0].id).toBeLessThan(latestMsgs[1].id);
+
+        const nextMsgs = await scopeA.listMessagesAfter(roomA.id, m2.id, 2);
+        expect(nextMsgs.map((m) => m.id)).toEqual([m3.id]);
+
+        // Private messages: insert 3 PMs
+        const pm1 = await scopeA.insertPrivateMessage({
+          fromMemberId: sender!.id,
+          toMemberId: receiver!.id,
+          content: `خاص-1-${unique}`,
+        });
+        const pm2 = await scopeA.insertPrivateMessage({
+          fromMemberId: sender!.id,
+          toMemberId: receiver!.id,
+          content: `خاص-2-${unique}`,
+        });
+        const pm3 = await scopeA.insertPrivateMessage({
+          fromMemberId: sender!.id,
+          toMemberId: receiver!.id,
+          content: `خاص-3-${unique}`,
+        });
+        insertedPmIds.push(pm1.id, pm2.id, pm3.id);
+
+        const latestPms = await scopeA.listPrivateMessagesAfter(receiver!.id, 0, 2);
+        expect(latestPms.map((p) => p.id)).toEqual([pm2.id, pm3.id]);
+
+        const nextPms = await scopeA.listPrivateMessagesAfter(receiver!.id, pm2.id, 2);
+        expect(nextPms.map((p) => p.id)).toEqual([pm3.id]);
+
+        // Alerts: insert 3 alerts
+        const a1Id = await scopeA.createAlert({
+          fromMemberId: sender!.id,
+          toMemberId: receiver!.id,
+          message: `تنبيه-1-${unique}`,
+        });
+        const a2Id = await scopeA.createAlert({
+          fromMemberId: sender!.id,
+          toMemberId: receiver!.id,
+          message: `تنبيه-2-${unique}`,
+        });
+        const a3Id = await scopeA.createAlert({
+          fromMemberId: sender!.id,
+          toMemberId: receiver!.id,
+          message: `تنبيه-3-${unique}`,
+        });
+        insertedAlertIds.push(a1Id, a2Id, a3Id);
+
+        const latestAlerts = await scopeA.listAlertsAfter(receiver!.id, 0, 2);
+        expect(latestAlerts.map((a) => a.id)).toEqual([a2Id, a3Id]);
+
+        const nextAlerts = await scopeA.listAlertsAfter(receiver!.id, a2Id, 2);
+        expect(nextAlerts.map((a) => a.id)).toEqual([a3Id]);
+      } finally {
+        if (insertedAlertIds.length > 0) {
+          await db
+            .delete(memberAlerts)
+            .where(
+              and(
+                eq(memberAlerts.tenantId, tenantA.id),
+                inArray(memberAlerts.id, insertedAlertIds)
+              )
+            );
+        }
+        if (insertedPmIds.length > 0) {
+          await db
+            .delete(privateMessages)
+            .where(
+              and(
+                eq(privateMessages.tenantId, tenantA.id),
+                inArray(privateMessages.id, insertedPmIds)
+              )
+            );
+        }
+        if (insertedMessageIds.length > 0) {
+          await db
+            .delete(messages)
+            .where(
+              and(
+                eq(messages.tenantId, tenantA.id),
+                inArray(messages.id, insertedMessageIds)
+              )
+            );
+        }
+        if (insertedMemberIds.length > 0) {
+          await db
+            .delete(tenantMembers)
+            .where(
+              and(
+                eq(tenantMembers.tenantId, tenantA.id),
+                inArray(tenantMembers.id, insertedMemberIds)
+              )
+            );
+        }
+      }
     });
   });
 

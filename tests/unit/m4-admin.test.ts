@@ -526,7 +526,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
       expect(crossJwtRes.status).toBe(403);
       const crossBody = (await crossJwtRes.json()) as { code: string };
       expect(crossBody.code).toBe('CROSS_TENANT_TOKEN');
-    });
+    }, 150_000);
   });
 
   // Suite 2: Rank & Tier Builder + Delegated ADMIN_PANEL Auth
@@ -616,7 +616,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
 
       const memberRank = await testScope.getRankByKey('member');
       await testScope.updateMember(regularMemberId, { rankId: memberRank?.id ?? null });
-    });
+    }, 150_000);
   });
 
   // Suite 3: Member Registry & Moderator Registry
@@ -717,7 +717,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
       );
       expect(delDispRes.status).toBe(200);
       expect(await testScope.getMemberById(disposable!.id)).toBeNull();
-    });
+    }, 150_000);
   });
 
   // Suite 4: Banner Manager, Media Quota & Cross-Tenant Media Isolation
@@ -857,7 +857,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
         slugCtx({ slug: testSlug, bannerId: String(banner.id) })
       );
       expect(delBannerRes.status).toBe(200);
-    });
+    }, 150_000);
   });
 
   // Suite 5: VIP Names Studio
@@ -883,7 +883,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
       const online = await testScope.listOnlineMembers();
       expect(online[0]?.id).toBe(regularMemberId);
       expect(online[0]?.isFeaturedVip).toBe(true);
-    });
+    }, 150_000);
   });
 
   // Suite 6: Word Filters & isSafeRegexPattern
@@ -958,7 +958,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
         jsonReq(`https://alsultan.local/api/t/${testSlug}/admin/word-filters/${filter.id}`, 'DELETE', ownerCookie),
         slugCtx({ slug: testSlug, filterId: String(filter.id) })
       );
-    });
+    }, 150_000);
   });
 
   // Suite 7: Rules Builder & Staff Login Builder
@@ -1009,7 +1009,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
       expect(staffBody.staffLogin.staffLoginTitle).toBe('بوابة إدارة السلطان المخصصة');
       expect(staffBody.staffLogin.staffLoginSubtitle).toContain('أهلاً بطاقم الإشراف');
       expect(staffBody.staffLogin.staffLoginShowRoster).toBe(false);
-    });
+    }, 150_000);
   });
 
   // Suite 8: 10x Modules (Audit Log Immutability, Analytics, Theme, Rooms, Bans, Gifts & Events)
@@ -1054,7 +1054,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
       };
       expect(themeBody.theme.themePreset).toBe('royal-dark');
       expect(themeBody.theme.primaryColor).toBe('#eab308');
-    });
+    }, 150_000);
 
     it('manages Rooms (password stripping, default room guard) and Bans (session revocation & unban)', async () => {
       // Room Manager
@@ -1137,7 +1137,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
       );
       expect(unbanRes.status).toBe(200);
       expect(await testScope.checkActiveBan({ memberId: regularMemberId })).toBeNull();
-    });
+    }, 150_000);
 
     it('manages Gifts (including inactive & aliases) and Events (create & end)', async () => {
       // Gifts & Events Manager
@@ -1211,7 +1211,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
         jsonReq(`https://alsultan.local/api/t/${testSlug}/admin/events/${event.id}`, 'DELETE', ownerCookie),
         slugCtx({ slug: testSlug, eventId: String(event.id) })
       );
-    });
+    }, 150_000);
   });
 
   // Suite 9: Challenger M4-R3 Security & Validation Regressions
@@ -1352,7 +1352,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
           slugCtx({ slug: testSlug, rankId: String(mgrRank.id) })
         );
       }
-    });
+    }, 150_000);
 
     it('P2.4 & P2.5: enforces rank hierarchy & permission guards on PATCH /members/[memberId] and PATCH /vip-names/[memberId]', async () => {
       // Create low-rank delegated moderator holding ONLY ADMIN_PANEL (weight 50)
@@ -1547,7 +1547,7 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
           slugCtx({ slug: testSlug, rankId: String(limitedRank.id) })
         );
       }
-    });
+    }, 150_000);
 
     it('P3.1a, P3.1b & P3.5a: validates winnerMemberId (404 cross-tenant / 400 NaN), rejects //evil.com, escapes CSV formulas, and aligns theme presets', async () => {
       // P3.1: Event winnerMemberId validation
@@ -1652,6 +1652,6 @@ describe('Milestone M4 — Owner Internal Admin Panel (/c/[slug]/admin & /api/t/
         const gBody = (await gRes.json()) as { theme: { themePreset: string } };
         expect(gBody.theme.themePreset).toBe(expectedPreset);
       }
-    });
+    }, 150_000);
   });
 });

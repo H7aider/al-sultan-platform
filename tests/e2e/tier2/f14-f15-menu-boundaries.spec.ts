@@ -41,9 +41,9 @@ test.describe('Tier 2 — F14 Boundaries: Regular Member 4-Option Enforcement & 
     const ctxA = await browser.newContext({ baseURL: BASE_URL });
     const ctxB = await browser.newContext({ baseURL: BASE_URL });
     try {
-      const memberA = await apiTenantRegister(ctxA.request, tenant.slug);
-      const memberB = await apiTenantRegister(ctxB.request, tenant.slug);
-      const memberBId = await resolveMemberId(ctxB.request, tenant.slug, memberB);
+      const memberA = await apiTenantRegister(request, tenant.slug);
+      const memberB = await apiTenantRegister(request, tenant.slug);
+      const memberBId = await resolveMemberId(request, tenant.slug, memberB);
 
       const pageA = await ctxA.newPage();
       await uiTenantMemberLogin(pageA, tenant.slug, memberA.username, memberA.password);

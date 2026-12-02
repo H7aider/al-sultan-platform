@@ -355,8 +355,8 @@ test.describe('Tier 1 — F12: Multi-Room Chat & Real-Time Sync', () => {
     const ctxViewer = await browser.newContext({ baseURL: BASE_URL });
     const ctxSender = await browser.newContext({ baseURL: BASE_URL });
     try {
-      const viewer = await apiTenantRegister(ctxViewer.request, tenant.slug);
-      const sender = await apiTenantRegister(ctxSender.request, tenant.slug);
+      const viewer = await apiTenantRegister(request, tenant.slug);
+      const sender = await apiTenantRegister(request, tenant.slug);
 
       const viewerPage = await ctxViewer.newPage();
       await uiTenantMemberLogin(

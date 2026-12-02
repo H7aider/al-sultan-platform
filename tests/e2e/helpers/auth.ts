@@ -468,7 +468,7 @@ export async function uiTenantMemberLogin(
   if (options.stealth) {
     await page.locator('#stealth').check();
   }
-  await page.getByRole('button', { name: 'دخول الأعضاء' }).click();
+  await page.locator('form').getByRole('button', { name: 'دخول الأعضاء' }).click();
   await page.getByTestId('chat-composer-input').waitFor({ state: 'visible', timeout: 20_000 });
 }
 

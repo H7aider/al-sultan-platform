@@ -23,7 +23,7 @@ interface ChatComposerProps {
   activeRoom: ChatRoomDTO | null;
   replyTo: ChatMessageDTO | null;
   primaryColor: string;
-  onCancelReply: () => void;
+  onCancelReply: (expectedId?: number | null) => void;
   onSendMessage: (input: {
     content: string;
     kind: 'text' | 'image';
@@ -88,16 +88,19 @@ export function ChatComposer({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const trimmed = content.trim();
-    if (!trimmed || sending || isDisabled) return;
+    const sentContent = content;
+    const trimmed = sentContent.trim();
+    if (!trimmed || sending || uploading || isDisabled) return;
 
+    const sentReplyId = replyTo?.id ?? null;
+    setShowEmoji(false);
     setNotice(null);
     setSending(true);
     try {
       const res = await onSendMessage({
         content: trimmed,
         kind: 'text',
-        replyToMessageId: replyTo?.id ?? null,
+        replyToMessageId: sentReplyId,
       });
       if (!res.ok) {
         setNotice(res.error || 'تعذر إرسال الرسالة');
@@ -106,9 +109,10 @@ export function ChatComposer({
       if (res.warning) {
         setNotice(res.warning);
       }
-      setContent('');
-      onCancelReply();
-      setShowEmoji(false);
+      setContent((prev) => (prev === sentContent ? '' : prev));
+      onCancelReply(sentReplyId);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'تعذر إرسال الرسالة');
     } finally {
       setSending(false);
     }
@@ -117,24 +121,26 @@ export function ChatComposer({
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || isDisabled) return;
+    if (!file || isDisabled || uploading || sending) return;
 
+    const sentContent = content;
+    const sentReplyId = replyTo?.id ?? null;
     setNotice(null);
     setUploading(true);
     try {
       const uploaded = await uploadTenantMediaClient(slug, 'chat', file);
       const res = await onSendMessage({
-        content: content.trim() || '📷 صورة',
+        content: sentContent.trim() || '📷 صورة',
         kind: 'image',
         mediaId: uploaded.id,
-        replyToMessageId: replyTo?.id ?? null,
+        replyToMessageId: sentReplyId,
       });
       if (!res.ok) {
         setNotice(res.error || 'تعذر إرسال الصورة');
         return;
       }
-      setContent('');
-      onCancelReply();
+      setContent((prev) => (prev === sentContent ? '' : prev));
+      onCancelReply(sentReplyId);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'فشل رفع الصورة');
     } finally {
@@ -180,7 +186,7 @@ export function ChatComposer({
           </div>
           <button
             type="button"
-            onClick={onCancelReply}
+            onClick={() => onCancelReply()}
             className="text-slate-400 hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
@@ -216,7 +222,7 @@ export function ChatComposer({
 
         <button
           type="button"
-          disabled={isDisabled || uploading}
+          disabled={isDisabled || uploading || sending}
           onClick={() => fileInputRef.current?.click()}
           className="rounded-xl border border-white/10 bg-slate-950/70 p-2.5 text-slate-300 hover:text-white disabled:opacity-50"
           title="رفع صورة"

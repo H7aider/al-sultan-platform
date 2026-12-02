@@ -87,7 +87,12 @@ export function PrivateMessagesDrawer({
       'FORCE_PM'
     );
 
-  async function sendPm(content: string, kind: 'text' | 'image' = 'text', mediaId?: string) {
+  async function sendPm(
+    content: string,
+    kind: 'text' | 'image' = 'text',
+    mediaId?: string,
+    rawDraft?: string
+  ) {
     if (!effectivePeerId) return;
     setErrorMsg(null);
     setSending(true);
@@ -107,8 +112,12 @@ export function PrivateMessagesDrawer({
         setErrorMsg(data.error || 'تعذر إرسال الرسالة الخاصة');
         return;
       }
-      setText('');
+      if (kind === 'text') {
+        setText((prev) => (prev === (rawDraft ?? prev) ? '' : prev));
+      }
       await onPmSent();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر إرسال الرسالة الخاصة');
     } finally {
       setSending(false);
     }
@@ -117,7 +126,7 @@ export function PrivateMessagesDrawer({
   async function handleImagePick(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !effectivePeerId) return;
+    if (!file || !effectivePeerId || sending) return;
     setErrorMsg(null);
     setSending(true);
     try {
@@ -130,8 +139,14 @@ export function PrivateMessagesDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/50">
-      <div className="flex h-full w-full max-w-md flex-col border-r border-white/15 bg-slate-900 shadow-2xl">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-40 flex justify-end bg-black/50"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-md flex-col border-r border-white/15 bg-slate-900 pb-14 lg:pb-0 shadow-2xl"
+      >
         <header className="flex items-center justify-between border-b border-white/10 px-4 py-3">
           <h3 className="text-sm font-extrabold text-white">المحادثات الخاصة</h3>
           <button
@@ -269,7 +284,7 @@ export function PrivateMessagesDrawer({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (text.trim()) void sendPm(text.trim(), 'text');
+                if (!sending && text.trim()) void sendPm(text.trim(), 'text', undefined, text);
               }}
               className="flex items-center gap-2 border-t border-white/10 p-3"
             >

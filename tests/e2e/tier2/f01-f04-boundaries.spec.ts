@@ -109,7 +109,9 @@ test.describe('Tier 2 — F1 Boundaries: Reference Research & Legacy Route Hygie
     const decoded = rawBuffer.toString('utf8');
     expect(decoded).not.toContain('\uFFFD');
     expect(Buffer.from(decoded, 'utf8').equals(rawBuffer)).toBe(true);
-    expect(decoded).toMatch(/[\u0600-\u06FF]{20,}/);
+    const arabicChars = decoded.match(/[\u0600-\u06FF]/g) ?? [];
+    expect(arabicChars.length).toBeGreaterThanOrEqual(500);
+    expect(decoded).toMatch(/[\u0600-\u06FF]{3,}(?:\s+[\u0600-\u06FF]{2,}){5,}/);
   });
 
   test('T2-F1-05: Legacy reference paths (/cp, /x3.js, /fadmn) do not leak or confuse platform routes (404)', async ({
@@ -563,14 +565,20 @@ test.describe('Tier 2 — F4 Boundaries: Arabic Normalization & Filter Engine Ev
     }
   });
 
-  test('T2-F4-05: Invalid or ReDoS regex pattern in Admin Word Filter is rejected (400) without crashing sync', async ({
+  test('T2-F4-05: Invalid or unsupported regex pattern in Admin Word Filter is rejected (400) and RE2 linear-time patterns do not ReDoS', async ({
     request,
   }) => {
     await apiPlatformLogin(request, SEEDED_PLATFORM_USERS.superAdmin);
     const { tenant } = await provisionTenantViaSuperAdmin(request);
     await apiOverrideEnterTenant(request, tenant.id);
 
-    for (const unsafePattern of ['[unclosed_group', '(a+)+$', '(.*)*foo', '(?<back>a)\\k<back>']) {
+    for (const unsafePattern of [
+      '[unclosed_group',
+      '(?<back>a)\\k<back>',
+      '(a)\\1',
+      '(?=a)a',
+      'a{1000}',
+    ]) {
       const res = await request.post(
         `${BASE_URL}/api/t/${tenant.slug}/admin/word-filters`,
         { data: { pattern: unsafePattern, matchType: 'regex', action: 'block' } }
@@ -578,7 +586,23 @@ test.describe('Tier 2 — F4 Boundaries: Arabic Normalization & Filter Engine Ev
       expect(res.status(), `Expected 400 for unsafe regex ${unsafePattern}`).toBe(400);
     }
 
+    // RE2JS compiles (a+)+$ safely in linear time without backtracking ReDoS
+    const re2Res = await request.post(
+      `${BASE_URL}/api/t/${tenant.slug}/admin/word-filters`,
+      { data: { pattern: '(a+)+$', matchType: 'regex', action: 'block' } }
+    );
+    expect(re2Res.status()).toBe(201);
+
     const member = await apiTenantRegister(request, tenant.slug);
+    const adversarialMsgRes = await request.post(
+      `${BASE_URL}/api/t/${tenant.slug}/messages`,
+      {
+        headers: tenantHeaders(member.token),
+        data: { kind: 'text', content: `${'a'.repeat(500)}?` },
+      }
+    );
+    expect(adversarialMsgRes.status()).toBe(201);
+
     const syncRes = await request.get(`${BASE_URL}/api/t/${tenant.slug}/sync`, {
       headers: tenantHeaders(member.token),
     });

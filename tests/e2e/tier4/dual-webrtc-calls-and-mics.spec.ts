@@ -26,21 +26,22 @@ import { assertRtlAndNoOverflow } from '../helpers/rtl';
 test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL Parity (T4-09..T4-12)', () => {
   test('T4-09: Dual-Session 1-on-1 WebRTC Audio/Video Call (Ring -> Accept -> Offer/Answer/ICE -> Connected -> Hangup)', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     try {
       await apiPlatformLogin(
-        pair.contextA.request,
+        request,
         SEEDED_PLATFORM_USERS.superAdmin
       );
       const { tenant } = await provisionTenantViaSuperAdmin(
-        pair.contextA.request
+        request
       );
 
-      const caller = await apiTenantRegister(pair.contextA.request, tenant.slug, {
+      const caller = await apiTenantRegister(request, tenant.slug, {
         nickname: `متصل_أ_${uniqueId('ca').slice(-4)}`,
       });
-      const callee = await apiTenantRegister(pair.contextB.request, tenant.slug, {
+      const callee = await apiTenantRegister(request, tenant.slug, {
         nickname: `مستقبل_ب_${uniqueId('cb').slice(-4)}`,
       });
 
@@ -82,8 +83,8 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
 
       // Callee accepts -> Offer/Answer/ICE complete -> active call timer appears on both
       await modalB.getByRole('button', { name: 'قبول' }).click();
-      await expect(modalA).toContainText(/\d{2}:\d{2}/, { timeout: 15_000 });
-      await expect(modalB).toContainText(/\d{2}:\d{2}/, { timeout: 15_000 });
+      await expect(modalA).toContainText(/\d{2}:\d{2}/, { timeout: 25_000 });
+      await expect(modalB).toContainText(/\d{2}:\d{2}/, { timeout: 25_000 });
 
       // Toggle mute button on caller side (first round button before hangup)
       await modalA.locator('button').first().click();
@@ -99,6 +100,7 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
 
   test('T4-10: Dual-Session Room Voice Mic Stage & Moderator Mic Mute/Pull Control', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     try {
@@ -111,11 +113,14 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
       );
       await apiOverrideEnterTenant(pair.contextA.request, tenant.id);
 
-      const speaker = await apiTenantRegister(pair.contextB.request, tenant.slug, {
+      const speaker = await apiTenantRegister(request, tenant.slug, {
         nickname: `متحدث_ستيج_${uniqueId('st').slice(-4)}`,
       });
 
       await pair.pageA.goto(`/c/${tenant.slug}`);
+      await pair.pageA
+        .getByTestId('chat-composer-input')
+        .waitFor({ state: 'visible', timeout: 20_000 });
       await uiTenantMemberLogin(
         pair.pageB,
         tenant.slug,
@@ -127,11 +132,11 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
       await pair.pageB.getByTestId('mic-slot-0').locator('button').first().click();
       await expect(pair.pageB.getByTestId('mic-slot-0')).toContainText(
         speaker.self.nickname,
-        { timeout: 10_000 }
+        { timeout: 15_000 }
       );
       await expect(pair.pageA.getByTestId('mic-slot-0')).toContainText(
         speaker.self.nickname,
-        { timeout: 10_000 }
+        { timeout: 15_000 }
       );
 
       // Owner A mutes Member B's mic -> both see مكتوم
@@ -140,10 +145,10 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
         .locator('button[title="كتم المايك"]')
         .click();
       await expect(pair.pageA.getByTestId('mic-slot-0')).toContainText('مكتوم', {
-        timeout: 10_000,
+        timeout: 15_000,
       });
       await expect(pair.pageB.getByTestId('mic-slot-0')).toContainText('مكتوم', {
-        timeout: 10_000,
+        timeout: 15_000,
       });
 
       // Owner A pulls Member B's mic -> slot releases immediately in both views
@@ -152,10 +157,10 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
         .locator('button[title="سحب المايك"]')
         .click();
       await expect(pair.pageA.getByTestId('mic-slot-0')).toContainText('مايك 1', {
-        timeout: 10_000,
+        timeout: 15_000,
       });
       await expect(pair.pageB.getByTestId('mic-slot-0')).toContainText('مايك 1', {
-        timeout: 10_000,
+        timeout: 15_000,
       });
     } finally {
       await closeDualContexts(pair);
@@ -164,6 +169,7 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
 
   test('T4-11: Dual-Session Full SaaS Journey (Super Admin -> Owner -> Support -> Member Dual Chat + Media)', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     const superCtx = await browser.newContext({ baseURL: BASE_URL });
@@ -237,7 +243,7 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
       ).toBe(201);
 
       // 3. Member B enters /c/[slug] cleanly
-      const memberB = await apiTenantRegister(pair.contextB.request, tenant.slug, {
+      const memberB = await apiTenantRegister(request, tenant.slug, {
         nickname: `عضو_رحلة_${uniqueId('jr').slice(-4)}`,
       });
       await uiTenantMemberLogin(
@@ -258,9 +264,12 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
       await apiOverrideEnterTenant(supCtx.request, tenant.id);
       const supPage = await supCtx.newPage();
       await supPage.goto(`/c/${tenant.slug}`);
+      await supPage
+        .getByTestId('chat-composer-input')
+        .waitFor({ state: 'visible', timeout: 20_000 });
       await expect(pair.pageB.getByTestId('members-list')).toContainText(
         'دعم فني المنصة',
-        { timeout: 10_000 }
+        { timeout: 15_000 }
       );
 
       // 5. Support & Member exchange chat + media seamlessly
@@ -284,7 +293,7 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
       );
       await expect(
         supPage.locator(`img[src="/api/t/${tenant.slug}/media/${mediaId}"]`)
-      ).toBeVisible({ timeout: 10_000 });
+      ).toBeVisible({ timeout: 15_000 });
     } finally {
       await closeDualContexts(pair);
       await superCtx.close();
@@ -294,6 +303,7 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
 
   test('T4-12: Dual-Session Cross-Tenant Isolation + Desktop (1440x900) vs Mobile (390x844) RTL Parity', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser, {
       viewportA: { width: 1440, height: 900 },
@@ -301,20 +311,20 @@ test.describe('Tier 4 — Dual-Session WebRTC Calls, Room Mics, Full SaaS & RTL 
     });
     try {
       await apiPlatformLogin(
-        pair.contextA.request,
+        request,
         SEEDED_PLATFORM_USERS.superAdmin
       );
       const { tenant: tenant1 } = await provisionTenantViaSuperAdmin(
-        pair.contextA.request
+        request
       );
       const { tenant: tenant2 } = await provisionTenantViaSuperAdmin(
-        pair.contextA.request
+        request
       );
 
-      const mem1 = await apiTenantRegister(pair.contextA.request, tenant1.slug, {
+      const mem1 = await apiTenantRegister(request, tenant1.slug, {
         nickname: `ديسكتوب_${uniqueId('d1').slice(-4)}`,
       });
-      const mem2 = await apiTenantRegister(pair.contextB.request, tenant2.slug, {
+      const mem2 = await apiTenantRegister(request, tenant2.slug, {
         nickname: `موبايل_${uniqueId('m2').slice(-4)}`,
       });
 

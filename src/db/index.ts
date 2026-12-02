@@ -32,7 +32,7 @@ function createPool(): Pool {
     user,
     password,
     database,
-    connectionLimit: 5,
+    connectionLimit: 25,
     waitForConnections: true,
     queueLimit: 0,
     enableKeepAlive: true,

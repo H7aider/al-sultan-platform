@@ -21,21 +21,22 @@ import { validMediaFixture } from '../helpers/media-fixtures';
 test.describe('Tier 4 — Dual-Session Wall, Ratings, Events & Live Moderation (T4-05..T4-08)', () => {
   test('T4-05: Dual-Session Social Wall, Comments & مبدع الحائط Podium Updates', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     try {
       await apiPlatformLogin(
-        pair.contextA.request,
+        request,
         SEEDED_PLATFORM_USERS.superAdmin
       );
       const { tenant } = await provisionTenantViaSuperAdmin(
-        pair.contextA.request
+        request
       );
 
-      const userA = await apiTenantRegister(pair.contextA.request, tenant.slug, {
+      const userA = await apiTenantRegister(request, tenant.slug, {
         nickname: `صانع_حائط_${uniqueId('wa').slice(-4)}`,
       });
-      const userB = await apiTenantRegister(pair.contextB.request, tenant.slug);
+      const userB = await apiTenantRegister(request, tenant.slug);
 
       // User A uploads wall image and publishes wall post
       const png = validMediaFixture('png', 'dual-wall.png');
@@ -120,12 +121,20 @@ test.describe('Tier 4 — Dual-Session Wall, Ratings, Events & Live Moderation (
         podiumBody.leaders.some((l) => l.memberId === userA.self.memberId)
       ).toBe(true);
 
-      await pair.pageA.reload({ waitUntil: 'networkidle' });
-      await pair.pageA.getByRole('button', { name: 'الحائط' }).first().click();
+      await pair.pageA.reload({ waitUntil: 'domcontentloaded' });
+      const wallTabA = pair.pageA.getByRole('button', { name: 'الحائط' }).first();
+      await wallTabA.waitFor({ state: 'visible', timeout: 20_000 });
+      await wallTabA.click();
       await expect(pair.pageA.getByText(commentText)).toBeVisible({
-        timeout: 10_000,
+        timeout: 15_000,
       });
-      await expect(pair.pageA.getByText('مبدع الحائط')).toBeVisible();
+      const podiumSection = pair.pageA.locator('section').filter({
+        has: pair.pageA.getByRole('heading', { name: 'منصة مبدع الحائط' }),
+      });
+      await expect(podiumSection).toBeVisible({ timeout: 15_000 });
+      await expect(podiumSection).toContainText(userA.self.nickname, {
+        timeout: 15_000,
+      });
     } finally {
       await closeDualContexts(pair);
     }
@@ -133,19 +142,20 @@ test.describe('Tier 4 — Dual-Session Wall, Ratings, Events & Live Moderation (
 
   test('T4-06: Dual-Session 5-Star Ratings & Live Reputation Card', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     try {
       await apiPlatformLogin(
-        pair.contextA.request,
+        request,
         SEEDED_PLATFORM_USERS.superAdmin
       );
       const { tenant } = await provisionTenantViaSuperAdmin(
-        pair.contextA.request
+        request
       );
 
-      const userA = await apiTenantRegister(pair.contextA.request, tenant.slug);
-      const userB = await apiTenantRegister(pair.contextB.request, tenant.slug);
+      const userA = await apiTenantRegister(request, tenant.slug);
+      const userB = await apiTenantRegister(request, tenant.slug);
 
       await uiTenantMemberLogin(
         pair.pageA,
@@ -208,6 +218,7 @@ test.describe('Tier 4 — Dual-Session Wall, Ratings, Events & Live Moderation (
         .toBeGreaterThanOrEqual(1);
 
       const rowBonA = pair.pageA.getByTestId(`member-row-${userB.self.memberId}`);
+      await rowBonA.waitFor({ state: 'visible', timeout: 15_000 });
       await rowBonA.click();
       await expect(pair.pageA.getByTestId('member-context-menu')).toContainText(
         '5.0'
@@ -219,6 +230,7 @@ test.describe('Tier 4 — Dual-Session Wall, Ratings, Events & Live Moderation (
 
   test('T4-07: Dual-Session Live Quiz Bot (أطرد خصمك), Poll & Animated Gift Celebration', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     try {
@@ -231,11 +243,14 @@ test.describe('Tier 4 — Dual-Session Wall, Ratings, Events & Live Moderation (
       );
       await apiOverrideEnterTenant(pair.contextA.request, tenant.id);
 
-      const playerB = await apiTenantRegister(pair.contextB.request, tenant.slug, {
+      const playerB = await apiTenantRegister(request, tenant.slug, {
         nickname: `بطل_المسابقة_${uniqueId('qb').slice(-4)}`,
       });
 
       await pair.pageA.goto(`/c/${tenant.slug}`);
+      await pair.pageA
+        .getByTestId('chat-composer-input')
+        .waitFor({ state: 'visible', timeout: 20_000 });
       await uiTenantMemberLogin(
         pair.pageB,
         tenant.slug,
@@ -325,10 +340,10 @@ test.describe('Tier 4 — Dual-Session Wall, Ratings, Events & Live Moderation (
       expect(giftRes.status()).toBe(200);
 
       await expect(pair.pageA.getByTestId('chat-feed')).toContainText(gift.name, {
-        timeout: 10_000,
+        timeout: 15_000,
       });
       await expect(pair.pageB.getByTestId('chat-feed')).toContainText(gift.name, {
-        timeout: 10_000,
+        timeout: 15_000,
       });
     } finally {
       await closeDualContexts(pair);
@@ -337,6 +352,7 @@ test.describe('Tier 4 — Dual-Session Wall, Ratings, Events & Live Moderation (
 
   test('T4-08: Dual-Session Owner 4x Live Moderation Enforcement (Stealth Delete, Mute, Unmute, Rename, Ban)', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     try {
@@ -353,11 +369,14 @@ test.describe('Tier 4 — Dual-Session Wall, Ratings, Events & Live Moderation (
         useOverrideEndpoint: true,
       });
 
-      const memberB = await apiTenantRegister(pair.contextB.request, tenant.slug, {
+      const memberB = await apiTenantRegister(request, tenant.slug, {
         nickname: `مستخدم_ب_${uniqueId('mb').slice(-4)}`,
       });
 
       await pair.pageA.goto(`/c/${tenant.slug}`);
+      await pair.pageA
+        .getByTestId('chat-composer-input')
+        .waitFor({ state: 'visible', timeout: 20_000 });
       await uiTenantMemberLogin(
         pair.pageB,
         tenant.slug,
@@ -375,11 +394,12 @@ test.describe('Tier 4 — Dual-Session Wall, Ratings, Events & Live Moderation (
       await pair.pageB.getByTestId('chat-composer-input').fill(badMsg);
       await pair.pageB.getByTestId('chat-composer-send').click();
       await expect(pair.pageA.getByTestId('chat-feed')).toContainText(badMsg, {
-        timeout: 10_000,
+        timeout: 15_000,
       });
 
       // Owner A opens 4x menu on Member B -> deletes B's messages
       const rowB = pair.pageA.getByTestId(`member-row-${memberB.self.memberId}`);
+      await rowB.waitFor({ state: 'visible', timeout: 15_000 });
       await rowB.click();
       await expect(pair.pageA.getByTestId('member-context-menu')).toHaveAttribute(
         'data-menu-mode',

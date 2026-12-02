@@ -25,6 +25,7 @@ interface RoomMicStageProps {
   mics: RoomMicDTO[];
   roomOccupants?: ChatMemberDTO[];
   incomingMicSignals: WebRtcSignalDTO[];
+  onMicsUpdated?: (mics: RoomMicDTO[]) => void;
   onRefreshMics: () => Promise<void>;
 }
 
@@ -39,6 +40,7 @@ export function RoomMicStage({
   mics,
   roomOccupants = [],
   incomingMicSignals,
+  onMicsUpdated,
   onRefreshMics,
 }: RoomMicStageProps) {
   const [muteAllLocal, setMuteAllLocal] = useState(false);
@@ -226,10 +228,16 @@ export function RoomMicStage({
       headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
       body: JSON.stringify(payload),
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      mics?: RoomMicDTO[];
+    };
     if (!res.ok) {
       setStatusNotice(data.error || 'تعذر تنفيذ إجراء المايك');
       return false;
+    }
+    if (Array.isArray(data.mics) && onMicsUpdated) {
+      onMicsUpdated(data.mics);
     }
     await onRefreshMics();
     return true;

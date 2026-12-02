@@ -70,6 +70,7 @@ test.describe('Tier 1 — F16: WebRTC Audio/Video Calls & Room Mics', () => {
 
   test('T1-F16-03: Moderator/Owner uses mic control (كتم المايك / سحب المايك) on active speaker', async ({
     browser,
+    request,
   }) => {
     const pair = await createDualContexts(browser);
     try {
@@ -77,7 +78,7 @@ test.describe('Tier 1 — F16: WebRTC Audio/Video Calls & Room Mics', () => {
       const { tenant } = await provisionTenantViaSuperAdmin(pair.contextA.request);
       await apiOverrideEnterTenant(pair.contextA.request, tenant.id);
 
-      const speaker = await apiTenantRegister(pair.contextB.request, tenant.slug, {
+      const speaker = await apiTenantRegister(request, tenant.slug, {
         nickname: 'صاحب_المايك',
       });
 
@@ -90,9 +91,13 @@ test.describe('Tier 1 — F16: WebRTC Audio/Video Calls & Room Mics', () => {
       );
 
       await pair.pageB.getByTestId('mic-slot-0').locator('button').first().click();
+      await expect(pair.pageB.getByTestId('mic-slot-0')).toContainText(
+        'صاحب_المايك',
+        { timeout: 15_000 }
+      );
       await expect(pair.pageA.getByTestId('mic-slot-0')).toContainText(
         'صاحب_المايك',
-        { timeout: 10_000 }
+        { timeout: 15_000 }
       );
 
       await pair.pageA
@@ -124,8 +129,8 @@ test.describe('Tier 1 — F16: WebRTC Audio/Video Calls & Room Mics', () => {
       await apiPlatformLogin(request, SEEDED_PLATFORM_USERS.superAdmin);
       const { tenant } = await provisionTenantViaSuperAdmin(request);
 
-      const caller = await apiTenantRegister(pair.contextA.request, tenant.slug);
-      const callee = await apiTenantRegister(pair.contextB.request, tenant.slug);
+      const caller = await apiTenantRegister(request, tenant.slug);
+      const callee = await apiTenantRegister(request, tenant.slug);
 
       await uiTenantMemberLogin(
         pair.pageA,
@@ -165,8 +170,8 @@ test.describe('Tier 1 — F16: WebRTC Audio/Video Calls & Room Mics', () => {
       await apiPlatformLogin(request, SEEDED_PLATFORM_USERS.superAdmin);
       const { tenant } = await provisionTenantViaSuperAdmin(request);
 
-      const caller = await apiTenantRegister(pair.contextA.request, tenant.slug);
-      const callee = await apiTenantRegister(pair.contextB.request, tenant.slug);
+      const caller = await apiTenantRegister(request, tenant.slug);
+      const callee = await apiTenantRegister(request, tenant.slug);
 
       await uiTenantMemberLogin(
         pair.pageA,

@@ -53,6 +53,7 @@ export function WebRtcCallModal({
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const processedSignalIdRef = useRef<number>(0);
+  const signalQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   function cleanupCallMedia() {
     if (localStreamRef.current) {
@@ -247,73 +248,45 @@ export function WebRtcCallModal({
       processedSignalIdRef.current = Math.max(processedSignalIdRef.current, sig.id);
       const mode: 'audio' | 'video' = sig.callMode === 'video' ? 'video' : 'audio';
 
-      void (async () => {
-        if (sig.signalType === 'ring') {
-          setErrorMsg(null);
-          setElapsedSec(0);
-          setCall({
-            callId: sig.callId,
-            peerMemberId: sig.fromMemberId,
-            peerNickname: sig.fromNickname || `عضو #${sig.fromMemberId}`,
-            callMode: mode,
-            direction: 'incoming',
-            status: 'ringing',
-          });
-          return;
-        }
-
-        if (sig.signalType === 'accept') {
-          setCall((prev) =>
-            prev && prev.callId === sig.callId
-              ? { ...prev, status: 'connecting' }
-              : prev
-          );
-          const pc = createPeerConnection(sig.callId, sig.fromMemberId, mode);
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          await sendSignal({
-            callId: sig.callId,
-            toMemberId: sig.fromMemberId,
-            callMode: mode,
-            signalType: 'offer',
-            payload: { sdp: pc.localDescription?.toJSON() },
-          });
-          return;
-        }
-
-        if (sig.signalType === 'offer' && sig.payloadJson.sdp) {
-          const pc =
-            pcRef.current ??
-            createPeerConnection(sig.callId, sig.fromMemberId, mode);
-          await pc.setRemoteDescription(
-            new RTCSessionDescription(
-              sig.payloadJson.sdp as RTCSessionDescriptionInit
-            )
-          );
-          while (pendingIceRef.current.length > 0) {
-            const cand = pendingIceRef.current.shift();
-            if (cand) await pc.addIceCandidate(new RTCIceCandidate(cand));
+      signalQueueRef.current = signalQueueRef.current
+        .then(async () => {
+          if (sig.signalType === 'ring') {
+            setErrorMsg(null);
+            setElapsedSec(0);
+            setCall({
+              callId: sig.callId,
+              peerMemberId: sig.fromMemberId,
+              peerNickname: sig.fromNickname || `عضو #${sig.fromMemberId}`,
+              callMode: mode,
+              direction: 'incoming',
+              status: 'ringing',
+            });
+            return;
           }
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          await sendSignal({
-            callId: sig.callId,
-            toMemberId: sig.fromMemberId,
-            callMode: mode,
-            signalType: 'answer',
-            payload: { sdp: pc.localDescription?.toJSON() },
-          });
-          setCall((prev) =>
-            prev && prev.callId === sig.callId
-              ? { ...prev, status: 'connected' }
-              : prev
-          );
-          return;
-        }
 
-        if (sig.signalType === 'answer' && sig.payloadJson.sdp) {
-          const pc = pcRef.current;
-          if (pc) {
+          if (sig.signalType === 'accept') {
+            setCall((prev) =>
+              prev && prev.callId === sig.callId
+                ? { ...prev, status: 'connecting' }
+                : prev
+            );
+            const pc = createPeerConnection(sig.callId, sig.fromMemberId, mode);
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            await sendSignal({
+              callId: sig.callId,
+              toMemberId: sig.fromMemberId,
+              callMode: mode,
+              signalType: 'offer',
+              payload: { sdp: pc.localDescription?.toJSON() },
+            });
+            return;
+          }
+
+          if (sig.signalType === 'offer' && sig.payloadJson.sdp) {
+            const pc =
+              pcRef.current ??
+              createPeerConnection(sig.callId, sig.fromMemberId, mode);
             await pc.setRemoteDescription(
               new RTCSessionDescription(
                 sig.payloadJson.sdp as RTCSessionDescriptionInit
@@ -323,31 +296,63 @@ export function WebRtcCallModal({
               const cand = pendingIceRef.current.shift();
               if (cand) await pc.addIceCandidate(new RTCIceCandidate(cand));
             }
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            await sendSignal({
+              callId: sig.callId,
+              toMemberId: sig.fromMemberId,
+              callMode: mode,
+              signalType: 'answer',
+              payload: { sdp: pc.localDescription?.toJSON() },
+            });
             setCall((prev) =>
               prev && prev.callId === sig.callId
                 ? { ...prev, status: 'connected' }
                 : prev
             );
+            return;
           }
-          return;
-        }
 
-        if (sig.signalType === 'ice' && sig.payloadJson.candidate) {
-          const cand = sig.payloadJson.candidate as RTCIceCandidateInit;
-          const pc = pcRef.current;
-          if (pc && pc.remoteDescription) {
-            await pc.addIceCandidate(new RTCIceCandidate(cand));
-          } else {
-            pendingIceRef.current.push(cand);
+          if (sig.signalType === 'answer' && sig.payloadJson.sdp) {
+            const pc = pcRef.current;
+            if (pc) {
+              await pc.setRemoteDescription(
+                new RTCSessionDescription(
+                  sig.payloadJson.sdp as RTCSessionDescriptionInit
+                )
+              );
+              while (pendingIceRef.current.length > 0) {
+                const cand = pendingIceRef.current.shift();
+                if (cand) await pc.addIceCandidate(new RTCIceCandidate(cand));
+              }
+              setCall((prev) =>
+                prev && prev.callId === sig.callId
+                  ? { ...prev, status: 'connected' }
+                  : prev
+              );
+            }
+            return;
           }
-          return;
-        }
 
-        if (sig.signalType === 'reject' || sig.signalType === 'hangup') {
-          cleanupCallMedia();
-          setCall(null);
-        }
-      })();
+          if (sig.signalType === 'ice' && sig.payloadJson.candidate) {
+            const cand = sig.payloadJson.candidate as RTCIceCandidateInit;
+            const pc = pcRef.current;
+            if (pc && pc.remoteDescription) {
+              await pc.addIceCandidate(new RTCIceCandidate(cand));
+            } else {
+              pendingIceRef.current.push(cand);
+            }
+            return;
+          }
+
+          if (sig.signalType === 'reject' || sig.signalType === 'hangup') {
+            cleanupCallMedia();
+            setCall(null);
+          }
+        })
+        .catch(() => {
+          // keep signal queue alive on transient RTCPeerConnection errors
+        });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incomingSignals]);

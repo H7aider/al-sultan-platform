@@ -607,7 +607,9 @@ test.describe('Tier 2 — F9 Boundaries: Chat Owner Isolation & Suspension Handl
       password: freshOwner.password,
     });
     await expect(page).toHaveURL(/\/platform\/owner/);
-    await expect(page.locator('body')).toContainText(/لا توجد شاتات|0/);
+    await expect(
+      page.getByRole('heading', { name: /لا توجد شاتات|لا يوجد شات مخصص لحسابك بعد/ })
+    ).toBeVisible();
     expect(pageErrors).toEqual([]);
   });
 

@@ -25,7 +25,7 @@ test.describe('Tier 1 — F14: Member-Click Menu (Regular Member: 4 Options Only
     const ctxA = await browser.newContext({ baseURL: BASE_URL });
     const ctxB = await browser.newContext({ baseURL: BASE_URL });
     try {
-      const memberA = await apiTenantRegister(ctxA.request, tenant.slug);
+      const memberA = await apiTenantRegister(request, tenant.slug);
       const memberB = await apiTenantRegister(ctxB.request, tenant.slug);
 
       const pageA = await ctxA.newPage();
@@ -66,7 +66,7 @@ test.describe('Tier 1 — F14: Member-Click Menu (Regular Member: 4 Options Only
     const ctxA = await browser.newContext({ baseURL: BASE_URL });
     const ctxB = await browser.newContext({ baseURL: BASE_URL });
     try {
-      const memberA = await apiTenantRegister(ctxA.request, tenant.slug);
+      const memberA = await apiTenantRegister(request, tenant.slug);
       const memberB = await apiTenantRegister(ctxB.request, tenant.slug);
 
       const pageA = await ctxA.newPage();
@@ -99,7 +99,7 @@ test.describe('Tier 1 — F14: Member-Click Menu (Regular Member: 4 Options Only
     const ctxA = await browser.newContext({ baseURL: BASE_URL });
     const ctxB = await browser.newContext({ baseURL: BASE_URL });
     try {
-      const memberA = await apiTenantRegister(ctxA.request, tenant.slug);
+      const memberA = await apiTenantRegister(request, tenant.slug);
       const memberB = await apiTenantRegister(ctxB.request, tenant.slug);
 
       const pageA = await ctxA.newPage();
@@ -137,8 +137,8 @@ test.describe('Tier 1 — F14: Member-Click Menu (Regular Member: 4 Options Only
     const ctxA = await browser.newContext({ baseURL: BASE_URL });
     const ctxB = await browser.newContext({ baseURL: BASE_URL });
     try {
-      const memberA = await apiTenantRegister(ctxA.request, tenant.slug);
-      const memberB = await apiTenantRegister(ctxB.request, tenant.slug);
+      const memberA = await apiTenantRegister(request, tenant.slug);
+      const memberB = await apiTenantRegister(request, tenant.slug);
 
       const pageA = await ctxA.newPage();
       const pageB = await ctxB.newPage();
@@ -185,7 +185,7 @@ test.describe('Tier 1 — F14: Member-Click Menu (Regular Member: 4 Options Only
     const ctxA = await browser.newContext({ baseURL: BASE_URL });
     const ctxB = await browser.newContext({ baseURL: BASE_URL });
     try {
-      const memberA = await apiTenantRegister(ctxA.request, tenant.slug);
+      const memberA = await apiTenantRegister(request, tenant.slug);
       const memberB = await apiTenantRegister(ctxB.request, tenant.slug);
 
       const pageA = await ctxA.newPage();

@@ -144,8 +144,14 @@ export function SettingsDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/50">
-      <div className="flex h-full w-full max-w-md flex-col border-r border-white/15 bg-slate-900 shadow-2xl">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-40 flex justify-end bg-black/50"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-md flex-col border-r border-white/15 bg-slate-900 pb-14 lg:pb-0 shadow-2xl"
+      >
         <header className="flex items-center justify-between border-b border-white/10 px-4 py-3">
           <div className="flex items-center gap-2">
             <Settings className="h-4 w-4 text-amber-400" />

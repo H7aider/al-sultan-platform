@@ -932,6 +932,21 @@ export function createTenantScope(tenantId: number) {
     // Messages & PM
     // ========================
     async listMessagesAfter(roomId: number, afterId = 0, limit = 50) {
+      if (afterId <= 0) {
+        const rows = await db
+          .select()
+          .from(messages)
+          .where(
+            and(
+              eq(messages.tenantId, tid),
+              eq(messages.roomId, roomId),
+              eq(messages.isDeleted, false)
+            )
+          )
+          .orderBy(desc(messages.id))
+          .limit(limit);
+        return rows.reverse();
+      }
       return db
         .select()
         .from(messages)
@@ -1012,6 +1027,24 @@ export function createTenantScope(tenantId: number) {
     },
 
     async listPrivateMessagesAfter(memberId: number, afterId = 0, limit = 50) {
+      if (afterId <= 0) {
+        const rows = await db
+          .select()
+          .from(privateMessages)
+          .where(
+            and(
+              eq(privateMessages.tenantId, tid),
+              eq(privateMessages.isDeleted, false),
+              or(
+                eq(privateMessages.toMemberId, memberId),
+                eq(privateMessages.fromMemberId, memberId)
+              )
+            )
+          )
+          .orderBy(desc(privateMessages.id))
+          .limit(limit);
+        return rows.reverse();
+      }
       return db
         .select()
         .from(privateMessages)
@@ -1511,6 +1544,20 @@ export function createTenantScope(tenantId: number) {
     },
 
     async listAlertsAfter(memberId: number, afterId = 0, limit = 30) {
+      if (afterId <= 0) {
+        const rows = await db
+          .select()
+          .from(memberAlerts)
+          .where(
+            and(
+              eq(memberAlerts.tenantId, tid),
+              eq(memberAlerts.toMemberId, memberId)
+            )
+          )
+          .orderBy(desc(memberAlerts.id))
+          .limit(limit);
+        return rows.reverse();
+      }
       return db
         .select()
         .from(memberAlerts)
