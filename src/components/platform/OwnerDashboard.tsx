@@ -185,7 +185,7 @@ export default function OwnerDashboard({ currentUser }: OwnerDashboardProps) {
             {tenants.map((tenant) => (
               <div
                 key={tenant.id}
-                className="rounded-3xl border border-white/10 bg-slate-900/80 p-6 backdrop-blur-xl space-y-5 transition hover:border-amber-500/35"
+                className="rounded-3xl border border-white/10 bg-slate-900/90 p-6 [content-visibility:auto] [contain-intrinsic-size:320px] space-y-5 transition hover:border-amber-500/35"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>

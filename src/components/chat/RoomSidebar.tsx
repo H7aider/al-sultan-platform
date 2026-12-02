@@ -136,12 +136,15 @@ export function RoomSidebar({
         setCreateError(data.error || 'تعذر إنشاء الغرفة');
         return;
       }
+      const enteredPassword = roomPassword.trim() || undefined;
+      const joinRes = await onJoinRoom(data.room.id, enteredPassword);
+      if (!joinRes.ok) {
+        await onRoomCreated();
+      }
       setShowCreateModal(false);
       setRoomName('');
       setRoomDesc('');
       setRoomPassword('');
-      await onRoomCreated();
-      await onJoinRoom(data.room.id, roomPassword.trim() || undefined);
       onSelectCenterTab('chat');
     } catch {
       setCreateError('حدث خطأ في الاتصال');
