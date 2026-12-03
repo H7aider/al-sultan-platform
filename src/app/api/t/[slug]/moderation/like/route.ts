@@ -34,17 +34,21 @@ export async function POST(
       );
     }
 
-    const settings = await scope.getSettings();
-    const cooldown = settings?.likeCooldownHours ?? 24;
-    const result = await scope.giveLike(authCtx.memberId, targetMemberId, cooldown);
+    const cooldownMinutes = 10;
+    const result = await scope.giveLike(authCtx.memberId, targetMemberId, cooldownMinutes);
 
     if (!result.liked) {
+      const remainingMinutes = Math.max(
+        1,
+        Math.ceil((result.retryAfterSeconds ?? cooldownMinutes * 60) / 60)
+      );
       return NextResponse.json(
         {
-          error: `يمكنك الإعجاب بهذا العضو مرة كل ${cooldown} ساعة`,
+          error: `يمكنك الإعجاب بهذا العضو مرة كل ${cooldownMinutes} دقائق (متبقي ${remainingMinutes} دقيقة)`,
           code: 'LIKE_COOLDOWN',
           liked: false,
           likesCount: result.likesCount,
+          retryAfterSeconds: result.retryAfterSeconds,
         },
         { status: 429 }
       );

@@ -281,7 +281,7 @@ export function ThemeStudioPanel({
 
         <div>
           <label className="mb-1 block text-xs font-medium text-slate-300">
-            فترة الانتظار بين اللايكات (بالساعات)
+            فترة الانتظار بين الإعجابات (مضبوطة حالياً على 10 دقائق)
           </label>
           <input
             type="number"

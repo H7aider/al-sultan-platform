@@ -1587,11 +1587,12 @@ export function createTenantScope(tenantId: number) {
     async giveLike(
       likerMemberId: number,
       targetMemberId: number,
-      cooldownHours = 24
-    ): Promise<{ liked: boolean; likesCount: number }> {
-      const cutoff = new Date(Date.now() - cooldownHours * 60 * 60 * 1000);
+      cooldownMinutes = 10
+    ): Promise<{ liked: boolean; likesCount: number; retryAfterSeconds?: number }> {
+      const cooldownMs = Math.max(0, cooldownMinutes) * 60 * 1000;
+      const cutoff = new Date(Date.now() - cooldownMs);
       const [recent] = await db
-        .select({ id: memberLikes.id })
+        .select({ id: memberLikes.id, createdAt: memberLikes.createdAt })
         .from(memberLikes)
         .where(
           and(
@@ -1601,11 +1602,20 @@ export function createTenantScope(tenantId: number) {
             gte(memberLikes.createdAt, cutoff)
           )
         )
+        .orderBy(desc(memberLikes.id))
         .limit(1);
 
       if (recent) {
         const target = await this.getMemberById(targetMemberId);
-        return { liked: false, likesCount: target?.likesCount ?? 0 };
+        const remainingMs = Math.max(
+          0,
+          recent.createdAt.getTime() + cooldownMs - Date.now()
+        );
+        return {
+          liked: false,
+          likesCount: target?.likesCount ?? 0,
+          retryAfterSeconds: Math.ceil(remainingMs / 1000),
+        };
       }
 
       await db.insert(memberLikes).values({
