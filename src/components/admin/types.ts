@@ -2,6 +2,7 @@ import type { PermissionKey } from '@/lib/permissions';
 
 export type ThemePresetKey =
   | 'royal-dark'
+  | 'classic-banoota'
   | 'light-classic'
   | 'rose-banoota'
   | 'tech-blue'
@@ -18,6 +19,15 @@ export interface ThemePresetDefinition {
 }
 
 export const THEME_PRESETS: readonly ThemePresetDefinition[] = [
+  {
+    key: 'classic-banoota',
+    labelAr: 'كلاسيك بنوتة (أبيض وأسود)',
+    descriptionAr: 'واجهة بيضاء نقية بخطوط واضحة وشريط أسود كلاسيكي مثل الشاتات العربية الشهيرة',
+    primaryColor: '#111827',
+    accentColor: '#e11d48',
+    bgColor: '#ffffff',
+    isLight: true,
+  },
   {
     key: 'royal-dark',
     labelAr: 'السلطان الملكي (داكن)',

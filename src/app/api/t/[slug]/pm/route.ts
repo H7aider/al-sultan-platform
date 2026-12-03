@@ -63,10 +63,47 @@ export async function GET(
         content: pm.content,
         mediaId: pm.mediaId,
         isForcedOverride: pm.isForcedOverride,
-        isRead: pm.isRead,
+        isRead:
+          markRead && peerMemberId > 0 && pm.fromMemberId === peerMemberId && pm.toMemberId === authCtx.memberId
+            ? true
+            : pm.isRead,
         createdAt: pm.createdAt.toISOString(),
       })),
     });
+  } catch (err) {
+    return authErrorResponse(err);
+  }
+}
+
+export async function PATCH(
+  req: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const { slug } = await getRouteParams(context);
+    const authCtx = await requireTenantAuth(req, slug);
+    const { tenant } = authCtx;
+
+    const body = (await req.json().catch(() => ({}))) as {
+      peerMemberId?: number;
+    };
+    const peerMemberId = Number(body.peerMemberId || 0);
+
+    const conds = [
+      eq(privateMessages.tenantId, tenant.id),
+      eq(privateMessages.toMemberId, authCtx.memberId),
+      eq(privateMessages.isRead, false),
+    ];
+    if (Number.isSafeInteger(peerMemberId) && peerMemberId > 0) {
+      conds.push(eq(privateMessages.fromMemberId, peerMemberId));
+    }
+
+    const [res] = await db
+      .update(privateMessages)
+      .set({ isRead: true })
+      .where(and(...conds));
+
+    return NextResponse.json({ ok: true, updated: res.affectedRows });
   } catch (err) {
     return authErrorResponse(err);
   }

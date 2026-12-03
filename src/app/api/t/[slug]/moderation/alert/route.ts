@@ -88,3 +88,26 @@ export async function POST(
     return authErrorResponse(err);
   }
 }
+
+export async function PATCH(
+  req: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const { slug } = await getRouteParams(context);
+    const authCtx = await requireTenantAuth(req, slug);
+    const body = (await req.json().catch(() => ({}))) as {
+      alertIds?: number[];
+    };
+    const ids = Array.isArray(body.alertIds)
+      ? body.alertIds
+          .map((n) => Number(n))
+          .filter((n) => Number.isSafeInteger(n) && n > 0)
+      : undefined;
+
+    const updated = await authCtx.scope.markAlertsRead(authCtx.memberId, ids);
+    return NextResponse.json({ ok: true, updated });
+  } catch (err) {
+    return authErrorResponse(err);
+  }
+}

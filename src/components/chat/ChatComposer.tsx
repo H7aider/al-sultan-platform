@@ -23,6 +23,7 @@ interface ChatComposerProps {
   activeRoom: ChatRoomDTO | null;
   replyTo: ChatMessageDTO | null;
   primaryColor: string;
+  isClassic?: boolean;
   onCancelReply: (expectedId?: number | null) => void;
   onSendMessage: (input: {
     content: string;
@@ -57,6 +58,7 @@ export function ChatComposer({
   activeRoom,
   replyTo,
   primaryColor,
+  isClassic = false,
   onCancelReply,
   onSendMessage,
 }: ChatComposerProps) {
@@ -149,9 +151,21 @@ export function ChatComposer({
   }
 
   return (
-    <div className="shrink-0 border-t border-white/10 bg-slate-900/85 p-3">
+    <div
+      className={
+        isClassic
+          ? 'shrink-0 border-t border-slate-300 bg-white px-2 py-2'
+          : 'shrink-0 border-t border-white/10 bg-slate-900/85 p-3'
+      }
+    >
       {isMuted && (
-        <div className="mb-2 flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
+        <div
+          className={`mb-2 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
+            isClassic
+              ? 'border-rose-300 bg-rose-50 text-rose-700 font-semibold'
+              : 'border-rose-500/40 bg-rose-950/60 text-rose-200'
+          }`}
+        >
           <VolumeX className="h-4 w-4 shrink-0" />
           <span>
             أنت مكتوم كتابياً حتى{' '}
@@ -161,14 +175,26 @@ export function ChatComposer({
       )}
 
       {isFrozenBlocked && (
-        <div className="mb-2 flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-950/50 px-3 py-2 text-xs text-cyan-200">
+        <div
+          className={`mb-2 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
+            isClassic
+              ? 'border-cyan-300 bg-cyan-50 text-cyan-800 font-semibold'
+              : 'border-cyan-500/40 bg-cyan-950/50 text-cyan-200'
+          }`}
+        >
           <Snowflake className="h-4 w-4 shrink-0" />
           <span>الغرفة مجمدة مؤقتاً — الكتابة متاحة للإدارة فقط</span>
         </div>
       )}
 
       {notice && (
-        <div className="mb-2 flex items-center justify-between rounded-xl border border-amber-500/40 bg-amber-950/50 px-3 py-1.5 text-xs text-amber-200">
+        <div
+          className={`mb-2 flex items-center justify-between rounded-xl border px-3 py-1.5 text-xs ${
+            isClassic
+              ? 'border-amber-300 bg-amber-50 text-amber-900 font-semibold'
+              : 'border-amber-500/40 bg-amber-950/50 text-amber-200'
+          }`}
+        >
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)}>
             <X className="h-3.5 w-3.5" />
@@ -177,9 +203,17 @@ export function ChatComposer({
       )}
 
       {replyTo && (
-        <div className="mb-2 flex items-center justify-between rounded-xl border border-amber-500/30 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-300">
+        <div
+          className={`mb-2 flex items-center justify-between rounded-xl border px-3 py-1.5 text-xs ${
+            isClassic
+              ? 'border-slate-300 bg-slate-100 text-slate-800'
+              : 'border-amber-500/30 bg-slate-950/70 text-slate-300'
+          }`}
+        >
           <div className="truncate">
-            <span className="font-bold text-amber-300">
+            <span
+              className={`font-bold ${isClassic ? 'text-slate-950' : 'text-amber-300'}`}
+            >
               الرد على {replyTo.senderNickSnapshot}:{' '}
             </span>
             <span>{replyTo.content}</span>
@@ -187,7 +221,11 @@ export function ChatComposer({
           <button
             type="button"
             onClick={() => onCancelReply()}
-            className="text-slate-400 hover:text-white"
+            className={
+              isClassic
+                ? 'text-slate-500 hover:text-slate-900'
+                : 'text-slate-400 hover:text-white'
+            }
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -195,13 +233,21 @@ export function ChatComposer({
       )}
 
       {showEmoji && (
-        <div className="mb-2 flex flex-wrap gap-1.5 rounded-xl border border-white/10 bg-slate-950/90 p-2">
+        <div
+          className={`mb-2 flex flex-wrap gap-1.5 rounded-xl border p-2 ${
+            isClassic
+              ? 'border-slate-300 bg-slate-50'
+              : 'border-white/10 bg-slate-950/90'
+          }`}
+        >
           {EMOJIS.map((em) => (
             <button
               key={em}
               type="button"
               onClick={() => setContent((prev) => `${prev}${em}`)}
-              className="rounded-lg p-1.5 text-base hover:bg-white/10 transition"
+              className={`rounded-lg p-1.5 text-base transition ${
+                isClassic ? 'hover:bg-slate-200' : 'hover:bg-white/10'
+              }`}
             >
               {em}
             </button>
@@ -209,12 +255,16 @@ export function ChatComposer({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex items-center gap-2">
+      <form onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2">
         <button
           type="button"
           disabled={isDisabled}
           onClick={() => setShowEmoji((v) => !v)}
-          className="rounded-xl border border-white/10 bg-slate-950/70 p-2.5 text-slate-300 hover:text-white disabled:opacity-50"
+          className={
+            isClassic
+              ? 'rounded-lg border border-amber-400 bg-amber-300 p-2 text-slate-900 hover:bg-amber-200 disabled:opacity-50'
+              : 'rounded-xl border border-white/10 bg-slate-950/70 p-2.5 text-slate-300 hover:text-white disabled:opacity-50'
+          }
           title="إيموجي"
         >
           <Smile className="h-4 w-4" />
@@ -224,7 +274,11 @@ export function ChatComposer({
           type="button"
           disabled={isDisabled || uploading || sending}
           onClick={() => fileInputRef.current?.click()}
-          className="rounded-xl border border-white/10 bg-slate-950/70 p-2.5 text-slate-300 hover:text-white disabled:opacity-50"
+          className={
+            isClassic
+              ? 'rounded-lg border border-slate-800 bg-[#111318] p-2 text-white hover:bg-slate-800 disabled:opacity-50'
+              : 'rounded-xl border border-white/10 bg-slate-950/70 p-2.5 text-slate-300 hover:text-white disabled:opacity-50'
+          }
           title="رفع صورة"
         >
           <ImagePlus className="h-4 w-4" />
@@ -251,18 +305,26 @@ export function ChatComposer({
               ? 'أنت مكتوم مؤقتاً...'
               : 'اكتب رسالتك هنا...'
           }
-          className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-950/80 px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none disabled:opacity-50"
+          className={
+            isClassic
+              ? 'flex-1 min-w-0 rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-slate-700 focus:bg-white focus:outline-none disabled:opacity-50'
+              : 'flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-950/80 px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none disabled:opacity-50'
+          }
         />
 
         <button
           type="submit"
           data-testid="chat-composer-send"
           disabled={isDisabled || sending || uploading || content.trim().length === 0}
-          className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-bold text-white shadow transition hover:opacity-95 disabled:opacity-50"
-          style={{ backgroundColor: primaryColor }}
+          className={
+            isClassic
+              ? 'inline-flex items-center gap-1.5 rounded-lg bg-[#111318] px-3.5 py-2 text-sm font-extrabold text-white shadow transition hover:bg-slate-800 disabled:opacity-45'
+              : 'inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-bold text-white shadow transition hover:opacity-95 disabled:opacity-50'
+          }
+          style={isClassic ? undefined : { backgroundColor: primaryColor }}
         >
           <Send className="h-4 w-4" />
-          <span className="hidden sm:inline">إرسال</span>
+          <span className={isClassic ? 'inline' : 'hidden sm:inline'}>إرسال</span>
         </button>
       </form>
     </div>

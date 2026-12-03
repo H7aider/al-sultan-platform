@@ -1,6 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -9,6 +16,7 @@ import {
   Crown,
   DoorOpen,
   Headphones,
+  Heart,
   LogOut,
   Megaphone,
   MessageCircle,
@@ -28,10 +36,13 @@ import { ChatComposer } from './ChatComposer';
 import { ChatFeed } from './ChatFeed';
 import { MemberContextMenu } from './MemberContextMenu';
 import { MembersSidebar } from './MembersSidebar';
-import { PrivateMessagesDrawer } from './PrivateMessagesDrawer';
+import {
+  PrivateChatDockedWindow,
+  PrivateMessagesDrawer,
+} from './PrivateMessagesDrawer';
 import { RoomMicStage } from './RoomMicStage';
 import { RoomSidebar } from './RoomSidebar';
-import { SettingsDrawer } from './SettingsDrawer';
+import { SettingsDrawer, type ChatStyleOverride } from './SettingsDrawer';
 import { WebRtcCallModal } from './WebRtcCallModal';
 import {
   EventsPanel,
@@ -103,8 +114,10 @@ export function ChatWorkspace({
   const [centerTab, setCenterTab] = useState<'chat' | 'wall' | 'events'>('chat');
   const [mobileTab, setMobileTab] = useState<MobileTab>('chat');
   const [selectedMember, setSelectedMember] = useState<ChatMemberDTO | null>(null);
-  const [pmOpen, setPmOpen] = useState(false);
-  const [pmPeerId, setPmPeerId] = useState<number | null>(null);
+  const [wallOpen, setWallOpen] = useState(false);
+  const [pmInboxOpen, setPmInboxOpen] = useState(false);
+  const [dockedPmPeerId, setDockedPmPeerId] = useState<number | null>(null);
+  const [hiddenPmPeerIds, setHiddenPmPeerIds] = useState<number[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [replyTo, setReplyTo] = useState<ChatMessageDTO | null>(null);
   const [outgoingCall, setOutgoingCall] = useState<{
@@ -114,6 +127,50 @@ export function ChatWorkspace({
   const [systemToast, setSystemToast] = useState<string | null>(null);
   const [giftModalTarget, setGiftModalTarget] = useState<ChatMemberDTO | null>(null);
   const [giftToast, setGiftToast] = useState<ChatMessageDTO | null>(null);
+
+  // SSR-safe instant style preference per tenant via useSyncExternalStore
+  const styleStorageKey = `alsultan_chat_style_${tenant.slug}`;
+  const styleOverride = useSyncExternalStore<ChatStyleOverride>(
+    useCallback((onStoreChange) => {
+      const handler = () => onStoreChange();
+      window.addEventListener('storage', handler);
+      window.addEventListener('alsultan-style-change', handler);
+      return () => {
+        window.removeEventListener('storage', handler);
+        window.removeEventListener('alsultan-style-change', handler);
+      };
+    }, []),
+    useCallback((): ChatStyleOverride => {
+      try {
+        const saved = window.localStorage.getItem(styleStorageKey);
+        if (saved === 'auto' || saved === 'classic-banoota' || saved === 'royal-dark') {
+          return saved;
+        }
+      } catch {
+        // ignore storage access errors
+      }
+      return 'auto';
+    }, [styleStorageKey]),
+    () => 'auto'
+  );
+
+  const handleChangeStyleOverride = useCallback(
+    (mode: ChatStyleOverride) => {
+      try {
+        window.localStorage.setItem(styleStorageKey, mode);
+        window.dispatchEvent(new Event('alsultan-style-change'));
+      } catch {
+        // ignore storage access errors
+      }
+    },
+    [styleStorageKey]
+  );
+
+  const isClassic =
+    styleOverride === 'classic-banoota' ||
+    (styleOverride === 'auto' &&
+      (tenant.settings.themePreset === 'classic-banoota' ||
+        tenant.settings.themePreset === 'light-classic'));
 
   // Incremental cursors (start strictly from session join / latest room cursor)
   const afterMessageIdRef = useRef<number>(
@@ -135,6 +192,7 @@ export function ChatWorkspace({
   const afterSignalIdRef = useRef<number>(0);
   const afterAlertIdRef = useRef<number>(0);
   const activeRoomIdRef = useRef<number | null>(initialData.activeRoomId);
+  const dockedPmPeerIdRef = useRef<number | null>(null);
   const syncInFlightRef = useRef<boolean>(false);
   const ejectedRef = useRef<boolean>(false);
   const syncEpochRef = useRef<number>(0);
@@ -146,6 +204,69 @@ export function ChatWorkspace({
   useEffect(() => {
     activeRoomIdRef.current = activeRoomId;
   }, [activeRoomId]);
+
+  useEffect(() => {
+    dockedPmPeerIdRef.current = dockedPmPeerId;
+  }, [dockedPmPeerId]);
+
+  const markPmRead = useCallback(
+    (peerId?: number) => {
+      setPrivateMessages((prev) => {
+        let changed = false;
+        const next = prev.map((pm) => {
+          if (
+            pm.toMemberId === viewer.memberId &&
+            !pm.isRead &&
+            (peerId === undefined || pm.fromMemberId === peerId)
+          ) {
+            changed = true;
+            return { ...pm, isRead: true };
+          }
+          return pm;
+        });
+        return changed ? next : prev;
+      });
+      void fetch(`/api/t/${encodeURIComponent(tenant.slug)}/pm`, {
+        method: 'PATCH',
+        headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify(peerId !== undefined ? { peerMemberId: peerId } : {}),
+      }).catch(() => {});
+    },
+    [tenant.slug, viewer.memberId]
+  );
+
+  const openPmInbox = useCallback(() => {
+    setPmInboxOpen(true);
+    setWallOpen(false);
+    setSettingsOpen(false);
+    markPmRead();
+  }, [markPmRead]);
+
+  const openPmWithPeer = useCallback(
+    (peerId: number) => {
+      setHiddenPmPeerIds((prev) => prev.filter((id) => id !== peerId));
+      setDockedPmPeerId(peerId);
+      setPmInboxOpen(false);
+      setWallOpen(false);
+      setSettingsOpen(false);
+      setCenterTab('chat');
+      setMobileTab('chat');
+      markPmRead(peerId);
+    },
+    [markPmRead]
+  );
+
+  const dismissAlert = useCallback(
+    (alertId: number) => {
+      setAlerts((prev) => prev.filter((item) => item.id !== alertId));
+      void fetch(`/api/t/${encodeURIComponent(tenant.slug)}/moderation/alert`, {
+        method: 'PATCH',
+        headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify({ alertIds: [alertId] }),
+      }).catch(() => {});
+    },
+    [tenant.slug]
+  );
 
   const viewerActor = useMemo(
     () => ({
@@ -349,17 +470,45 @@ export function ChatWorkspace({
         }
 
         if (data.privateMessages.length > 0) {
+          const openPeer = dockedPmPeerIdRef.current;
+          const activePeers = new Set<number>();
+          let needsMarkOpenPeer = false;
+
           setPrivateMessages((prev) => {
             const seen = new Set(prev.map((p) => p.id));
             const next = [...prev];
             for (const pm of data.privateMessages) {
+              const peerId =
+                pm.fromMemberId === data.self.memberId
+                  ? pm.toMemberId
+                  : pm.fromMemberId;
+              activePeers.add(peerId);
               if (!seen.has(pm.id)) {
-                next.push(pm);
+                const autoRead =
+                  openPeer !== null &&
+                  pm.toMemberId === data.self.memberId &&
+                  pm.fromMemberId === openPeer;
+                if (autoRead && !pm.isRead) {
+                  needsMarkOpenPeer = true;
+                }
+                next.push(autoRead ? { ...pm, isRead: true } : pm);
                 seen.add(pm.id);
               }
             }
             return next;
           });
+          if (activePeers.size > 0) {
+            setHiddenPmPeerIds((prev) =>
+              prev.filter((id) => !activePeers.has(id))
+            );
+          }
+          if (needsMarkOpenPeer && openPeer !== null) {
+            void fetch(`/api/t/${encodeURIComponent(tenant.slug)}/pm`, {
+              method: 'PATCH',
+              headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+              body: JSON.stringify({ peerMemberId: openPeer }),
+            }).catch(() => {});
+          }
           afterPmIdRef.current =
             data.privateMessages[data.privateMessages.length - 1].id;
         }
@@ -370,7 +519,17 @@ export function ChatWorkspace({
         }
 
         if (data.alerts.length > 0) {
-          setAlerts((prev) => [...prev, ...data.alerts]);
+          setAlerts((prev) => {
+            const seen = new Set(prev.map((a) => a.id));
+            const next = [...prev];
+            for (const al of data.alerts) {
+              if (!seen.has(al.id)) {
+                next.push(al);
+                seen.add(al.id);
+              }
+            }
+            return next;
+          });
           afterAlertIdRef.current = data.alerts[data.alerts.length - 1].id;
         }
       } catch {
@@ -578,10 +737,25 @@ export function ChatWorkspace({
       ? announcement
       : null;
 
+  const dockedPmMember = useMemo(() => {
+    if (dockedPmPeerId === null) return null;
+    return onlineMembers.find((m) => m.id === dockedPmPeerId) ?? null;
+  }, [dockedPmPeerId, onlineMembers]);
+
   return (
-    <div className="flex h-dvh flex-col overflow-hidden">
+    <div
+      className={`flex h-dvh flex-col overflow-hidden ${
+        isClassic ? 'bg-white text-slate-900' : ''
+      }`}
+    >
       {/* Top Header */}
-      <header className="shrink-0 border-b border-white/10 bg-slate-900/90 px-3 md:px-4 h-14 flex items-center justify-between gap-2 backdrop-blur">
+      <header
+        className={`shrink-0 border-b px-3 md:px-4 h-14 flex items-center justify-between gap-2 backdrop-blur ${
+          isClassic
+            ? 'border-slate-800 bg-[#111318] text-white'
+            : 'border-white/10 bg-slate-900/90'
+        }`}
+      >
         <div className="flex items-center gap-2.5 min-w-0">
           {tenant.logoMediaId ? (
             <img
@@ -653,13 +827,40 @@ export function ChatWorkspace({
 
           <button
             type="button"
-            onClick={() => setPmOpen(true)}
-            className="relative hidden lg:inline-flex items-center justify-center rounded-xl border border-white/10 bg-slate-950/70 p-2 text-slate-300 hover:text-white"
+            onClick={() => {
+              setWallOpen((v) => !v);
+              setPmInboxOpen(false);
+              setSettingsOpen(false);
+            }}
+            className={`hidden lg:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+              wallOpen
+                ? 'border-amber-400/60 bg-amber-500/20 text-amber-300'
+                : 'border-white/10 bg-slate-950/70 text-slate-200 hover:text-white'
+            }`}
+            title="الحائط"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+            <span>الحائط</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openPmInbox}
+            data-testid="header-pm-btn"
+            className={`relative hidden lg:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+              unreadPmCount > 0
+                ? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
+                : 'border-white/10 bg-slate-950/70 text-slate-200 hover:text-white'
+            }`}
             title="الرسائل الخاصة"
           >
-            <MessageCircle className="h-4 w-4" />
+            <MessageCircle className="h-3.5 w-3.5" />
+            <span>خاص</span>
             {unreadPmCount > 0 && (
-              <span className="absolute -top-1 -left-1 rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+              <span
+                data-testid="unread-pm-badge"
+                className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950"
+              >
                 {unreadPmCount}
               </span>
             )}
@@ -686,7 +887,11 @@ export function ChatWorkspace({
 
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => {
+              setSettingsOpen(true);
+              setWallOpen(false);
+              setPmInboxOpen(false);
+            }}
             className="hidden lg:inline-flex items-center justify-center rounded-xl border border-white/10 bg-slate-950/70 p-2 text-slate-300 hover:text-white"
             title="الضبط"
           >
@@ -706,10 +911,24 @@ export function ChatWorkspace({
 
       {/* Announcement Ticker */}
       {visibleAnnouncement && (
-        <div className="shrink-0 flex items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs text-amber-100">
+        <div
+          className={`shrink-0 flex items-center justify-between gap-3 border-b px-4 py-2 text-xs ${
+            isClassic
+              ? 'border-amber-300 bg-amber-50 text-amber-950 font-semibold'
+              : 'border-amber-500/30 bg-amber-500/15 text-amber-100'
+          }`}
+        >
           <div className="flex items-center gap-2 min-w-0">
-            <Megaphone className="h-4 w-4 shrink-0 text-amber-400" />
-            <span className="font-bold text-amber-300 shrink-0">
+            <Megaphone
+              className={`h-4 w-4 shrink-0 ${
+                isClassic ? 'text-amber-600' : 'text-amber-400'
+              }`}
+            />
+            <span
+              className={`font-bold shrink-0 ${
+                isClassic ? 'text-rose-700' : 'text-amber-300'
+              }`}
+            >
               {visibleAnnouncement.senderLabel}:
             </span>
             <span className="truncate">{visibleAnnouncement.message}</span>
@@ -717,46 +936,26 @@ export function ChatWorkspace({
           <button
             type="button"
             onClick={() => setDismissedAnnouncementId(visibleAnnouncement.id)}
-            className="text-amber-300 hover:text-white shrink-0"
+            className={
+              isClassic
+                ? 'text-amber-800 hover:text-slate-950 shrink-0'
+                : 'text-amber-300 hover:text-white shrink-0'
+            }
           >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      {/* Alerts / System Toast */}
-      {(alerts.length > 0 || systemToast) && (
-        <div className="shrink-0 space-y-1 bg-slate-950/90 px-4 py-1.5 border-b border-white/10">
-          {systemToast && (
-            <div className="flex items-center justify-between text-xs text-emerald-300">
-              <span>{systemToast}</span>
-              <button type="button" onClick={() => setSystemToast(null)}>
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-          {alerts.slice(-2).map((a) => (
-            <div
-              key={a.id}
-              className={`flex items-center justify-between gap-2 text-xs ${
-                a.isOfficialWarning ? 'text-rose-300 font-bold' : 'text-amber-200'
-              }`}
-            >
-              <span className="flex items-center gap-1.5">
-                <Bell className="h-3.5 w-3.5 shrink-0" />
-                {a.isOfficialWarning ? 'تحذير إداري: ' : 'تنبيه: '}
-                {a.message}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setAlerts((prev) => prev.filter((item) => item.id !== a.id))
-                }
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ))}
+      {/* System Toast */}
+      {systemToast && (
+        <div className="shrink-0 bg-slate-950/90 px-4 py-1.5 border-b border-white/10">
+          <div className="flex items-center justify-between text-xs text-emerald-300">
+            <span>{systemToast}</span>
+            <button type="button" onClick={() => setSystemToast(null)}>
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -773,16 +972,26 @@ export function ChatWorkspace({
             viewer={viewer}
             rooms={rooms}
             activeRoomId={activeRoomId}
-            activeCenterTab={centerTab}
+            activeCenterTab={wallOpen ? 'wall' : centerTab}
             sidebarBanners={sidebarBanners}
             primaryColor={tenant.settings.primaryColor}
             onSelectCenterTab={(tab) => {
+              if (tab === 'wall') {
+                setWallOpen(true);
+                setPmInboxOpen(false);
+                setSettingsOpen(false);
+                setCenterTab('chat');
+                setMobileTab('chat');
+                return;
+              }
+              setWallOpen(false);
               setCenterTab(tab);
               setMobileTab(tab);
             }}
             onJoinRoom={async (id, pwd) => {
               const res = await handleJoinRoom(id, pwd);
               if (res.ok) {
+                setWallOpen(false);
                 setCenterTab('chat');
                 setMobileTab('chat');
               }
@@ -792,18 +1001,16 @@ export function ChatWorkspace({
           />
         </div>
 
-        {/* Center: Chat / Wall / Events (+ mobile PM/Settings tab cards) */}
+        {/* Center: Chat / Events (Wall & PM Inbox slide cleanly over the chat!) */}
         <main
           className={`${
             mobileTab === 'rooms' || mobileTab === 'members' ? 'hidden' : 'flex flex-1'
-          } lg:flex lg:flex-none min-h-0 flex-col bg-slate-950/40`}
+          } lg:flex lg:flex-none min-h-0 flex-col ${
+            isClassic ? 'bg-white' : 'bg-slate-950/40'
+          }`}
         >
           {centerTab === 'chat' && (
-            <div
-              className={`${
-                mobileTab === 'pm' || mobileTab === 'settings' ? 'hidden lg:flex' : 'flex'
-              } flex-1 min-h-0 flex-col`}
-            >
+            <div className="flex flex-1 min-h-0 flex-col">
               <RoomMicStage
                 slug={tenant.slug}
                 viewer={viewer}
@@ -811,14 +1018,35 @@ export function ChatWorkspace({
                 mics={mics}
                 roomOccupants={onlineMembers}
                 incomingMicSignals={signals}
+                isClassic={isClassic}
                 onMicsUpdated={setMics}
                 onRefreshMics={() => runSync()}
               />
+
+              {/* Split-Top Docked Private Chat Window above live chat feed (Screenshot 5 style) */}
+              {dockedPmPeerId !== null && (
+                <PrivateChatDockedWindow
+                  slug={tenant.slug}
+                  viewer={viewer}
+                  peerId={dockedPmPeerId}
+                  peerMember={dockedPmMember}
+                  privateMessages={privateMessages}
+                  primaryColor={tenant.settings.primaryColor}
+                  isClassic={isClassic}
+                  onClose={() => setDockedPmPeerId(null)}
+                  onStartCall={(target, mode) => setOutgoingCall({ target, mode })}
+                  onMemberClick={handleMemberClickById}
+                  onMarkRead={markPmRead}
+                  onPmSent={() => runSync()}
+                />
+              )}
+
               <ChatFeed
                 slug={tenant.slug}
                 chatTitle={tenant.settings.chatTitle}
                 chatLogoMediaId={tenant.logoMediaId}
                 primaryColor={tenant.settings.primaryColor}
+                isClassic={isClassic}
                 tenantWelcomeMessage={tenant.settings.welcomeMessage}
                 roomWelcomeMessage={activeRoom?.welcomeMessage ?? null}
                 viewer={viewer}
@@ -835,6 +1063,7 @@ export function ChatWorkspace({
                 activeRoom={activeRoom}
                 replyTo={replyTo}
                 primaryColor={tenant.settings.primaryColor}
+                isClassic={isClassic}
                 onCancelReply={(expectedId) =>
                   setReplyTo((prev) =>
                     expectedId === undefined || (prev?.id ?? null) === expectedId
@@ -847,29 +1076,8 @@ export function ChatWorkspace({
             </div>
           )}
 
-          {centerTab === 'wall' && (
-            <div
-              className={`${
-                mobileTab === 'pm' || mobileTab === 'settings' ? 'hidden lg:block' : 'block'
-              } flex-1 overflow-y-auto p-3 sm:p-4 lg:p-6`}
-            >
-              {slots?.wallTabSlot ?? (
-                <WallPanel
-                  slug={tenant.slug}
-                  viewer={viewer}
-                  primaryColor={tenant.settings.primaryColor}
-                  onRefreshSync={() => runSync()}
-                />
-              )}
-            </div>
-          )}
-
           {centerTab === 'events' && (
-            <div
-              className={`${
-                mobileTab === 'pm' || mobileTab === 'settings' ? 'hidden lg:block' : 'block'
-              } flex-1 overflow-y-auto p-3 sm:p-4 lg:p-6 space-y-4`}
-            >
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-6 space-y-4">
               {slots?.eventsTabSlot ? (
                 <>
                   {activeEvent && (
@@ -895,32 +1103,6 @@ export function ChatWorkspace({
               )}
             </div>
           )}
-
-          {mobileTab === 'pm' && (
-            <div className="lg:hidden flex-1 overflow-y-auto p-3">
-              <button
-                type="button"
-                onClick={() => setPmOpen(true)}
-                className="w-full rounded-xl py-3 text-sm font-bold text-white"
-                style={{ backgroundColor: tenant.settings.primaryColor }}
-              >
-                فتح محادثات الخاص ({unreadPmCount} غير مقروءة)
-              </button>
-            </div>
-          )}
-
-          {mobileTab === 'settings' && (
-            <div className="lg:hidden flex-1 overflow-y-auto p-4">
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(true)}
-                className="w-full rounded-xl py-3 text-sm font-bold text-white"
-                style={{ backgroundColor: tenant.settings.primaryColor }}
-              >
-                فتح إعدادات الحساب
-              </button>
-            </div>
-          )}
         </main>
 
         {/* Left in RTL (End): Members Sidebar */}
@@ -936,21 +1118,29 @@ export function ChatWorkspace({
             rooms={rooms}
             unreadPmCount={unreadPmCount}
             onSelectMember={setSelectedMember}
-            onOpenPmDrawer={() => setPmOpen(true)}
+            onOpenPmDrawer={openPmInbox}
           />
         </div>
       </div>
 
-      {/* Mobile Bottom Nav */}
+      {/* Mobile Bottom Nav (Classic Banoota black bar with amber unread badges) */}
       <nav
         aria-label="التنقل السفلي"
-        className="relative z-[45] lg:hidden shrink-0 grid grid-cols-7 border-t border-white/10 bg-slate-900/95 text-[10px]"
+        className={`relative z-[45] lg:hidden shrink-0 grid grid-cols-7 border-t text-[10px] ${
+          isClassic
+            ? 'border-slate-800 bg-[#0e1015] text-white'
+            : 'border-white/10 bg-slate-900/95'
+        }`}
       >
         {(
           [
             { key: 'chat', label: 'الدردشة', icon: MessageSquare },
-            { key: 'members', label: 'المتواجدين', icon: Users },
-            { key: 'pm', label: 'الخاص', icon: MessageCircle },
+            {
+              key: 'members',
+              label: `${onlineMembers.length}`,
+              icon: Users,
+            },
+            { key: 'pm', label: 'خاص', icon: MessageCircle },
             { key: 'rooms', label: 'الغرف', icon: DoorOpen },
             { key: 'wall', label: 'الحائط', icon: Sparkles },
             { key: 'events', label: 'الفعاليات', icon: Trophy },
@@ -958,41 +1148,220 @@ export function ChatWorkspace({
           ] as const
         ).map((item) => {
           const Icon = item.icon;
-          const active = mobileTab === item.key;
+          const active =
+            (item.key === 'wall' && wallOpen) ||
+            (item.key === 'pm' && pmInboxOpen) ||
+            (item.key === 'settings' && settingsOpen) ||
+            (!wallOpen && !pmInboxOpen && !settingsOpen && mobileTab === item.key);
+          const showPmBadge = item.key === 'pm' && unreadPmCount > 0;
           return (
             <button
               key={item.key}
               type="button"
               onClick={() => {
-                setMobileTab(item.key);
-                if (
-                  item.key === 'chat' ||
-                  item.key === 'wall' ||
-                  item.key === 'events'
-                ) {
-                  setCenterTab(item.key);
+                if (item.key === 'wall') {
+                  setWallOpen((v) => !v);
+                  setPmInboxOpen(false);
+                  setSettingsOpen(false);
+                  setCenterTab('chat');
+                  setMobileTab('chat');
+                  return;
                 }
                 if (item.key === 'pm') {
-                  setPmOpen(true);
-                  setSettingsOpen(false);
-                } else if (item.key === 'settings') {
-                  setSettingsOpen(true);
-                  setPmOpen(false);
-                } else {
-                  setPmOpen(false);
-                  setSettingsOpen(false);
+                  if (pmInboxOpen) {
+                    setPmInboxOpen(false);
+                  } else {
+                    openPmInbox();
+                  }
+                  return;
+                }
+                if (item.key === 'settings') {
+                  setSettingsOpen((v) => !v);
+                  setWallOpen(false);
+                  setPmInboxOpen(false);
+                  return;
+                }
+                setWallOpen(false);
+                setPmInboxOpen(false);
+                setSettingsOpen(false);
+                setMobileTab(item.key);
+                if (item.key === 'chat' || item.key === 'events') {
+                  setCenterTab(item.key);
                 }
               }}
-              className={`flex flex-col items-center justify-center gap-0.5 py-2 transition ${
-                active ? 'text-amber-400 font-bold' : 'text-slate-400'
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-2 transition ${
+                showPmBadge
+                  ? 'text-amber-400 font-extrabold'
+                  : active
+                    ? 'text-amber-400 font-bold'
+                    : isClassic
+                      ? 'text-slate-200 hover:text-white'
+                      : 'text-slate-400'
               }`}
             >
-              <Icon className="h-4 w-4" />
-              <span className="truncate max-w-full px-0.5">{item.label}</span>
+              <div className="relative">
+                <Icon className="h-4 w-4" />
+                {showPmBadge && (
+                  <span
+                    data-testid="mobile-unread-pm-badge"
+                    className="absolute -top-1.5 -left-2.5 rounded-full bg-amber-500 px-1 text-[9px] font-extrabold text-slate-950"
+                  >
+                    {unreadPmCount}
+                  </span>
+                )}
+              </div>
+              <span className="truncate max-w-full px-0.5">
+                {showPmBadge ? `خاص ${unreadPmCount}` : item.label}
+              </span>
             </button>
           );
         })}
       </nav>
+
+      {/* Prominent Live Alert & Like Popup Cards (Screenshots 7 & 8) */}
+      {alerts.length > 0 && (
+        <div
+          data-testid="live-alerts-popup-stack"
+          className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-[75] w-[92%] max-w-sm space-y-2.5 pointer-events-none"
+        >
+          {alerts.slice(-3).map((a) => {
+            const sender = a.fromMemberId
+              ? onlineMembers.find((m) => m.id === a.fromMemberId)
+              : null;
+            const senderName =
+              a.fromNickname || sender?.decoratedNick || 'الإدارة';
+            const senderAvatar =
+              a.fromAvatarMediaId ?? sender?.avatarMediaId ?? null;
+            const isLikeAlert = a.message.includes('حصلت على إعجاب');
+            return (
+              <div
+                key={a.id}
+                data-testid={`alert-popup-${a.id}`}
+                className={`pointer-events-auto rounded-xl border-2 bg-white text-slate-900 shadow-2xl overflow-hidden ${
+                  a.isOfficialWarning
+                    ? 'border-rose-600'
+                    : isLikeAlert
+                      ? 'border-rose-400'
+                      : 'border-slate-900'
+                }`}
+              >
+                {/* Top centered dark pill matching Screenshot 7 & 8 */}
+                <div className="flex items-center justify-between px-3 pt-2 pb-1">
+                  <span className="text-[10px] font-bold text-slate-400">
+                    #{a.id}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md px-3.5 py-1 text-xs font-extrabold text-white shadow-sm ${
+                      a.isOfficialWarning
+                        ? 'bg-rose-600'
+                        : isLikeAlert
+                          ? 'bg-rose-500'
+                          : 'bg-[#111318]'
+                    }`}
+                  >
+                    {isLikeAlert ? (
+                      <Heart className="h-3.5 w-3.5 fill-current" />
+                    ) : (
+                      <Bell className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {a.isOfficialWarning
+                        ? 'تحذير إداري'
+                        : isLikeAlert
+                          ? 'تنبيه إعجاب'
+                          : 'تنبيه'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => dismissAlert(a.id)}
+                    aria-label="إغلاق التنبيه"
+                    className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Body: Sender avatar + bold nickname + message */}
+                <div className="flex items-start gap-2.5 px-3.5 py-2.5">
+                  {senderAvatar ? (
+                    <img
+                      src={`/api/t/${tenant.slug}/media/${senderAvatar}`}
+                      alt={senderName}
+                      className="h-11 w-11 shrink-0 rounded-lg object-cover border border-slate-300"
+                    />
+                  ) : (
+                    <div
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-sm font-extrabold text-white ${
+                        isLikeAlert ? 'bg-rose-500' : 'bg-[#111318]'
+                      }`}
+                    >
+                      {senderName.slice(0, 1)}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-extrabold text-slate-900 truncate">
+                      {senderName}
+                    </p>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-sm font-bold leading-snug text-slate-800">
+                      {a.message}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Quick footer actions */}
+                <div className="flex items-center justify-end gap-1.5 border-t border-slate-200 bg-slate-50 px-3 py-1.5">
+                  {a.fromMemberId && a.fromMemberId !== viewer.memberId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = a.fromMemberId!;
+                        dismissAlert(a.id);
+                        openPmWithPeer(targetId);
+                      }}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                    >
+                      رد خاص
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => dismissAlert(a.id)}
+                    className="rounded-md bg-[#111318] px-3 py-1 text-[11px] font-bold text-white hover:bg-slate-800"
+                  >
+                    حسناً
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Slide-Over Wall Drawer (Screenshots 2 & 6 — shows live chat strip alongside it!) */}
+      {wallOpen && (
+        <div
+          onClick={() => setWallOpen(false)}
+          className="fixed inset-0 z-40 flex justify-end bg-black/35"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="h-full w-[88%] sm:w-[440px] md:w-[500px] pb-14 lg:pb-0 shadow-2xl"
+          >
+            {slots?.wallTabSlot ?? (
+              <WallPanel
+                slug={tenant.slug}
+                viewer={viewer}
+                primaryColor={tenant.settings.primaryColor}
+                variant="drawer"
+                isClassic={isClassic}
+                onClose={() => setWallOpen(false)}
+                onRefreshSync={() => runSync()}
+              />
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Member Click Context Menu */}
       {resolvedSelectedMember && (
@@ -1022,8 +1391,7 @@ export function ChatWorkspace({
           }
           onClose={() => setSelectedMember(null)}
           onOpenPm={(target) => {
-            setPmPeerId(target.id);
-            setPmOpen(true);
+            openPmWithPeer(target.id);
           }}
           onStartCall={(target, mode) => setOutgoingCall({ target, mode })}
           onRefreshSync={() => runSync()}
@@ -1057,19 +1425,27 @@ export function ChatWorkspace({
         />
       )}
 
-      {/* PM Drawer */}
-      {pmOpen && (
+      {/* PM Inbox Slide-Over Drawer (Screenshot 4) */}
+      {pmInboxOpen && (
         <PrivateMessagesDrawer
           slug={tenant.slug}
           viewer={viewer}
           members={onlineMembers}
           privateMessages={privateMessages}
-          activePeerId={pmPeerId}
+          activePeerId={dockedPmPeerId}
           primaryColor={tenant.settings.primaryColor}
-          onSelectPeer={setPmPeerId}
-          onClose={() => setPmOpen(false)}
-          onStartCall={(target, mode) => setOutgoingCall({ target, mode })}
-          onPmSent={() => runSync()}
+          isClassic={isClassic}
+          hiddenPeerIds={hiddenPmPeerIds}
+          onSelectPeer={(peerId) => openPmWithPeer(peerId)}
+          onDismissPeer={(peerId) => {
+            setHiddenPmPeerIds((prev) => Array.from(new Set([...prev, peerId])));
+            if (dockedPmPeerId === peerId) {
+              setDockedPmPeerId(null);
+            }
+            markPmRead(peerId);
+          }}
+          onMarkRead={markPmRead}
+          onClose={() => setPmInboxOpen(false)}
         />
       )}
 
@@ -1079,6 +1455,9 @@ export function ChatWorkspace({
           slug={tenant.slug}
           viewer={viewer}
           primaryColor={tenant.settings.primaryColor}
+          isClassic={isClassic}
+          styleOverride={styleOverride}
+          onChangeStyleOverride={handleChangeStyleOverride}
           onClose={() => setSettingsOpen(false)}
           onRefreshSync={() => runSync()}
           onLogout={handleLogout}

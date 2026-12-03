@@ -8,6 +8,12 @@ const PRESET_THEMES: Record<
   string,
   { primary: string; accent: string; bg: string; isLight?: boolean }
 > = {
+  'classic-banoota': {
+    primary: '#111827',
+    accent: '#e11d48',
+    bg: '#ffffff',
+    isLight: true,
+  },
   'royal-dark': { primary: '#d97706', accent: '#6366f1', bg: '#0f172a' },
   'rose-banoota': { primary: '#e11d48', accent: '#8b5cf6', bg: '#1e1b2e' },
   'tech-blue': { primary: '#0284c7', accent: '#38bdf8', bg: '#0b1120' },

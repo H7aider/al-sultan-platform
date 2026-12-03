@@ -1642,17 +1642,24 @@ export function createTenantScope(tenantId: number) {
       return Number(res.insertId);
     },
 
-    async listAlertsAfter(memberId: number, afterId = 0, limit = 30) {
+    async listAlertsAfter(
+      memberId: number,
+      afterId = 0,
+      limit = 30,
+      opts?: { onlyUnread?: boolean }
+    ) {
+      const baseConds: SQL[] = [
+        eq(memberAlerts.tenantId, tid),
+        eq(memberAlerts.toMemberId, memberId),
+      ];
+      if (opts?.onlyUnread) {
+        baseConds.push(eq(memberAlerts.isRead, false));
+      }
       if (afterId <= 0) {
         const rows = await db
           .select()
           .from(memberAlerts)
-          .where(
-            and(
-              eq(memberAlerts.tenantId, tid),
-              eq(memberAlerts.toMemberId, memberId)
-            )
-          )
+          .where(and(...baseConds))
           .orderBy(desc(memberAlerts.id))
           .limit(limit);
         return rows.reverse();
@@ -1660,15 +1667,25 @@ export function createTenantScope(tenantId: number) {
       return db
         .select()
         .from(memberAlerts)
-        .where(
-          and(
-            eq(memberAlerts.tenantId, tid),
-            eq(memberAlerts.toMemberId, memberId),
-            gt(memberAlerts.id, afterId)
-          )
-        )
+        .where(and(...baseConds, gt(memberAlerts.id, afterId)))
         .orderBy(asc(memberAlerts.id))
         .limit(limit);
+    },
+
+    async markAlertsRead(memberId: number, alertIds?: number[]): Promise<number> {
+      const conds: SQL[] = [
+        eq(memberAlerts.tenantId, tid),
+        eq(memberAlerts.toMemberId, memberId),
+        eq(memberAlerts.isRead, false),
+      ];
+      if (alertIds && alertIds.length > 0) {
+        conds.push(inArray(memberAlerts.id, alertIds));
+      }
+      const [res] = await db
+        .update(memberAlerts)
+        .set({ isRead: true })
+        .where(and(...conds));
+      return res.affectedRows;
     },
 
     async createAnnouncement(input: {

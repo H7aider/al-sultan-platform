@@ -25,6 +25,7 @@ interface RoomMicStageProps {
   mics: RoomMicDTO[];
   roomOccupants?: ChatMemberDTO[];
   incomingMicSignals: WebRtcSignalDTO[];
+  isClassic?: boolean;
   onMicsUpdated?: (mics: RoomMicDTO[]) => void;
   onRefreshMics: () => Promise<void>;
 }
@@ -40,6 +41,7 @@ export function RoomMicStage({
   mics,
   roomOccupants = [],
   incomingMicSignals,
+  isClassic = false,
   onMicsUpdated,
   onRefreshMics,
 }: RoomMicStageProps) {
@@ -457,24 +459,54 @@ export function RoomMicStage({
   );
 
   return (
-    <section className="shrink-0 border-b border-white/10 bg-slate-900/80 px-3 py-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+    <section
+      className={`shrink-0 border-b px-2.5 py-1.5 ${
+        isClassic
+          ? 'border-slate-800 bg-[#0d1016]'
+          : 'border-white/10 bg-slate-900/95 backdrop-blur'
+      }`}
+    >
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        {/* Speaker Mute/Unmute Tile (like classic top bar, prettier) */}
+        <button
+          id="muteall"
+          type="button"
+          onClick={() => setMuteAllLocal((v) => !v)}
+          title={muteAllLocal ? 'إلغاء كتم السماع' : 'كتم جميع المايكات'}
+          aria-label={muteAllLocal ? 'إلغاء كتم السماع' : 'كتم الكل'}
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border font-bold shadow-sm transition active:scale-95 ${
+            muteAllLocal
+              ? 'border-rose-400/60 bg-rose-600 text-white hover:bg-rose-500'
+              : 'border-emerald-400/60 bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+          }`}
+        >
+          {muteAllLocal ? (
+            <VolumeX className="h-5 w-5" />
+          ) : (
+            <Volume2 className="h-5 w-5" />
+          )}
+        </button>
+
+        {/* 5 Crisp Top Mic Tiles */}
+        <div className="flex items-center gap-1.5">
           {orderedSlots.map((slot) => {
             const isOccupied = slot.holderMemberId !== null;
             const isMine = slot.holderMemberId === viewer.memberId;
+            const speakingActive = slot.isSpeaking && !slot.isMutedByMod;
 
             return (
               <div
                 key={slot.slotIndex}
                 id={`mic${slot.slotIndex}`}
                 data-testid={`mic-slot-${slot.slotIndex}`}
-                className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition ${
-                  slot.isSpeaking && !slot.isMutedByMod
-                    ? 'border-emerald-400 bg-emerald-500/15 ring-1 ring-emerald-400/50'
-                    : isOccupied
-                    ? 'border-amber-400/40 bg-slate-950/80'
-                    : 'border-white/10 bg-slate-950/40 hover:border-white/25'
+                className={`relative flex h-11 shrink-0 items-center rounded-xl border transition ${
+                  !isOccupied
+                    ? isClassic
+                      ? 'w-11 sm:w-12 justify-center border-slate-300 bg-white text-slate-900 hover:bg-slate-100 shadow-sm'
+                      : 'w-11 sm:w-12 justify-center border-white/15 bg-slate-800/90 text-slate-100 hover:border-amber-400/60 hover:bg-slate-800 shadow-sm'
+                    : speakingActive
+                      ? 'gap-1.5 px-2 border-emerald-400 bg-emerald-950/90 text-white ring-2 ring-emerald-400/60 shadow-md shadow-emerald-500/20'
+                      : 'gap-1.5 px-2 border-amber-400/60 bg-slate-950 text-white shadow-sm'
                 }`}
               >
                 {!isOccupied ? (
@@ -482,52 +514,71 @@ export function RoomMicStage({
                     type="button"
                     disabled={busySlot === slot.slotIndex}
                     onClick={() => handleClaimMic(slot.slotIndex)}
-                    className="flex items-center gap-1 text-slate-300 hover:text-white"
-                    title={`استلام مايك #${slot.slotIndex + 1}`}
+                    className="flex h-full w-full items-center justify-center focus:outline-none disabled:opacity-50"
+                    title={`استلام مايك ${slot.slotIndex + 1}`}
+                    aria-label={`مايك ${slot.slotIndex + 1}`}
                   >
-                    <Mic className="h-3.5 w-3.5 text-slate-400" />
-                    <span className="text-[11px] font-medium">
-                      مايك {slot.slotIndex + 1}
+                    <Mic
+                      className={`h-5 w-5 ${
+                        isClassic ? 'text-slate-900' : 'text-amber-300'
+                      }`}
+                    />
+                    <span
+                      className={`absolute bottom-0.5 right-1 text-[9px] font-extrabold leading-none ${
+                        isClassic ? 'text-slate-500' : 'text-slate-400'
+                      }`}
+                    >
+                      {slot.slotIndex + 1}
                     </span>
                   </button>
                 ) : (
                   <>
-                    {slot.holderAvatarMediaId ? (
-                      <img
-                        src={`/api/t/${slug}/media/${slot.holderAvatarMediaId}`}
-                        alt={slot.holderNickname || 'mic'}
-                        className="h-5 w-5 rounded-full object-cover"
-                      />
-                    ) : (
+                    <div className="relative shrink-0">
+                      {slot.holderAvatarMediaId ? (
+                        <img
+                          src={`/api/t/${slug}/media/${slot.holderAvatarMediaId}`}
+                          alt={slot.holderNickname || 'mic'}
+                          className={`h-7 w-7 rounded-lg object-cover border ${
+                            speakingActive ? 'border-emerald-400' : 'border-white/20'
+                          }`}
+                        />
+                      ) : (
+                        <span
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[11px] font-extrabold text-white"
+                          style={{ backgroundColor: slot.holderNickColor || '#d97706' }}
+                        >
+                          {(slot.holderNickname || '؟').slice(0, 1)}
+                        </span>
+                      )}
+                      {speakingActive && (
+                        <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950 animate-pulse" />
+                      )}
+                    </div>
+
+                    <div className="flex flex-col min-w-0 leading-tight">
                       <span
-                        className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                        style={{ backgroundColor: slot.holderNickColor || '#d97706' }}
+                        className="max-w-20 truncate text-[11px] font-extrabold"
+                        style={{ color: slot.holderNickColor || '#ffffff' }}
                       >
-                        {(slot.holderNickname || '؟').slice(0, 1)}
+                        {slot.holderDecoratedNick || slot.holderNickname}
                       </span>
-                    )}
-
-                    <span
-                      className="max-w-20 truncate text-[11px] font-bold"
-                      style={{ color: slot.holderNickColor || '#ffffff' }}
-                    >
-                      {slot.holderDecoratedNick || slot.holderNickname}
-                    </span>
-
-                    {slot.isMutedByMod && (
-                      <span className="rounded bg-rose-500/20 px-1 text-[9px] text-rose-300">
-                        مكتوم
+                      <span className="text-[9px] text-slate-400">
+                        {slot.isMutedByMod
+                          ? 'مكتوم'
+                          : speakingActive
+                            ? 'يتحدث الآن'
+                            : `مايك ${slot.slotIndex + 1}`}
                       </span>
-                    )}
+                    </div>
 
                     {isMine && (
                       <button
                         type="button"
                         onClick={() => handleLeaveMic(slot.slotIndex)}
-                        className="rounded p-0.5 text-rose-400 hover:bg-rose-500/20"
+                        className="rounded-lg bg-rose-500/20 p-1 text-rose-300 hover:bg-rose-500/35"
                         title="ترك المايك"
                       >
-                        <PhoneOff className="h-3 w-3" />
+                        <PhoneOff className="h-3.5 w-3.5" />
                       </button>
                     )}
 
@@ -542,13 +593,13 @@ export function RoomMicStage({
                               slotIndex: slot.slotIndex,
                             })
                           }
-                          className="rounded p-0.5 text-amber-300 hover:bg-amber-500/20"
+                          className="rounded-lg p-1 text-amber-300 hover:bg-amber-500/20"
                           title={slot.isMutedByMod ? 'فك كتم المايك' : 'كتم المايك'}
                         >
                           {slot.isMutedByMod ? (
-                            <Mic className="h-3 w-3" />
+                            <Mic className="h-3.5 w-3.5" />
                           ) : (
-                            <MicOff className="h-3 w-3" />
+                            <MicOff className="h-3.5 w-3.5" />
                           )}
                         </button>
                         <button
@@ -560,7 +611,7 @@ export function RoomMicStage({
                               slotIndex: slot.slotIndex,
                             })
                           }
-                          className="rounded px-1 text-[10px] font-bold text-rose-300 hover:bg-rose-500/20"
+                          className="rounded-lg bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-500/35"
                           title="سحب المايك"
                         >
                           سحب
@@ -573,30 +624,10 @@ export function RoomMicStage({
             );
           })}
         </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            id="muteall"
-            type="button"
-            onClick={() => setMuteAllLocal((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-              muteAllLocal
-                ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
-                : 'border-white/10 bg-slate-950/60 text-slate-300 hover:text-white'
-            }`}
-          >
-            {muteAllLocal ? (
-              <VolumeX className="h-3.5 w-3.5" />
-            ) : (
-              <Volume2 className="h-3.5 w-3.5" />
-            )}
-            <span>{muteAllLocal ? 'إلغاء كتم السماع' : 'كتم الكل'}</span>
-          </button>
-        </div>
       </div>
 
       {statusNotice && (
-        <p className="mt-1.5 text-[11px] text-amber-300">{statusNotice}</p>
+        <p className="mt-1 text-[11px] text-amber-300">{statusNotice}</p>
       )}
 
       {/* Hidden remote audio elements for room mic streams */}

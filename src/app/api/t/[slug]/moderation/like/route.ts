@@ -50,6 +50,13 @@ export async function POST(
       );
     }
 
+    await scope.createAlert({
+      fromMemberId: authCtx.memberId,
+      toMemberId: target.id,
+      isOfficialWarning: false,
+      message: '❤️ حصلت على إعجاب',
+    });
+
     return NextResponse.json({
       ok: true,
       liked: true,

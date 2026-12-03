@@ -24,6 +24,7 @@ interface ChatFeedProps {
   chatTitle?: string;
   chatLogoMediaId?: string | null;
   primaryColor?: string;
+  isClassic?: boolean;
   tenantWelcomeMessage?: string | null;
   roomWelcomeMessage?: string | null;
   viewer: SerializableViewer;
@@ -36,6 +37,27 @@ interface ChatFeedProps {
 }
 
 const QUICK_REACTIONS = ['❤️', '😂', '👑', '🔥', '👏', '🌹'];
+
+function readableOnLight(color?: string | null, fallback = '#111827'): string {
+  if (!color || !color.startsWith('#') || color.length !== 7) return fallback;
+  const r = parseInt(color.slice(1, 3), 16);
+  const g = parseInt(color.slice(3, 5), 16);
+  const b = parseInt(color.slice(5, 7), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return fallback;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.72 ? fallback : color;
+}
+
+function formatRelMin(iso: string): string {
+  const diffMin = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000));
+  if (diffMin < 60) return `${diffMin}د`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}س`;
+  return new Date(iso).toLocaleTimeString('ar-SA', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 function parsePresenceContent(content: string): {
   isPresence: boolean;
@@ -69,6 +91,7 @@ export function ChatFeed({
   chatTitle,
   chatLogoMediaId,
   primaryColor = '#d97706',
+  isClassic = false,
   tenantWelcomeMessage,
   roomWelcomeMessage,
   viewer,
@@ -131,6 +154,57 @@ export function ChatFeed({
 
   const renderWelcomeCards = () => {
     if (!welcomeBannerText) return null;
+    if (isClassic) {
+      return (
+        <div
+          key="local-welcome-cards"
+          data-testid="room-welcome-banner"
+          className="divide-y divide-sky-200/80 bg-[#eef5ff]"
+        >
+          <div className="flex items-start gap-2.5 px-3 py-2.5">
+            {chatLogoMediaId ? (
+              <img
+                src={`/api/t/${slug}/media/${chatLogoMediaId}`}
+                alt={chatTitle || 'الترحيب'}
+                className="h-10 w-10 shrink-0 rounded-lg object-cover border border-slate-300 bg-white"
+              />
+            ) : (
+              <div
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-sm font-extrabold text-white"
+                style={{ backgroundColor: '#111318' }}
+              >
+                {(chatTitle || 'ت').slice(0, 1)}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs md:text-sm font-extrabold text-rose-600">
+                  {chatTitle || 'الترحيب'}
+                </span>
+                <span className="text-[10px] font-semibold text-slate-400">0د</span>
+              </div>
+              <p className="mt-0.5 text-xs md:text-sm font-bold leading-relaxed text-slate-900">
+                {welcomeBannerText}
+              </p>
+            </div>
+          </div>
+          {secondaryWelcomeText && (
+            <div className="flex items-start gap-2.5 px-3 py-2">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#111318] text-xs font-extrabold text-white">
+                ت
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-extrabold text-rose-600">الترحيب</div>
+                <p className="mt-0.5 text-xs font-bold leading-relaxed text-slate-800">
+                  {secondaryWelcomeText}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
     return (
       <div
         key="local-welcome-cards"
@@ -182,17 +256,25 @@ export function ChatFeed({
   };
 
   return (
-    <div className="relative flex-1 min-h-0 flex flex-col">
+    <div className={`relative flex-1 min-h-0 flex flex-col ${isClassic ? 'bg-white' : ''}`}>
       <div
         ref={scrollRef}
         onScroll={handleScroll}
         data-testid="chat-feed"
-        className="flex-1 overflow-y-auto px-3 md:px-5 py-3 space-y-2.5"
+        className={
+          isClassic
+            ? 'flex-1 overflow-y-auto bg-white text-slate-900 divide-y divide-slate-200 px-0 py-0'
+            : 'flex-1 overflow-y-auto px-3 md:px-5 py-3 space-y-2.5'
+        }
       >
         {viewerFirstJoinIndex === -1 && renderWelcomeCards()}
         {messages.length === 0 ? (
           !welcomeBannerText ? (
-            <div className="flex h-full items-center justify-center text-center text-sm text-slate-400">
+            <div
+              className={`flex h-full items-center justify-center text-center text-sm ${
+                isClassic ? 'text-slate-500' : 'text-slate-400'
+              }`}
+            >
               لا توجد رسائل بعد في هذه الغرفة — ابدأ المحادثة الآن!
             </div>
           ) : null
@@ -209,7 +291,11 @@ export function ChatFeed({
                   <React.Fragment key={msg.id}>
                     <div
                       data-testid={`message-${msg.id}`}
-                      className="flex items-center gap-2.5 rounded-2xl border border-white/5 bg-slate-900/55 px-3.5 py-2"
+                      className={
+                        isClassic
+                          ? 'flex items-center gap-2.5 bg-[#fff9f0] px-3 py-2'
+                          : 'flex items-center gap-2.5 rounded-2xl border border-white/5 bg-slate-900/55 px-3.5 py-2'
+                      }
                     >
                       <button
                         type="button"
@@ -220,13 +306,23 @@ export function ChatFeed({
                           <img
                             src={`/api/t/${slug}/media/${sender.avatarMediaId}`}
                             alt={msg.senderNickSnapshot}
-                            className="h-9 w-9 rounded-xl object-cover border border-white/15"
+                            className={
+                              isClassic
+                                ? 'h-10 w-10 rounded-lg object-cover border border-slate-300 bg-white'
+                                : 'h-9 w-9 rounded-xl object-cover border border-white/15'
+                            }
                           />
                         ) : (
                           <div
-                            className="flex h-9 w-9 items-center justify-center rounded-xl text-xs font-extrabold text-white"
+                            className={`flex items-center justify-center font-extrabold text-white ${
+                              isClassic
+                                ? 'h-10 w-10 rounded-lg text-sm'
+                                : 'h-9 w-9 rounded-xl text-xs'
+                            }`}
                             style={{
-                              backgroundColor: msg.senderColorSnapshot || '#38bdf8',
+                              backgroundColor: isClassic
+                                ? readableOnLight(msg.senderColorSnapshot, '#111318')
+                                : msg.senderColorSnapshot || '#38bdf8',
                             }}
                           >
                             {msg.senderNickSnapshot.slice(0, 1)}
@@ -239,21 +335,41 @@ export function ChatFeed({
                             type="button"
                             onClick={() => onMemberClick(msg.senderMemberId)}
                             className="text-xs md:text-sm font-extrabold hover:underline truncate"
-                            style={{ color: msg.senderColorSnapshot || '#f8fafc' }}
+                            style={{
+                              color: isClassic
+                                ? readableOnLight(msg.senderColorSnapshot, '#111827')
+                                : msg.senderColorSnapshot || '#f8fafc',
+                            }}
                           >
                             {msg.senderNickSnapshot}
                           </button>
-                          <span className="mr-auto text-[10px] text-slate-500">
-                            {new Date(msg.createdAt).toLocaleTimeString('ar-SA', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
+                          <span
+                            className={`mr-auto text-[10px] ${
+                              isClassic ? 'font-semibold text-slate-400' : 'text-slate-500'
+                            }`}
+                          >
+                            {isClassic
+                              ? formatRelMin(msg.createdAt)
+                              : new Date(msg.createdAt).toLocaleTimeString('ar-SA', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
                           </span>
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-300">
+                        <div
+                          className={`mt-0.5 flex flex-wrap items-center gap-1.5 text-xs ${
+                            isClassic ? 'font-bold text-slate-800' : 'text-slate-300'
+                          }`}
+                        >
                           <span>{presence.prefix}</span>
                           {presence.roomBadge && (
-                            <span className="inline-flex items-center rounded-md bg-slate-950 border border-white/15 px-2 py-0.5 text-[11px] font-bold text-white">
+                            <span
+                              className={
+                                isClassic
+                                  ? 'inline-flex items-center rounded bg-[#111318] px-2 py-0.5 text-[11px] font-bold text-white'
+                                  : 'inline-flex items-center rounded-md bg-slate-950 border border-white/15 px-2 py-0.5 text-[11px] font-bold text-white'
+                              }
+                            >
                               {presence.roomBadge}
                             </span>
                           )}
@@ -268,7 +384,11 @@ export function ChatFeed({
               return (
                 <div
                   key={msg.id}
-                  className="mx-auto max-w-xl rounded-xl border border-white/10 bg-slate-900/70 px-4 py-1.5 text-center text-xs text-slate-300"
+                  className={
+                    isClassic
+                      ? 'bg-slate-50 px-3 py-1.5 text-center text-xs font-semibold text-slate-700'
+                      : 'mx-auto max-w-xl rounded-xl border border-white/10 bg-slate-900/70 px-4 py-1.5 text-center text-xs text-slate-300'
+                  }
                 >
                   {msg.content}
                 </div>
@@ -279,13 +399,21 @@ export function ChatFeed({
               return (
                 <div
                   key={msg.id}
-                  className="rounded-2xl border border-amber-400/40 bg-gradient-to-l from-amber-500/20 to-indigo-500/15 px-4 py-3 text-sm text-amber-100 shadow-lg"
+                  className={
+                    isClassic
+                      ? 'border-y border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm text-slate-900'
+                      : 'rounded-2xl border border-amber-400/40 bg-gradient-to-l from-amber-500/20 to-indigo-500/15 px-4 py-3 text-sm text-amber-100 shadow-lg'
+                  }
                 >
-                  <div className="mb-1 flex items-center gap-2 text-xs font-bold text-amber-300">
+                  <div
+                    className={`mb-1 flex items-center gap-2 text-xs font-extrabold ${
+                      isClassic ? 'text-rose-600' : 'text-amber-300'
+                    }`}
+                  >
                     <Megaphone className="h-4 w-4" />
                     <span>إعلان عام من {msg.senderNickSnapshot}</span>
                   </div>
-                  <p className="leading-relaxed">{msg.content}</p>
+                  <p className="leading-relaxed font-semibold">{msg.content}</p>
                 </div>
               );
             }
@@ -294,9 +422,17 @@ export function ChatFeed({
               return (
                 <div
                   key={msg.id}
-                  className="rounded-2xl border border-pink-400/35 bg-gradient-to-l from-pink-500/15 to-amber-500/10 px-4 py-2.5 text-xs md:text-sm text-pink-100 shadow"
+                  className={
+                    isClassic
+                      ? 'bg-pink-50 px-3.5 py-2 text-xs md:text-sm text-pink-900'
+                      : 'rounded-2xl border border-pink-400/35 bg-gradient-to-l from-pink-500/15 to-amber-500/10 px-4 py-2.5 text-xs md:text-sm text-pink-100 shadow'
+                  }
                 >
-                  <span className="inline-flex items-center gap-1.5 font-bold text-pink-300">
+                  <span
+                    className={`inline-flex items-center gap-1.5 font-bold ${
+                      isClassic ? 'text-pink-700' : 'text-pink-300'
+                    }`}
+                  >
                     <Gift className="h-4 w-4" />
                     {msg.content}
                   </span>
@@ -315,11 +451,19 @@ export function ChatFeed({
               <article
                 key={msg.id}
                 data-testid={`message-${msg.id}`}
-                className={`group rounded-2xl border px-3.5 py-2.5 transition ${
-                  sender?.isFeaturedVip
-                    ? 'border-amber-400/35 bg-amber-500/5 shadow-[0_0_15px_-5px_rgba(245,158,11,0.35)]'
-                    : 'border-white/5 bg-slate-900/65 hover:border-white/15'
-                }`}
+                className={
+                  isClassic
+                    ? `group px-3 py-2 transition ${
+                        sender?.isFeaturedVip
+                          ? 'bg-amber-50/70 hover:bg-amber-50'
+                          : 'bg-white hover:bg-slate-50/80'
+                      }`
+                    : `group rounded-2xl border px-3.5 py-2.5 transition ${
+                        sender?.isFeaturedVip
+                          ? 'border-amber-400/35 bg-amber-500/5 shadow-[0_0_15px_-5px_rgba(245,158,11,0.35)]'
+                          : 'border-white/5 bg-slate-900/65 hover:border-white/15'
+                      }`
+                }
               >
                 <div className="flex items-start gap-2.5">
                   <button
@@ -331,17 +475,31 @@ export function ChatFeed({
                       <img
                         src={`/api/t/${slug}/media/${sender.avatarMediaId}`}
                         alt={msg.senderNickSnapshot}
-                        className={`h-9 w-9 rounded-full object-cover border ${
-                          sender.isFeaturedVip
-                            ? 'border-amber-400 ring-2 ring-amber-400/40'
-                            : 'border-white/15'
-                        }`}
+                        className={
+                          isClassic
+                            ? `h-10 w-10 rounded-lg object-cover border ${
+                                sender.isFeaturedVip
+                                  ? 'border-amber-500 ring-2 ring-amber-400/40'
+                                  : 'border-slate-300'
+                              }`
+                            : `h-9 w-9 rounded-full object-cover border ${
+                                sender.isFeaturedVip
+                                  ? 'border-amber-400 ring-2 ring-amber-400/40'
+                                  : 'border-white/15'
+                              }`
+                        }
                       />
                     ) : (
                       <div
-                        className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-extrabold text-white"
+                        className={`flex items-center justify-center font-extrabold text-white ${
+                          isClassic
+                            ? 'h-10 w-10 rounded-lg text-sm'
+                            : 'h-9 w-9 rounded-full text-xs'
+                        }`}
                         style={{
-                          backgroundColor: msg.senderColorSnapshot || '#38bdf8',
+                          backgroundColor: isClassic
+                            ? readableOnLight(msg.senderColorSnapshot, '#111318')
+                            : msg.senderColorSnapshot || '#38bdf8',
                         }}
                       >
                         {msg.senderNickSnapshot.slice(0, 1)}
@@ -355,38 +513,76 @@ export function ChatFeed({
                         type="button"
                         onClick={() => onMemberClick(msg.senderMemberId)}
                         className="text-xs md:text-sm font-extrabold hover:underline"
-                        style={{ color: msg.senderColorSnapshot || '#ffffff' }}
+                        style={{
+                          color: isClassic
+                            ? readableOnLight(msg.senderColorSnapshot, '#111827')
+                            : msg.senderColorSnapshot || '#ffffff',
+                        }}
                       >
                         {msg.senderNickSnapshot}
                       </button>
 
                       {msg.platformBadge === 'super_admin' ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            isClassic
+                              ? 'border-amber-400 bg-amber-100 text-amber-900'
+                              : 'border-amber-400/50 bg-amber-500/20 text-amber-300'
+                          }`}
+                        >
                           <Crown className="h-3 w-3" />
                           المدير الأعلى للمنصة
                         </span>
                       ) : msg.platformBadge === 'support' ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/50 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            isClassic
+                              ? 'border-cyan-400 bg-cyan-100 text-cyan-900'
+                              : 'border-cyan-400/50 bg-cyan-500/20 text-cyan-300'
+                          }`}
+                        >
                           <Headphones className="h-3 w-3" />
                           دعم فني المنصة
                         </span>
                       ) : msg.senderRankSnapshot ? (
-                        <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-slate-300">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                            isClassic
+                              ? 'border-slate-200 bg-slate-100 text-slate-700'
+                              : 'border-white/10 bg-white/5 text-slate-300'
+                          }`}
+                        >
                           {msg.senderRankSnapshot}
                         </span>
                       ) : null}
 
-                      <span className="mr-auto text-[10px] text-slate-500">
-                        {new Date(msg.createdAt).toLocaleTimeString('ar-SA', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                      <span
+                        className={`mr-auto text-[10px] ${
+                          isClassic ? 'font-semibold text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
+                        {isClassic
+                          ? formatRelMin(msg.createdAt)
+                          : new Date(msg.createdAt).toLocaleTimeString('ar-SA', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
                       </span>
                     </div>
 
                     {replyTarget && (
-                      <div className="mt-1 rounded-lg border-r-2 border-amber-400 bg-slate-950/60 px-2.5 py-1 text-[11px] text-slate-300">
-                        <span className="font-bold text-amber-300">
+                      <div
+                        className={`mt-1 rounded-lg border-r-2 px-2.5 py-1 text-[11px] ${
+                          isClassic
+                            ? 'border-slate-900 bg-slate-100 text-slate-700'
+                            : 'border-amber-400 bg-slate-950/60 text-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`font-bold ${
+                            isClassic ? 'text-slate-900' : 'text-amber-300'
+                          }`}
+                        >
                           رداً على {replyTarget.senderNickSnapshot}:{' '}
                         </span>
                         <span className="line-clamp-1">{replyTarget.content}</span>
@@ -395,9 +591,13 @@ export function ChatFeed({
 
                     {msg.content && (
                       <p
-                        className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed"
+                        className={`mt-0.5 whitespace-pre-wrap break-words text-sm leading-relaxed ${
+                          isClassic ? 'font-bold' : ''
+                        }`}
                         style={{
-                          color: sender?.msgColor || '#e2e8f0',
+                          color: isClassic
+                            ? readableOnLight(sender?.msgColor, '#111827')
+                            : sender?.msgColor || '#e2e8f0',
                           backgroundColor: sender?.msgBg || undefined,
                           padding: sender?.msgBg ? '0.25rem 0.5rem' : undefined,
                           borderRadius: sender?.msgBg ? '0.5rem' : undefined,
@@ -411,18 +611,22 @@ export function ChatFeed({
                       <button
                         type="button"
                         onClick={() => setLightboxMediaId(msg.mediaId)}
-                        className="mt-2 block overflow-hidden rounded-xl border border-white/10 hover:border-amber-400/50 transition"
+                        className={`mt-2 block overflow-hidden rounded-xl border transition ${
+                          isClassic
+                            ? 'border-slate-300 hover:border-slate-900'
+                            : 'border-white/10 hover:border-amber-400/50'
+                        }`}
                       >
                         <img
                           src={`/api/t/${slug}/media/${msg.mediaId}`}
                           alt="صورة مرفقة"
-                          className="max-h-64 max-w-full object-contain bg-black/30"
+                          className="max-h-64 max-w-full object-contain bg-black/10"
                         />
                       </button>
                     )}
 
                     {/* Reactions & Actions */}
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       {msg.reactionsJson &&
                         Object.entries(msg.reactionsJson).map(([emoji, users]) => (
                           <button
@@ -431,8 +635,12 @@ export function ChatFeed({
                             onClick={() => onReactMessage(msg.id, emoji)}
                             className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition ${
                               users.includes(viewer.memberId)
-                                ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
-                                : 'border-white/10 bg-slate-950/50 text-slate-300 hover:bg-slate-800'
+                                ? isClassic
+                                  ? 'border-rose-400 bg-rose-50 text-rose-700 font-bold'
+                                  : 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                                : isClassic
+                                  ? 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                                  : 'border-white/10 bg-slate-950/50 text-slate-300 hover:bg-slate-800'
                             }`}
                           >
                             <span>{emoji}</span>
@@ -446,7 +654,9 @@ export function ChatFeed({
                             key={em}
                             type="button"
                             onClick={() => onReactMessage(msg.id, em)}
-                            className="rounded-md px-1 py-0.5 text-xs hover:bg-white/10"
+                            className={`rounded-md px-1 py-0.5 text-xs ${
+                              isClassic ? 'hover:bg-slate-200' : 'hover:bg-white/10'
+                            }`}
                             title={`تفاعل ${em}`}
                           >
                             {em}
@@ -455,7 +665,11 @@ export function ChatFeed({
                         <button
                           type="button"
                           onClick={() => onReplyMessage(msg)}
-                          className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-white/10 hover:text-white"
+                          className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] ${
+                            isClassic
+                              ? 'text-slate-500 hover:bg-slate-200 hover:text-slate-900'
+                              : 'text-slate-400 hover:bg-white/10 hover:text-white'
+                          }`}
                           title="رد"
                         >
                           <Reply className="h-3 w-3" />
@@ -464,7 +678,11 @@ export function ChatFeed({
                           <button
                             type="button"
                             onClick={() => onDeleteMessage(msg.id)}
-                            className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] text-rose-400 hover:bg-rose-500/20"
+                            className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] ${
+                              isClassic
+                                ? 'text-rose-600 hover:bg-rose-100'
+                                : 'text-rose-400 hover:bg-rose-500/20'
+                            }`}
                             title="حذف الرسالة"
                           >
                             <Trash2 className="h-3 w-3" />
@@ -484,7 +702,11 @@ export function ChatFeed({
         <button
           type="button"
           onClick={scrollToBottom}
-          className="absolute bottom-3 left-4 inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-slate-900/95 px-3.5 py-1.5 text-xs font-bold text-amber-300 shadow-lg hover:bg-slate-800"
+          className={`absolute bottom-3 left-4 inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold shadow-lg ${
+            isClassic
+              ? 'border-slate-700 bg-[#111318] text-white hover:bg-slate-800'
+              : 'border-amber-400/50 bg-slate-900/95 text-amber-300 hover:bg-slate-800'
+          }`}
         >
           <ArrowDown className="h-3.5 w-3.5" />
           <span>الرسائل الجديدة</span>

@@ -1,4 +1,7 @@
+import { and, eq, inArray } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
+import { db } from '@/db';
+import { tenantMembers } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
 import { hasPermission } from '@/lib/permissions';
 import {
@@ -161,7 +164,7 @@ export async function GET(
         : Promise.resolve([]),
       scope.listPrivateMessagesAfter(authCtx.memberId, afterPmId, 60),
       listSignalsAfter(tenant.id, authCtx.memberId, afterSignalId, 50),
-      scope.listAlertsAfter(authCtx.memberId, afterAlertId, 30),
+      scope.listAlertsAfter(authCtx.memberId, afterAlertId, 30, { onlyUnread: true }),
       scope.getLatestAnnouncement(includeStaffAnnouncements),
       getActiveBannersForTenant(scope),
       canWatchLogs ? scope.listWatchLogs(undefined, 30) : Promise.resolve([]),
@@ -176,6 +179,50 @@ export async function GET(
 
     const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
     const ignoredSet = new Set(ignoredIds);
+
+    // Enrich PM peers & alert senders even if they are currently offline
+    const memberMiniMap = new Map<
+      number,
+      { nickname: string; avatarMediaId: string | null }
+    >();
+    for (const m of onlineMembers) {
+      memberMiniMap.set(m.id, {
+        nickname: m.decoratedNick || m.nickname,
+        avatarMediaId: m.avatarMediaId,
+      });
+    }
+    const missingMemberIds = new Set<number>();
+    for (const pm of rawPms) {
+      const otherId = pm.fromMemberId === authCtx.memberId ? pm.toMemberId : pm.fromMemberId;
+      if (!memberMiniMap.has(otherId)) missingMemberIds.add(otherId);
+    }
+    for (const a of rawAlerts) {
+      if (a.fromMemberId && !memberMiniMap.has(a.fromMemberId)) {
+        missingMemberIds.add(a.fromMemberId);
+      }
+    }
+    if (missingMemberIds.size > 0) {
+      const extraRows = await db
+        .select({
+          id: tenantMembers.id,
+          nickname: tenantMembers.nickname,
+          decoratedNick: tenantMembers.decoratedNick,
+          avatarMediaId: tenantMembers.avatarMediaId,
+        })
+        .from(tenantMembers)
+        .where(
+          and(
+            eq(tenantMembers.tenantId, tenant.id),
+            inArray(tenantMembers.id, Array.from(missingMemberIds))
+          )
+        );
+      for (const r of extraRows) {
+        memberMiniMap.set(r.id, {
+          nickname: r.decoratedNick || r.nickname,
+          avatarMediaId: r.avatarMediaId,
+        });
+      }
+    }
 
     const sanitizedActiveRoom = activeRoomRow
       ? {
@@ -219,32 +266,44 @@ export async function GET(
           if (pm.isForcedOverride) return true;
           return !ignoredSet.has(pm.fromMemberId);
         })
-        .map((pm) => ({
-          id: pm.id,
-          fromMemberId: pm.fromMemberId,
-          toMemberId: pm.toMemberId,
-          kind: pm.kind,
-          content: pm.content,
-          mediaId: pm.mediaId,
-          isForcedOverride: pm.isForcedOverride,
-          isRead: pm.isRead,
-          createdAt: pm.createdAt.toISOString(),
-        })),
+        .map((pm) => {
+          const otherId =
+            pm.fromMemberId === authCtx.memberId ? pm.toMemberId : pm.fromMemberId;
+          const peerInfo = memberMiniMap.get(otherId);
+          return {
+            id: pm.id,
+            fromMemberId: pm.fromMemberId,
+            toMemberId: pm.toMemberId,
+            kind: pm.kind,
+            content: pm.content,
+            mediaId: pm.mediaId,
+            isForcedOverride: pm.isForcedOverride,
+            isRead: pm.isRead,
+            createdAt: pm.createdAt.toISOString(),
+            peerNickname: peerInfo?.nickname,
+            peerAvatarMediaId: peerInfo?.avatarMediaId ?? null,
+          };
+        }),
       signals,
       alerts: rawAlerts
         .filter((a) => {
           if (a.isOfficialWarning || a.fromMemberId === null) return true;
           return !ignoredSet.has(a.fromMemberId);
         })
-        .map((a) => ({
-          id: a.id,
-          fromMemberId: a.fromMemberId,
-          toMemberId: a.toMemberId,
-          isOfficialWarning: a.isOfficialWarning,
-          message: a.message,
-          isRead: a.isRead,
-          createdAt: a.createdAt.toISOString(),
-        })),
+        .map((a) => {
+          const senderInfo = a.fromMemberId ? memberMiniMap.get(a.fromMemberId) : undefined;
+          return {
+            id: a.id,
+            fromMemberId: a.fromMemberId,
+            fromNickname: senderInfo?.nickname ?? null,
+            fromAvatarMediaId: senderInfo?.avatarMediaId ?? null,
+            toMemberId: a.toMemberId,
+            isOfficialWarning: a.isOfficialWarning,
+            message: a.message,
+            isRead: a.isRead,
+            createdAt: a.createdAt.toISOString(),
+          };
+        }),
       announcement: announcementRow
         ? {
             id: announcementRow.id,

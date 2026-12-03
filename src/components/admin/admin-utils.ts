@@ -144,13 +144,17 @@ export function normalizeThemePreset(raw: unknown): ThemePresetKey {
   if (normalized === 'midnight-indigo' || normalized === 'tech-blue') {
     return 'tech-blue';
   }
-  if (normalized === 'royal-dark' || normalized === 'rose-banoota') {
+  if (
+    normalized === 'royal-dark' ||
+    normalized === 'rose-banoota' ||
+    normalized === 'classic-banoota'
+  ) {
     return normalized;
   }
   throw new AdminValidationError(
     400,
     'INVALID_THEME_PRESET',
-    'قالب المظهر غير مدعوم (المتاح: royal-dark, light-classic, rose-banoota, tech-blue, emerald-night)'
+    'قالب المظهر غير مدعوم (المتاح: classic-banoota, royal-dark, light-classic, rose-banoota, tech-blue, emerald-night)'
   );
 }
 

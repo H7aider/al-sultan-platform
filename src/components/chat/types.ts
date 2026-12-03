@@ -198,6 +198,8 @@ export interface WebRtcSignalDTO {
 export interface AlertDTO {
   id: number;
   fromMemberId: number | null;
+  fromNickname?: string | null;
+  fromAvatarMediaId?: string | null;
   toMemberId: number;
   isOfficialWarning: boolean;
   message: string;
