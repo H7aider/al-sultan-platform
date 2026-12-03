@@ -30,8 +30,9 @@ export async function POST(
     const defaultRoomId = await resolveDefaultRoomId(scope);
     const fallbackRoomId = defaultRoomId !== roomId ? defaultRoomId : null;
 
+    let leaveMessageRow = null;
     if (member && !member.isStealth) {
-      await emitRoomPresenceMessage(scope, {
+      leaveMessageRow = await emitRoomPresenceMessage(scope, {
         roomId,
         member,
         kind: 'leave_room',
@@ -63,6 +64,7 @@ export async function POST(
       left: true,
       tempRoomDeleted,
       fallbackRoomId,
+      leaveMessage: leaveMessageRow ? mapMessageToDTO(leaveMessageRow) : null,
       joinMessage: joinMessageRow ? mapMessageToDTO(joinMessageRow) : null,
       roomCursorId,
     });

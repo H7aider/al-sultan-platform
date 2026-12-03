@@ -280,14 +280,26 @@ export function ChatWorkspace({
           activeRoomIdRef.current = serverRoomId;
           setActiveRoomId(serverRoomId);
           setMics(data.activeRoomState?.mics ?? []);
-          const capped = data.messages.slice(-50);
-          setMessages(capped);
-          afterMessageIdRef.current =
-            capped.length > 0 ? capped[capped.length - 1].id : 0;
-          lastCelebratedGiftIdRef.current = Math.max(
-            lastCelebratedGiftIdRef.current,
-            afterMessageIdRef.current
-          );
+          if (data.messages.length > 0) {
+            setMessages((prev) => {
+              const seen = new Set(prev.map((m) => m.id));
+              const next = [...prev];
+              for (const m of data.messages) {
+                if (!seen.has(m.id)) {
+                  next.push(m);
+                  seen.add(m.id);
+                }
+              }
+              next.sort((a, b) => a.id - b.id);
+              return next.slice(-50);
+            });
+            afterMessageIdRef.current =
+              data.messages[data.messages.length - 1].id;
+            lastCelebratedGiftIdRef.current = Math.max(
+              lastCelebratedGiftIdRef.current,
+              afterMessageIdRef.current
+            );
+          }
           setSystemToast(
             `أنت الآن في غرفة: ${data.activeRoomState?.room?.name ?? 'الغرفة العامة'}`
           );
@@ -421,8 +433,13 @@ export function ChatWorkspace({
     activeRoomIdRef.current = roomId;
     setActiveRoomId(roomId);
     setMics(data.mics ?? []);
-    const initialRoomMsgs = data.joinMessage ? [data.joinMessage] : [];
-    setMessages(initialRoomMsgs);
+    if (data.joinMessage) {
+      const joinMsg = data.joinMessage;
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === joinMsg.id)) return prev;
+        return [...prev, joinMsg].slice(-50);
+      });
+    }
     setReplyTo(null);
     afterMessageIdRef.current = data.roomCursorId ?? data.joinMessage?.id ?? 0;
     lastCelebratedGiftIdRef.current = Math.max(
@@ -444,6 +461,7 @@ export function ChatWorkspace({
     );
     const data = (await res.json().catch(() => ({}))) as {
       fallbackRoomId?: number | null;
+      leaveMessage?: ChatMessageDTO | null;
       joinMessage?: ChatMessageDTO | null;
       roomCursorId?: number;
     };
@@ -451,7 +469,23 @@ export function ChatWorkspace({
       syncEpochRef.current += 1;
       activeRoomIdRef.current = data.fallbackRoomId;
       setActiveRoomId(data.fallbackRoomId);
-      setMessages(data.joinMessage ? [data.joinMessage] : []);
+      const appended = [data.leaveMessage, data.joinMessage].filter(
+        (m): m is ChatMessageDTO => Boolean(m)
+      );
+      if (appended.length > 0) {
+        setMessages((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          const next = [...prev];
+          for (const m of appended) {
+            if (!seen.has(m.id)) {
+              next.push(m);
+              seen.add(m.id);
+            }
+          }
+          next.sort((a, b) => a.id - b.id);
+          return next.slice(-50);
+        });
+      }
       setReplyTo(null);
       afterMessageIdRef.current = data.roomCursorId ?? data.joinMessage?.id ?? 0;
       lastCelebratedGiftIdRef.current = Math.max(
