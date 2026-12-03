@@ -465,6 +465,8 @@ export function SettingsDrawer({
           {canAdminPanel && (
             <Link
               href={`/c/${slug}/admin`}
+              target="_blank"
+              rel="noopener noreferrer"
               className={`w-full flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-bold ${
                 isClassic
                   ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'

@@ -7,8 +7,10 @@ import {
   gt,
   gte,
   inArray,
+  isNotNull,
   isNull,
   like,
+  lt,
   ne,
   or,
   sql,
@@ -384,7 +386,7 @@ export function createTenantScope(tenantId: number) {
       windowMs?: number;
     }) {
       const includeStealth = opts?.includeStealth ?? false;
-      const cutoff = new Date(Date.now() - (opts?.windowMs ?? 45_000));
+      const cutoff = new Date(Date.now() - (opts?.windowMs ?? 25_000));
       const conditions: SQL[] = [
         eq(tenantMembers.tenantId, tid),
         eq(tenantMembers.isActive, true),
@@ -1123,21 +1125,43 @@ export function createTenantScope(tenantId: number) {
       return res.affectedRows;
     },
 
-    async listPrivateMessagesAfter(memberId: number, afterId = 0, limit = 50) {
+    async listStaleRoomOccupants(staleAfterMs = 25_000, limit = 25) {
+      const cutoff = new Date(Date.now() - staleAfterMs);
+      return db
+        .select()
+        .from(tenantMembers)
+        .where(
+          and(
+            eq(tenantMembers.tenantId, tid),
+            isNotNull(tenantMembers.currentRoomId),
+            lt(tenantMembers.lastSeenAt, cutoff)
+          )
+        )
+        .limit(limit);
+    },
+
+    async listPrivateMessagesAfter(
+      memberId: number,
+      afterId = 0,
+      limit = 50,
+      opts?: { minCreatedAt?: Date }
+    ) {
+      const baseConds: SQL[] = [
+        eq(privateMessages.tenantId, tid),
+        eq(privateMessages.isDeleted, false),
+        or(
+          eq(privateMessages.toMemberId, memberId),
+          eq(privateMessages.fromMemberId, memberId)
+        )!,
+      ];
+      if (opts?.minCreatedAt) {
+        baseConds.push(gte(privateMessages.createdAt, opts.minCreatedAt));
+      }
       if (afterId <= 0) {
         const rows = await db
           .select()
           .from(privateMessages)
-          .where(
-            and(
-              eq(privateMessages.tenantId, tid),
-              eq(privateMessages.isDeleted, false),
-              or(
-                eq(privateMessages.toMemberId, memberId),
-                eq(privateMessages.fromMemberId, memberId)
-              )
-            )
-          )
+          .where(and(...baseConds))
           .orderBy(desc(privateMessages.id))
           .limit(limit);
         return rows.reverse();
@@ -1145,19 +1169,23 @@ export function createTenantScope(tenantId: number) {
       return db
         .select()
         .from(privateMessages)
+        .where(and(...baseConds, gt(privateMessages.id, afterId)))
+        .orderBy(asc(privateMessages.id))
+        .limit(limit);
+    },
+
+    async markAllPrivateMessagesRead(memberId: number): Promise<number> {
+      const [res] = await db
+        .update(privateMessages)
+        .set({ isRead: true })
         .where(
           and(
             eq(privateMessages.tenantId, tid),
-            eq(privateMessages.isDeleted, false),
-            gt(privateMessages.id, afterId),
-            or(
-              eq(privateMessages.toMemberId, memberId),
-              eq(privateMessages.fromMemberId, memberId)
-            )
+            eq(privateMessages.toMemberId, memberId),
+            eq(privateMessages.isRead, false)
           )
-        )
-        .orderBy(asc(privateMessages.id))
-        .limit(limit);
+        );
+      return res.affectedRows;
     },
 
     async insertPrivateMessage(input: {

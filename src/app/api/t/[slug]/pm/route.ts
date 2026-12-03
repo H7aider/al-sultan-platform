@@ -23,7 +23,9 @@ export async function GET(
     const markRead = url.searchParams.get('markRead') === 'true';
 
     const ignoredIds = new Set(await scope.listIgnoredIds(authCtx.memberId));
-    const rows = await scope.listPrivateMessagesAfter(authCtx.memberId, afterId, 80);
+    const rows = await scope.listPrivateMessagesAfter(authCtx.memberId, afterId, 80, {
+      minCreatedAt: authCtx.sessionCreatedAt,
+    });
 
     const filtered = rows.filter((pm) => {
       if (

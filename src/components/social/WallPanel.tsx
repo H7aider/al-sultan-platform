@@ -93,7 +93,7 @@ export function WallPanel({
     async (selectedPeriod: PodiumPeriod) => {
       try {
         const [postsRes, podiumRes] = await Promise.all([
-          fetch(`/api/t/${encodeURIComponent(slug)}/wall/posts?limit=25`, {
+          fetch(`/api/t/${encodeURIComponent(slug)}/wall/posts?limit=50`, {
             headers: buildTenantFetchHeaders(),
             cache: 'no-store',
           }),
@@ -364,6 +364,9 @@ export function WallPanel({
       <header className="shrink-0 flex items-center justify-between gap-2 bg-[#111318] px-3.5 py-2.5 text-white">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-extrabold">الحائط</h2>
+          <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
+            {posts.length}/50
+          </span>
           <button
             type="button"
             onClick={() => setShowPodium((v) => !v)}

@@ -29,6 +29,8 @@ import type {
   TenantRankDTO,
 } from '../types';
 import {
+  deleteTempRoomIfEmpty,
+  emitRoomPresenceMessage,
   getActiveBannersForTenant,
   getEnrichedOnlineMembers,
   getEnrichedRoomMics,
@@ -37,11 +39,14 @@ import {
   getSanitizedRoomsWithCounts,
   mapMessageToDTO,
   mapRanksToDTO,
+  releaseMemberMics,
   resolveDefaultRoomId,
   resolveMemberEffectiveRank,
   serializeSelfContext,
   toPlatformBadge,
 } from './chat-helpers';
+
+const CHAT_DISCONNECT_STALE_MS = 25_000;
 
 export interface TenantLayoutData {
   tenant: ResolvedTenant | null;
@@ -140,6 +145,8 @@ export async function loadLobbyPreview(slug: string): Promise<{
 }
 
 export interface TenantBootstrapData {
+  sessionId: string;
+  sessionCreatedAt: string;
   viewer: SerializableViewer;
   ranks: TenantRankDTO[];
   rooms: ChatRoomDTO[];
@@ -174,6 +181,36 @@ export async function verifyTenantServerSession(slug: string): Promise<{
 
   try {
     const authCtx = await requireTenantAuth(fakeReq, slug);
+
+    // If the chat session lost connection/heartbeat for > 25s, auto-logout and require fresh login
+    if (Date.now() - authCtx.sessionLastActiveAt.getTime() > CHAT_DISCONNECT_STALE_MS) {
+      const { scope, tenant } = authCtx;
+      const member = await scope.getMemberById(authCtx.memberId);
+      const prevRoomId = member?.currentRoomId ?? null;
+      await scope.revokeSession(authCtx.sessionId);
+      await scope.markAllPrivateMessagesRead(authCtx.memberId);
+      const remaining = await scope.hasActiveMemberSessions(authCtx.memberId);
+      if (!remaining.anyActive) {
+        if (prevRoomId && member && !member.isStealth) {
+          await emitRoomPresenceMessage(scope, {
+            roomId: prevRoomId,
+            member,
+            kind: 'leave_chat',
+          });
+        }
+        await releaseMemberMics(tenant.id, authCtx.memberId);
+        await scope.updateMember(authCtx.memberId, {
+          currentRoomId: null,
+          isStealth: false,
+          lastSeenAt: new Date(Date.now() - 120_000),
+        });
+        if (prevRoomId) {
+          await deleteTempRoomIfEmpty(scope, prevRoomId);
+        }
+      }
+      return { authCtx: null, banNotice: null };
+    }
+
     return { authCtx, banNotice: null };
   } catch (err) {
     if (err instanceof AuthError && err.code === 'TENANT_BANNED') {
@@ -268,6 +305,8 @@ export async function loadChatBootstrap(
       : latestRoomMessageId;
 
   return {
+    sessionId: authCtx.sessionId,
+    sessionCreatedAt: authCtx.sessionCreatedAt.toISOString(),
     viewer: serializeSelfContext(authCtx, member, ranksMap),
     ranks: mapRanksToDTO(ranksList),
     rooms: roomsList,

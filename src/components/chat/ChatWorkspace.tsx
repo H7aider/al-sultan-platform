@@ -77,6 +77,10 @@ interface ChatWorkspaceProps {
 
 type MobileTab = 'chat' | 'members' | 'pm' | 'rooms' | 'wall' | 'events' | 'settings';
 
+// Tracks sessions mounted in the current JS runtime so React StrictMode double-mounts
+// are distinguished from an actual browser page reload (F5 / Ctrl+R).
+const mountedSessionsInRuntime = new Set<string>();
+
 export function ChatWorkspace({
   tenant,
   initialData,
@@ -127,6 +131,7 @@ export function ChatWorkspace({
   const [systemToast, setSystemToast] = useState<string | null>(null);
   const [giftModalTarget, setGiftModalTarget] = useState<ChatMemberDTO | null>(null);
   const [giftToast, setGiftToast] = useState<ChatMessageDTO | null>(null);
+  const [disconnectedState, setDisconnectedState] = useState<'none' | 'offline' | 'reloading'>('none');
 
   // SSR-safe instant style preference per tenant via useSyncExternalStore
   const styleStorageKey = `alsultan_chat_style_${tenant.slug}`;
@@ -195,6 +200,7 @@ export function ChatWorkspace({
   const dockedPmPeerIdRef = useRef<number | null>(null);
   const syncInFlightRef = useRef<boolean>(false);
   const ejectedRef = useRef<boolean>(false);
+  const networkFailCountRef = useRef<number>(0);
   const syncEpochRef = useRef<number>(0);
   const pendingSyncOptsRef = useRef<{
     forceRoomId?: number | null;
@@ -371,6 +377,7 @@ export function ChatWorkspace({
         }
 
         if (!res.ok) return;
+        networkFailCountRef.current = 0;
 
         const data = (await res.json()) as {
           self: SerializableViewer;
@@ -537,24 +544,150 @@ export function ChatWorkspace({
           afterAlertIdRef.current = data.alerts[data.alerts.length - 1].id;
         }
       } catch {
-        // transient network error
+        // Network error / internet drop
+        networkFailCountRef.current += 1;
+        if (
+          !ejectedRef.current &&
+          (networkFailCountRef.current >= 5 ||
+            (typeof navigator !== 'undefined' && navigator.onLine === false))
+        ) {
+          ejectedRef.current = true;
+          try {
+            window.sessionStorage.setItem(
+              `alsultan_exited_sid_${tenant.slug}`,
+              initialData.sessionId
+            );
+          } catch {
+            // ignore storage errors
+          }
+          setDisconnectedState('offline');
+        }
       } finally {
         syncInFlightRef.current = false;
         const pending = pendingSyncOptsRef.current;
-        if (pending) {
+        if (pending && !ejectedRef.current) {
           pendingSyncOptsRef.current = null;
           void runSync(pending);
         }
       }
     },
-    [router, tenant.slug]
+    [initialData.sessionId, router, tenant.slug]
   );
 
-  // 1s sync loop + visibilitychange catch-up
+  // Auto-logout on tab close, reload, or internet disconnect (and force login screen on return)
   useEffect(() => {
+    const sid = initialData.sessionId;
+    const activeSidKey = `alsultan_active_sid_${tenant.slug}`;
+    const exitedSidKey = `alsultan_exited_sid_${tenant.slug}`;
+    const logoutUrl = `/api/t/${encodeURIComponent(tenant.slug)}/auth/logout`;
+    const loginPageUrl = `/c/${encodeURIComponent(tenant.slug)}`;
+
+    const forceLogoutToLoginPage = () => {
+      ejectedRef.current = true;
+      try {
+        window.sessionStorage.removeItem(activeSidKey);
+        window.sessionStorage.removeItem(exitedSidKey);
+      } catch {
+        // ignore
+      }
+      void fetch(logoutUrl, {
+        method: 'POST',
+        headers: buildTenantFetchHeaders(),
+      })
+        .catch(() => {})
+        .finally(() => {
+          window.location.replace(loginPageUrl);
+        });
+    };
+
+    // If this exact sessionId already existed before a full page reload (sendBeacon race),
+    // immediately log out and redirect to the login page.
+    if (!mountedSessionsInRuntime.has(sid)) {
+      let wasReloadedSameSession = false;
+      try {
+        const prevActive = window.sessionStorage.getItem(activeSidKey);
+        const prevExited = window.sessionStorage.getItem(exitedSidKey);
+        if (prevExited === sid || prevActive === sid) {
+          wasReloadedSameSession = true;
+        } else {
+          window.sessionStorage.setItem(activeSidKey, sid);
+        }
+      } catch {
+        // ignore
+      }
+      if (wasReloadedSameSession) {
+        forceLogoutToLoginPage();
+        return;
+      }
+      mountedSessionsInRuntime.add(sid);
+    }
+
+    const handlePageExit = () => {
+      if (ejectedRef.current) return;
+      ejectedRef.current = true;
+      try {
+        window.sessionStorage.setItem(exitedSidKey, sid);
+      } catch {
+        // ignore
+      }
+      try {
+        if (typeof navigator.sendBeacon === 'function') {
+          navigator.sendBeacon(logoutUrl);
+        } else {
+          void fetch(logoutUrl, {
+            method: 'POST',
+            keepalive: true,
+            headers: buildTenantFetchHeaders(),
+          });
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    const handleOffline = () => {
+      if (ejectedRef.current) return;
+      ejectedRef.current = true;
+      try {
+        window.sessionStorage.setItem(exitedSidKey, sid);
+      } catch {
+        // ignore
+      }
+      setDisconnectedState('offline');
+    };
+
+    const handleOnline = () => {
+      if (!ejectedRef.current) return;
+      setDisconnectedState('reloading');
+      forceLogoutToLoginPage();
+    };
+
+    window.addEventListener('pagehide', handlePageExit);
+    window.addEventListener('beforeunload', handlePageExit);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      window.removeEventListener('pagehide', handlePageExit);
+      window.removeEventListener('beforeunload', handlePageExit);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [initialData.sessionId, tenant.slug]);
+
+  // 1s active sync loop + 5s background-tab heartbeat + visibilitychange catch-up
+  useEffect(() => {
+    let hiddenTick = 0;
     const timer = window.setInterval(() => {
-      if (!document.hidden && !ejectedRef.current) {
+      if (ejectedRef.current) return;
+      if (!document.hidden) {
+        hiddenTick = 0;
         void runSync();
+      } else {
+        hiddenTick += 1;
+        if (hiddenTick % 5 === 0) {
+          void runSync();
+        }
       }
     }, 1000);
 
@@ -724,11 +857,18 @@ export function ChatWorkspace({
   }
 
   async function handleLogout() {
+    ejectedRef.current = true;
+    try {
+      window.sessionStorage.removeItem(`alsultan_active_sid_${tenant.slug}`);
+      window.sessionStorage.removeItem(`alsultan_exited_sid_${tenant.slug}`);
+    } catch {
+      // ignore
+    }
     await fetch(`/api/t/${encodeURIComponent(tenant.slug)}/auth/logout`, {
       method: 'POST',
       headers: buildTenantFetchHeaders(),
     }).catch(() => {});
-    router.refresh();
+    window.location.replace(`/c/${encodeURIComponent(tenant.slug)}`);
   }
 
   function handleMemberClickById(memberId: number) {
@@ -872,6 +1012,8 @@ export function ChatWorkspace({
 
           <Link
             href={`/c/${tenant.slug}/rules`}
+            target="_blank"
+            rel="noopener noreferrer"
             className="hidden sm:inline-flex items-center justify-center rounded-xl border border-white/10 bg-slate-950/70 p-2 text-slate-300 hover:text-white"
             title="قوانين الشات"
           >
@@ -881,6 +1023,8 @@ export function ChatWorkspace({
           {canAdminPanel && (
             <Link
               href={`/c/${tenant.slug}/admin`}
+              target="_blank"
+              rel="noopener noreferrer"
               data-testid="admin-panel-link"
               className="inline-flex items-center gap-1 rounded-xl border border-indigo-500/40 bg-indigo-500/20 px-2.5 py-1.5 text-xs font-bold text-indigo-200 hover:bg-indigo-500/30"
             >
@@ -1476,6 +1620,37 @@ export function ChatWorkspace({
         outgoingRequest={outgoingCall}
         onClearOutgoing={() => setOutgoingCall(null)}
       />
+
+      {/* Disconnected / Offline Overlay -> redirects to login page upon reconnect */}
+      {disconnectedState !== 'none' && (
+        <div
+          data-testid="disconnected-overlay"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-rose-500/40 bg-slate-900 p-6 text-center text-white shadow-2xl space-y-4">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-500/20 text-rose-400">
+              <LogOut className="h-6 w-6" />
+            </div>
+            <h3 className="text-base font-extrabold">
+              {disconnectedState === 'reloading'
+                ? 'تمت استعادة الاتصال — جاري التحويل...'
+                : 'انقطع الاتصال بالإنترنت'}
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-300">
+              {disconnectedState === 'reloading'
+                ? 'جاري تسجيل خروجك وتحويلك تلقائياً إلى صفحة تسجيل الدخول.'
+                : 'تم تسجيل خروجك من الشات تلقائياً بسبب انقطاع الاتصال. عند عودة الإنترنت سيتم تحويلك لصفحة تسجيل الدخول.'}
+            </p>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400 transition"
+            >
+              العودة إلى صفحة تسجيل الدخول
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

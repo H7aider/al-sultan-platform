@@ -677,6 +677,29 @@ export const announcements = mysqlTable(
   (t) => [index('idx_announcements_sync').on(t.tenantId, t.id)]
 );
 
+// 29. wall_posts_temp_archive (stores overflow wall posts beyond the active 50-post cap)
+export const wallPostsTempArchive = mysqlTable(
+  'wall_posts_temp_archive',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    originalPostId: bigint('original_post_id', { mode: 'number', unsigned: true }).notNull(),
+    authorMemberId: bigint('author_member_id', { mode: 'number', unsigned: true }).notNull(),
+    content: text('content').notNull(),
+    mediaId: char('media_id', { length: 36 }),
+    youtubeUrl: varchar('youtube_url', { length: 255 }),
+    likesCount: int('likes_count').notNull().default(0),
+    commentsCount: int('comments_count').notNull().default(0),
+    originalCreatedAt: datetime('original_created_at', { fsp: 3, mode: 'date' }).notNull(),
+    archivedAt: datetime('archived_at', { fsp: 3, mode: 'date' }).notNull(),
+    expiresAt: datetime('expires_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    index('idx_wall_archive_tenant').on(t.tenantId, t.archivedAt),
+    index('idx_wall_archive_expires').on(t.tenantId, t.expiresAt),
+  ]
+);
+
 export const schema = {
   platformUsers,
   tenants,
@@ -706,4 +729,5 @@ export const schema = {
   memberLikes,
   memberAlerts,
   announcements,
+  wallPostsTempArchive,
 };

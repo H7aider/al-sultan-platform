@@ -2,12 +2,14 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { tenantMembers } from '@/db/schema';
-import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
+import { authErrorResponse, clearTenantCookie, requireTenantAuth } from '@/lib/auth';
 import { hasPermission } from '@/lib/permissions';
 import {
   buildSanitizedRoomsWithCounts,
   checkRoomKickBan,
   cleanupStaleWebrtcAndMics,
+  deleteTempRoomIfEmpty,
+  emitRoomPresenceMessage,
   getActiveBannersForTenant,
   getEnrichedOnlineMembers,
   getEnrichedRoomMics,
@@ -15,11 +17,13 @@ import {
   getRouteParams,
   listSignalsAfter,
   mapMessageToDTO,
+  releaseMemberMics,
   resolveDefaultRoomId,
   serializeSelfContext,
 } from '@/components/chat/server/chat-helpers';
 
 const SYNC_CLEANUP_TTL_MS = 12_000;
+const CHAT_DISCONNECT_STALE_MS = 25_000;
 const lastTenantCleanupAt = new Map<number, number>();
 
 function shouldRunPeriodicCleanup(tenantId: number, nowMs = Date.now()): boolean {
@@ -49,6 +53,39 @@ export async function GET(
     const authCtx = await requireTenantAuth(req, slug);
     const { scope, tenant } = authCtx;
 
+    // Auto-logout if the caller's session went offline/disconnected for > 25s
+    if (Date.now() - authCtx.sessionLastActiveAt.getTime() > CHAT_DISCONNECT_STALE_MS) {
+      const staleMember = await scope.getMemberById(authCtx.memberId);
+      const prevRoomId = staleMember?.currentRoomId ?? null;
+      await scope.revokeSession(authCtx.sessionId);
+      await scope.markAllPrivateMessagesRead(authCtx.memberId);
+      const remaining = await scope.hasActiveMemberSessions(authCtx.memberId);
+      if (!remaining.anyActive) {
+        if (prevRoomId && staleMember && !staleMember.isStealth) {
+          await emitRoomPresenceMessage(scope, {
+            roomId: prevRoomId,
+            member: staleMember,
+            kind: 'leave_chat',
+          });
+        }
+        await releaseMemberMics(tenant.id, authCtx.memberId);
+        await scope.updateMember(authCtx.memberId, {
+          currentRoomId: null,
+          isStealth: false,
+          lastSeenAt: new Date(Date.now() - 120_000),
+        });
+        if (prevRoomId) {
+          await deleteTempRoomIfEmpty(scope, prevRoomId);
+        }
+      }
+      const res = NextResponse.json(
+        { error: 'تم تسجيل خروجك لانقطاع الاتصال بالشات', code: 'SESSION_REVOKED' },
+        { status: 401 }
+      );
+      res.cookies.set(clearTenantCookie(tenant.slug));
+      return res;
+    }
+
     const url = new URL(req.url);
     const queryRoomId = parseCursor(url.searchParams.get('roomId'));
     const afterMessageId = parseCursor(url.searchParams.get('afterMessageId'));
@@ -60,6 +97,22 @@ export async function GET(
     await scope.touchPresence(authCtx.memberId, authCtx.sessionId);
 
     const runCleanup = shouldRunPeriodicCleanup(tenant.id);
+    if (runCleanup) {
+      const staleOccupants = await scope.listStaleRoomOccupants(CHAT_DISCONNECT_STALE_MS);
+      for (const stale of staleOccupants) {
+        if (stale.id === authCtx.memberId) continue;
+        const staleRoomId = stale.currentRoomId;
+        await scope.updateMember(stale.id, { currentRoomId: null });
+        await releaseMemberMics(tenant.id, stale.id);
+        if (staleRoomId && !stale.isStealth) {
+          await emitRoomPresenceMessage(scope, {
+            roomId: staleRoomId,
+            member: stale,
+            kind: 'leave_chat',
+          });
+        }
+      }
+    }
     const [, , member, defaultRoomId] = await Promise.all([
       runCleanup ? scope.cleanupEmptyTempRooms() : Promise.resolve(0),
       runCleanup ? cleanupStaleWebrtcAndMics(tenant.id) : Promise.resolve(),
@@ -162,7 +215,9 @@ export async function GET(
             minCreatedAt: authCtx.sessionCreatedAt,
           })
         : Promise.resolve([]),
-      scope.listPrivateMessagesAfter(authCtx.memberId, afterPmId, 60),
+      scope.listPrivateMessagesAfter(authCtx.memberId, afterPmId, 60, {
+        minCreatedAt: authCtx.sessionCreatedAt,
+      }),
       listSignalsAfter(tenant.id, authCtx.memberId, afterSignalId, 50),
       scope.listAlertsAfter(authCtx.memberId, afterAlertId, 30, { onlyUnread: true }),
       scope.getLatestAnnouncement(includeStaffAnnouncements),

@@ -15,15 +15,19 @@ export async function POST(
   req: Request,
   context: { params: Promise<{ slug: string }> }
 ) {
+  let resolvedSlug = '';
   try {
     const { slug } = await getRouteParams(context);
+    resolvedSlug = slug;
     const authCtx = await requireTenantAuth(req, slug);
     const { scope, tenant } = authCtx;
+    resolvedSlug = tenant.slug;
 
     const member = await scope.getMemberById(authCtx.memberId);
     const prevRoomId = member?.currentRoomId ?? null;
 
     await scope.revokeSession(authCtx.sessionId);
+    await scope.markAllPrivateMessagesRead(authCtx.memberId);
     const remaining = await scope.hasActiveMemberSessions(authCtx.memberId);
 
     if (!remaining.anyActive) {
@@ -38,6 +42,7 @@ export async function POST(
       await scope.updateMember(authCtx.memberId, {
         currentRoomId: null,
         isStealth: false,
+        lastSeenAt: new Date(Date.now() - 120_000),
       });
 
       if (prevRoomId) {
@@ -53,6 +58,15 @@ export async function POST(
     res.cookies.set(clearTenantCookie(tenant.slug));
     return res;
   } catch (err) {
-    return authErrorResponse(err);
+    const errRes = authErrorResponse(err);
+    const bodyText = await errRes.text();
+    const res = new NextResponse(bodyText, {
+      status: errRes.status,
+      headers: errRes.headers,
+    });
+    if (resolvedSlug) {
+      res.cookies.set(clearTenantCookie(resolvedSlug));
+    }
+    return res;
   }
 }

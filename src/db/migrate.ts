@@ -36,6 +36,7 @@ const EXPECTED_TABLES = [
   'member_likes',
   'member_alerts',
   'announcements',
+  'wall_posts_temp_archive',
 ] as const;
 
 const TABLE_DDLS: string[] = [
@@ -501,6 +502,23 @@ const TABLE_DDLS: string[] = [
     \`expires_at\` DATETIME(3) NULL,
     \`created_at\` DATETIME(3) NOT NULL,
     KEY \`idx_announcements_sync\` (\`tenant_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`wall_posts_temp_archive\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`original_post_id\` BIGINT UNSIGNED NOT NULL,
+    \`author_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`content\` TEXT NOT NULL,
+    \`media_id\` CHAR(36) NULL,
+    \`youtube_url\` VARCHAR(255) NULL,
+    \`likes_count\` INT NOT NULL DEFAULT 0,
+    \`comments_count\` INT NOT NULL DEFAULT 0,
+    \`original_created_at\` DATETIME(3) NOT NULL,
+    \`archived_at\` DATETIME(3) NOT NULL,
+    \`expires_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_wall_archive_tenant\` (\`tenant_id\`, \`archived_at\`),
+    KEY \`idx_wall_archive_expires\` (\`tenant_id\`, \`expires_at\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 

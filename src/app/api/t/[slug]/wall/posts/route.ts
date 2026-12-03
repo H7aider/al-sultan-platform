@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm';
 import { db } from '@/db';
-import { wallComments, wallPosts } from '@/db/schema';
+import { wallComments, wallPosts, wallPostsTempArchive } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
 import { fetchTenantMedia } from '@/lib/media';
 import {
@@ -20,6 +20,63 @@ import type {
   WallCommentDTO,
   WallPostDTO,
 } from '@/components/social/types';
+
+const MAX_ACTIVE_WALL_POSTS = 50;
+const TEMP_ARCHIVE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Keeps at most 50 active wall posts per tenant; moves post #51+ (oldest overflow)
+ * into wall_posts_temp_archive (الملفات المؤقتة) and hides them from the live wall.
+ */
+async function archiveOverflowWallPosts(tenantId: number): Promise<number> {
+  const overflow = await db
+    .select()
+    .from(wallPosts)
+    .where(and(eq(wallPosts.tenantId, tenantId), eq(wallPosts.isDeleted, false)))
+    .orderBy(desc(wallPosts.isPinned), desc(wallPosts.id))
+    .limit(200)
+    .offset(MAX_ACTIVE_WALL_POSTS);
+
+  const now = new Date();
+  if (overflow.length > 0) {
+    const expiresAt = new Date(now.getTime() + TEMP_ARCHIVE_TTL_MS);
+    await db.insert(wallPostsTempArchive).values(
+      overflow.map((p) => ({
+        tenantId,
+        originalPostId: p.id,
+        authorMemberId: p.authorMemberId,
+        content: p.content,
+        mediaId: p.mediaId,
+        youtubeUrl: p.youtubeUrl,
+        likesCount: p.likesCount,
+        commentsCount: p.commentsCount,
+        originalCreatedAt: p.createdAt,
+        archivedAt: now,
+        expiresAt,
+      }))
+    );
+
+    const overflowIds = overflow.map((p) => p.id);
+    await db
+      .update(wallPosts)
+      .set({ isDeleted: true })
+      .where(
+        and(eq(wallPosts.tenantId, tenantId), inArray(wallPosts.id, overflowIds))
+      );
+  }
+
+  // Clean up expired temporary archive rows
+  await db
+    .delete(wallPostsTempArchive)
+    .where(
+      and(
+        eq(wallPostsTempArchive.tenantId, tenantId),
+        lt(wallPostsTempArchive.expiresAt, now)
+      )
+    );
+
+  return overflow.length;
+}
 
 function fallbackAuthor(memberId: number): SocialAuthorDTO {
   return {
@@ -50,6 +107,10 @@ export async function GET(
     const limit = Math.min(50, Math.max(1, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 20));
     const beforeId = parsePositiveInt(url.searchParams.get('beforeId'));
     const authorMemberId = parsePositiveInt(url.searchParams.get('authorMemberId'));
+
+    if (!beforeId && !authorMemberId) {
+      await archiveOverflowWallPosts(tenant.id);
+    }
 
     const baseConds = [
       eq(wallPosts.tenantId, tenant.id),
@@ -278,6 +339,7 @@ export async function POST(
     });
 
     const postId = Number(insertRes.insertId);
+    const archivedOverflowCount = await archiveOverflowWallPosts(tenant.id);
     const [created] = await db
       .select()
       .from(wallPosts)
@@ -319,7 +381,7 @@ export async function POST(
     };
 
     return NextResponse.json(
-      { post: postDto, warning: wf.warning },
+      { post: postDto, warning: wf.warning, archivedOverflowCount },
       { status: 201 }
     );
   } catch (err) {

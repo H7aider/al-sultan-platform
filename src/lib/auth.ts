@@ -82,6 +82,7 @@ export interface TenantAuthContext {
   scope: TenantScope;
   sessionId: string;
   sessionCreatedAt: Date;
+  sessionLastActiveAt: Date;
   memberId: number;
   username: string;
   nickname: string;
@@ -413,6 +414,7 @@ export async function requireTenantAuth(
     scope,
     sessionId: session.id,
     sessionCreatedAt: session.createdAt,
+    sessionLastActiveAt: session.lastActiveAt,
     memberId: member.id,
     username: member.username,
     nickname: member.nickname,
