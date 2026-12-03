@@ -256,6 +256,10 @@ export function ChatWorkspace({
     [markPmRead]
   );
 
+  const handleGiftToastDone = useCallback(() => {
+    setGiftToast(null);
+  }, []);
+
   const dismissAlert = useCallback(
     (alertId: number) => {
       setAlerts((prev) => prev.filter((item) => item.id !== alertId));
@@ -1421,7 +1425,7 @@ export function ChatWorkspace({
       {giftToast && (
         <GiftCelebrationToast
           message={giftToast}
-          onDone={() => setGiftToast(null)}
+          onDone={handleGiftToastDone}
         />
       )}
 
