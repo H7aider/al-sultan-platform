@@ -749,6 +749,46 @@ export async function getLatestActiveEvent(
   };
 }
 
+export async function emitRoomPresenceMessage(
+  scope: TenantScope,
+  input: {
+    roomId: number;
+    member: {
+      id: number;
+      nickname: string;
+      decoratedNick: string | null;
+      nickColor: string | null;
+      isStealth?: boolean;
+    };
+    kind: 'join' | 'move' | 'leave_room' | 'leave_chat';
+    roomName?: string | null;
+    targetRoomName?: string | null;
+  }
+) {
+  if (input.member.isStealth) return null;
+  const nick = input.member.decoratedNick ?? input.member.nickname;
+  let content: string;
+  if (input.kind === 'join') {
+    const resolvedRoomName =
+      input.roomName || (await scope.getRoomById(input.roomId))?.name || 'الغرفة العامة';
+    content = `هذا المستخدم قد دخل ${resolvedRoomName}`;
+  } else if (input.kind === 'move') {
+    content = `هذا المستخدم انتقل إلى ${input.targetRoomName || 'غرفة أخرى'}`;
+  } else if (input.kind === 'leave_room') {
+    content = '( هذا المستخدم غادر الغرفة )';
+  } else {
+    content = '( هذا المستخدم قد غادر الدردشة )';
+  }
+  return scope.insertMessage({
+    roomId: input.roomId,
+    senderMemberId: input.member.id,
+    senderNickSnapshot: nick,
+    senderColorSnapshot: input.member.nickColor ?? '#38bdf8',
+    kind: 'system',
+    content,
+  });
+}
+
 export function mapMessageToDTO(m: typeof messages.$inferSelect): ChatMessageDTO {
   return {
     id: m.id,

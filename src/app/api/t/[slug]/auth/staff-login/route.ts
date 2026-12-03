@@ -17,6 +17,7 @@ import {
 import { hasPermission } from '@/lib/permissions';
 import { createTenantScope, requireActiveTenantBySlug } from '@/lib/tenant-dal';
 import {
+  emitRoomPresenceMessage,
   ensurePlatformMemberInTenant,
   getPlatformRolesMap,
   getRouteParams,
@@ -201,6 +202,14 @@ export async function POST(
         { error: 'تعذر إنشاء جلسة الإدارة', code: 'SESSION_CREATE_FAILED' },
         { status: 500 }
       );
+    }
+
+    if (targetRoomId && !requestedStealth) {
+      await emitRoomPresenceMessage(scope, {
+        roomId: targetRoomId,
+        member: { ...member, isStealth: false },
+        kind: 'join',
+      });
     }
 
     const payload = buildTenantPayloadFromRecord({

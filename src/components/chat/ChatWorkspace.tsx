@@ -115,16 +115,21 @@ export function ChatWorkspace({
   const [giftModalTarget, setGiftModalTarget] = useState<ChatMemberDTO | null>(null);
   const [giftToast, setGiftToast] = useState<ChatMessageDTO | null>(null);
 
-  // Incremental cursors
+  // Incremental cursors (start strictly from session join / latest room cursor)
   const afterMessageIdRef = useRef<number>(
-    initialData.initialMessages.length > 0
-      ? initialData.initialMessages[initialData.initialMessages.length - 1].id
-      : 0
+    initialData.initialMessageCursor > 0
+      ? initialData.initialMessageCursor
+      : initialData.initialMessages.length > 0
+        ? initialData.initialMessages[initialData.initialMessages.length - 1].id
+        : 0
   );
   const lastCelebratedGiftIdRef = useRef<number>(
-    initialData.initialMessages.length > 0
-      ? Math.max(...initialData.initialMessages.map((m) => m.id))
-      : 0
+    Math.max(
+      initialData.initialMessageCursor,
+      initialData.initialMessages.length > 0
+        ? Math.max(...initialData.initialMessages.map((m) => m.id))
+        : 0
+    )
   );
   const afterPmIdRef = useRef<number>(0);
   const afterSignalIdRef = useRef<number>(0);
@@ -275,11 +280,10 @@ export function ChatWorkspace({
           activeRoomIdRef.current = serverRoomId;
           setActiveRoomId(serverRoomId);
           setMics(data.activeRoomState?.mics ?? []);
-          setMessages(data.messages);
+          const capped = data.messages.slice(-50);
+          setMessages(capped);
           afterMessageIdRef.current =
-            data.messages.length > 0
-              ? data.messages[data.messages.length - 1].id
-              : 0;
+            capped.length > 0 ? capped[capped.length - 1].id : 0;
           lastCelebratedGiftIdRef.current = Math.max(
             lastCelebratedGiftIdRef.current,
             afterMessageIdRef.current
@@ -298,11 +302,10 @@ export function ChatWorkspace({
             setMics(data.activeRoomState.mics);
           }
           if (opts?.resetMessages) {
-            setMessages(data.messages);
+            const capped = data.messages.slice(-50);
+            setMessages(capped);
             afterMessageIdRef.current =
-              data.messages.length > 0
-                ? data.messages[data.messages.length - 1].id
-                : 0;
+              capped.length > 0 ? capped[capped.length - 1].id : 0;
             lastCelebratedGiftIdRef.current = Math.max(
               lastCelebratedGiftIdRef.current,
               afterMessageIdRef.current
@@ -318,7 +321,7 @@ export function ChatWorkspace({
                 }
               }
               next.sort((a, b) => a.id - b.id);
-              return next.slice(-200);
+              return next.slice(-50);
             });
             afterMessageIdRef.current =
               data.messages[data.messages.length - 1].id;
@@ -393,6 +396,9 @@ export function ChatWorkspace({
   }, [runSync]);
 
   async function handleJoinRoom(roomId: number, password?: string) {
+    if (roomId === activeRoomIdRef.current) {
+      return { ok: true };
+    }
     const res = await fetch(
       `/api/t/${encodeURIComponent(tenant.slug)}/rooms/${roomId}/join`,
       {
@@ -405,6 +411,8 @@ export function ChatWorkspace({
       error?: string;
       code?: string;
       mics?: RoomMicDTO[];
+      joinMessage?: ChatMessageDTO | null;
+      roomCursorId?: number;
     };
     if (!res.ok) {
       return { ok: false, error: data.error, code: data.code };
@@ -413,10 +421,15 @@ export function ChatWorkspace({
     activeRoomIdRef.current = roomId;
     setActiveRoomId(roomId);
     setMics(data.mics ?? []);
-    setMessages([]);
+    const initialRoomMsgs = data.joinMessage ? [data.joinMessage] : [];
+    setMessages(initialRoomMsgs);
     setReplyTo(null);
-    afterMessageIdRef.current = 0;
-    await runSync({ forceRoomId: roomId, resetMessages: true });
+    afterMessageIdRef.current = data.roomCursorId ?? data.joinMessage?.id ?? 0;
+    lastCelebratedGiftIdRef.current = Math.max(
+      lastCelebratedGiftIdRef.current,
+      afterMessageIdRef.current
+    );
+    await runSync({ forceRoomId: roomId });
     return { ok: true };
   }
 
@@ -431,15 +444,21 @@ export function ChatWorkspace({
     );
     const data = (await res.json().catch(() => ({}))) as {
       fallbackRoomId?: number | null;
+      joinMessage?: ChatMessageDTO | null;
+      roomCursorId?: number;
     };
     if (res.ok && data.fallbackRoomId) {
       syncEpochRef.current += 1;
       activeRoomIdRef.current = data.fallbackRoomId;
       setActiveRoomId(data.fallbackRoomId);
-      setMessages([]);
+      setMessages(data.joinMessage ? [data.joinMessage] : []);
       setReplyTo(null);
-      afterMessageIdRef.current = 0;
-      await runSync({ forceRoomId: data.fallbackRoomId, resetMessages: true });
+      afterMessageIdRef.current = data.roomCursorId ?? data.joinMessage?.id ?? 0;
+      lastCelebratedGiftIdRef.current = Math.max(
+        lastCelebratedGiftIdRef.current,
+        afterMessageIdRef.current
+      );
+      await runSync({ forceRoomId: data.fallbackRoomId });
     }
   }
 
@@ -468,7 +487,7 @@ export function ChatWorkspace({
     const sentMsg = data.message;
     setMessages((prev) => {
       if (prev.some((m) => m.id === sentMsg.id)) return prev;
-      return [...prev, sentMsg];
+      return [...prev, sentMsg].slice(-50);
     });
     return { ok: true, warning: data.warning };
   }
@@ -763,6 +782,11 @@ export function ChatWorkspace({
               />
               <ChatFeed
                 slug={tenant.slug}
+                chatTitle={tenant.settings.chatTitle}
+                chatLogoMediaId={tenant.logoMediaId}
+                primaryColor={tenant.settings.primaryColor}
+                tenantWelcomeMessage={tenant.settings.welcomeMessage}
+                roomWelcomeMessage={activeRoom?.welcomeMessage ?? null}
                 viewer={viewer}
                 messages={messages}
                 onlineMembers={onlineMembers}

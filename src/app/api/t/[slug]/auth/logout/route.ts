@@ -6,6 +6,7 @@ import {
 } from '@/lib/auth';
 import {
   deleteTempRoomIfEmpty,
+  emitRoomPresenceMessage,
   getRouteParams,
   releaseMemberMics,
 } from '@/components/chat/server/chat-helpers';
@@ -26,6 +27,13 @@ export async function POST(
     const remaining = await scope.hasActiveMemberSessions(authCtx.memberId);
 
     if (!remaining.anyActive) {
+      if (prevRoomId && member && !member.isStealth) {
+        await emitRoomPresenceMessage(scope, {
+          roomId: prevRoomId,
+          member,
+          kind: 'leave_chat',
+        });
+      }
       await releaseMemberMics(tenant.id, authCtx.memberId);
       await scope.updateMember(authCtx.memberId, {
         currentRoomId: null,

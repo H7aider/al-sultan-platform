@@ -9,8 +9,10 @@ import {
   checkRoomKickBan,
   countRoomOnlineMembers,
   deleteTempRoomIfEmpty,
+  emitRoomPresenceMessage,
   getEnrichedRoomMics,
   getRouteParams,
+  mapMessageToDTO,
   releaseMemberMics,
 } from '@/components/chat/server/chat-helpers';
 
@@ -105,6 +107,14 @@ export async function POST(
     const prevRoomId = member.currentRoomId;
     if (prevRoomId && prevRoomId !== roomId) {
       await releaseMemberMics(tenant.id, authCtx.memberId, prevRoomId);
+      if (!member.isStealth) {
+        await emitRoomPresenceMessage(scope, {
+          roomId: prevRoomId,
+          member,
+          kind: 'move',
+          targetRoomName: room.name,
+        });
+      }
     }
 
     await scope.touchPresence(authCtx.memberId, authCtx.sessionId, roomId);
@@ -114,6 +124,19 @@ export async function POST(
     if (prevRoomId && prevRoomId !== roomId) {
       prevTempDeleted = await deleteTempRoomIfEmpty(scope, prevRoomId);
     }
+
+    let joinMessageRow = null;
+    if (prevRoomId !== roomId && !member.isStealth) {
+      joinMessageRow = await emitRoomPresenceMessage(scope, {
+        roomId: room.id,
+        member,
+        kind: 'join',
+        roomName: room.name,
+      });
+    }
+    const roomCursorId = joinMessageRow
+      ? joinMessageRow.id
+      : await scope.getLatestMessageId(room.id);
 
     if (member.isWatched) {
       await scope.writeWatchLog({
@@ -129,6 +152,8 @@ export async function POST(
     return NextResponse.json({
       ok: true,
       prevTempDeleted,
+      joinMessage: joinMessageRow ? mapMessageToDTO(joinMessageRow) : null,
+      roomCursorId,
       room: {
         id: room.id,
         name: room.name,

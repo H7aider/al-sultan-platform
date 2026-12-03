@@ -23,6 +23,7 @@ import {
   SUPPORT_DEFAULT_MASK,
 } from '@/lib/permissions';
 import { createTenantScope } from '@/lib/tenant-dal';
+import { emitRoomPresenceMessage } from '@/components/chat/server/chat-helpers';
 import { handleApiError, jsonError } from './http';
 import { parseJsonBody, parsePositiveIntId } from './validation';
 
@@ -257,6 +258,15 @@ export async function handleEnterTenant(
 
     if (!createdSession) {
       return jsonError(500, 'SESSION_CREATE_FAILED', 'تعذر إنشاء جلسة الشات');
+    }
+
+    const entryRoomId = member.currentRoomId ?? defaultRoomId;
+    if (entryRoomId && !isStealth) {
+      await emitRoomPresenceMessage(scope, {
+        roomId: entryRoomId,
+        member: { ...member, isStealth: false },
+        kind: 'join',
+      });
     }
 
     await scope.writeAuditLog({

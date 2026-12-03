@@ -997,36 +997,63 @@ export function createTenantScope(tenantId: number) {
       return row ?? null;
     },
 
-    async listMessagesAfter(roomId: number, afterId = 0, limit = 50) {
-      if (afterId <= 0) {
-        const rows = await withDbRetry(() =>
-          db
-            .select()
-            .from(messages)
-            .where(
-              and(
-                eq(messages.tenantId, tid),
-                eq(messages.roomId, roomId),
-                eq(messages.isDeleted, false)
-              )
-            )
-            .orderBy(desc(messages.id))
-            .limit(limit)
-        );
-        return rows.reverse();
-      }
-      return withDbRetry(() =>
+    async getLatestMessageId(roomId: number): Promise<number> {
+      const [row] = await withDbRetry(() =>
         db
-          .select()
+          .select({ id: messages.id })
           .from(messages)
           .where(
             and(
               eq(messages.tenantId, tid),
               eq(messages.roomId, roomId),
-              eq(messages.isDeleted, false),
-              gt(messages.id, afterId)
+              eq(messages.isDeleted, false)
             )
           )
+          .orderBy(desc(messages.id))
+          .limit(1)
+      );
+      return row ? Number(row.id) : 0;
+    },
+
+    async listMessagesAfter(
+      roomId: number,
+      afterId = 0,
+      limit = 50,
+      opts?: { minCreatedAt?: Date }
+    ) {
+      if (afterId <= 0) {
+        const conds: SQL[] = [
+          eq(messages.tenantId, tid),
+          eq(messages.roomId, roomId),
+          eq(messages.isDeleted, false),
+        ];
+        if (opts?.minCreatedAt) {
+          conds.push(gte(messages.createdAt, opts.minCreatedAt));
+        }
+        const rows = await withDbRetry(() =>
+          db
+            .select()
+            .from(messages)
+            .where(and(...conds))
+            .orderBy(desc(messages.id))
+            .limit(limit)
+        );
+        return rows.reverse();
+      }
+      const conds: SQL[] = [
+        eq(messages.tenantId, tid),
+        eq(messages.roomId, roomId),
+        eq(messages.isDeleted, false),
+        gt(messages.id, afterId),
+      ];
+      if (opts?.minCreatedAt) {
+        conds.push(gte(messages.createdAt, opts.minCreatedAt));
+      }
+      return withDbRetry(() =>
+        db
+          .select()
+          .from(messages)
+          .where(and(...conds))
           .orderBy(asc(messages.id))
           .limit(limit)
       );

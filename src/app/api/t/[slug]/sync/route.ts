@@ -155,7 +155,9 @@ export async function GET(
       scope.listIgnoredIds(authCtx.memberId),
       scope.listRooms(),
       effectiveRoomId
-        ? scope.listMessagesAfter(effectiveRoomId, effectiveAfterMessageId, 60)
+        ? scope.listMessagesAfter(effectiveRoomId, effectiveAfterMessageId, 50, {
+            minCreatedAt: authCtx.sessionCreatedAt,
+          })
         : Promise.resolve([]),
       scope.listPrivateMessagesAfter(authCtx.memberId, afterPmId, 60),
       listSignalsAfter(tenant.id, authCtx.memberId, afterSignalId, 50),

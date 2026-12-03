@@ -14,6 +14,7 @@ import { matchWordFilters } from '@/lib/arabic';
 import { parsePermissionsMask } from '@/lib/permissions';
 import { createTenantScope, requireActiveTenantBySlug } from '@/lib/tenant-dal';
 import {
+  emitRoomPresenceMessage,
   getRouteParams,
   resolveDefaultRoomId,
 } from '@/components/chat/server/chat-helpers';
@@ -138,6 +139,14 @@ export async function POST(
         { error: 'تعذر إنشاء الجلسة', code: 'SESSION_CREATE_FAILED' },
         { status: 500 }
       );
+    }
+
+    if (defaultRoomId) {
+      await emitRoomPresenceMessage(scope, {
+        roomId: defaultRoomId,
+        member,
+        kind: 'join',
+      });
     }
 
     const payload = buildTenantPayloadFromRecord({

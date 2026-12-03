@@ -147,6 +147,7 @@ export interface TenantBootstrapData {
   activeRoomMics: RoomMicDTO[];
   onlineMembers: ChatMemberDTO[];
   initialMessages: ChatMessageDTO[];
+  initialMessageCursor: number;
   ignoredIds: number[];
   gifts: GiftDTO[];
   banners: BannerDTO[];
@@ -237,6 +238,7 @@ export async function loadChatBootstrap(
     activeEvent,
     activeRoomMics,
     rawMessages,
+    latestRoomMessageId,
   ] = await Promise.all([
     scope.listRanks(),
     getSanitizedRoomsWithCounts(scope),
@@ -250,11 +252,20 @@ export async function loadChatBootstrap(
     scope.getLatestAnnouncement(includeStaffAnnouncements),
     getLatestActiveEvent(tenant.id, activeRoomId, canManageEvents),
     activeRoomId ? getEnrichedRoomMics(tenant.id, scope, activeRoomId) : Promise.resolve([]),
-    activeRoomId ? scope.listMessagesAfter(activeRoomId, 0, 50) : Promise.resolve([]),
+    activeRoomId
+      ? scope.listMessagesAfter(activeRoomId, 0, 50, {
+          minCreatedAt: authCtx.sessionCreatedAt,
+        })
+      : Promise.resolve([]),
+    activeRoomId ? scope.getLatestMessageId(activeRoomId) : Promise.resolve(0),
   ]);
 
   const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
   const ignoredSet = new Set(ignoredIds);
+  const initialMessageCursor =
+    rawMessages.length > 0
+      ? Math.max(rawMessages[rawMessages.length - 1].id, latestRoomMessageId)
+      : latestRoomMessageId;
 
   return {
     viewer: serializeSelfContext(authCtx, member, ranksMap),
@@ -266,6 +277,7 @@ export async function loadChatBootstrap(
     initialMessages: rawMessages
       .filter((m) => !ignoredSet.has(m.senderMemberId))
       .map(mapMessageToDTO),
+    initialMessageCursor,
     ignoredIds,
     gifts: giftsList.map((g) => ({
       id: g.id,

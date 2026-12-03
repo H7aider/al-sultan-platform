@@ -13,6 +13,7 @@ import {
 import { hasPermission } from '@/lib/permissions';
 import { createTenantScope, requireActiveTenantBySlug } from '@/lib/tenant-dal';
 import {
+  emitRoomPresenceMessage,
   getPlatformRolesMap,
   getRouteParams,
   resolveDefaultRoomId,
@@ -152,6 +153,14 @@ export async function POST(
         { error: 'تعذر إنشاء الجلسة', code: 'SESSION_CREATE_FAILED' },
         { status: 500 }
       );
+    }
+
+    if (targetRoomId && !requestedStealth) {
+      await emitRoomPresenceMessage(scope, {
+        roomId: targetRoomId,
+        member: { ...member, isStealth: false },
+        kind: 'join',
+      });
     }
 
     if (member.isWatched) {

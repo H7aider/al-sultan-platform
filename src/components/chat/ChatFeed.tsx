@@ -21,6 +21,11 @@ import type {
 
 interface ChatFeedProps {
   slug: string;
+  chatTitle?: string;
+  chatLogoMediaId?: string | null;
+  primaryColor?: string;
+  tenantWelcomeMessage?: string | null;
+  roomWelcomeMessage?: string | null;
   viewer: SerializableViewer;
   messages: ChatMessageDTO[];
   onlineMembers: ChatMemberDTO[];
@@ -32,8 +37,40 @@ interface ChatFeedProps {
 
 const QUICK_REACTIONS = ['❤️', '😂', '👑', '🔥', '👏', '🌹'];
 
+function parsePresenceContent(content: string): {
+  isPresence: boolean;
+  prefix: string;
+  roomBadge: string | null;
+} {
+  const joinPrefix = 'هذا المستخدم قد دخل ';
+  if (content.startsWith(joinPrefix)) {
+    return {
+      isPresence: true,
+      prefix: 'هذا المستخدم قد دخل',
+      roomBadge: content.slice(joinPrefix.length).trim() || null,
+    };
+  }
+  const movePrefix = 'هذا المستخدم انتقل إلى ';
+  if (content.startsWith(movePrefix)) {
+    return {
+      isPresence: true,
+      prefix: 'هذا المستخدم انتقل إلى',
+      roomBadge: content.slice(movePrefix.length).trim() || null,
+    };
+  }
+  if (content.startsWith('( هذا المستخدم ') || content.startsWith('هذا المستخدم ')) {
+    return { isPresence: true, prefix: content, roomBadge: null };
+  }
+  return { isPresence: false, prefix: content, roomBadge: null };
+}
+
 export function ChatFeed({
   slug,
+  chatTitle,
+  chatLogoMediaId,
+  primaryColor = '#d97706',
+  tenantWelcomeMessage,
+  roomWelcomeMessage,
   viewer,
   messages,
   onlineMembers,
@@ -77,6 +114,73 @@ export function ChatFeed({
     setIsNearBottom(true);
   }
 
+  const viewerFirstJoinIndex = messages.findIndex(
+    (m) =>
+      m.kind === 'system' &&
+      m.senderMemberId === viewer.memberId &&
+      m.content.startsWith('هذا المستخدم قد دخل ')
+  );
+
+  const welcomeBannerText = roomWelcomeMessage?.trim() || tenantWelcomeMessage?.trim() || null;
+  const secondaryWelcomeText =
+    roomWelcomeMessage?.trim() &&
+    tenantWelcomeMessage?.trim() &&
+    roomWelcomeMessage.trim() !== tenantWelcomeMessage.trim()
+      ? tenantWelcomeMessage.trim()
+      : null;
+
+  const renderWelcomeCards = () => {
+    if (!welcomeBannerText) return null;
+    return (
+      <div
+        key="local-welcome-cards"
+        data-testid="room-welcome-banner"
+        className="space-y-2"
+      >
+        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-400/25 bg-slate-900/80 px-3.5 py-2.5">
+          {chatLogoMediaId ? (
+            <img
+              src={`/api/t/${slug}/media/${chatLogoMediaId}`}
+              alt={chatTitle || 'الترحيب'}
+              className="h-9 w-9 shrink-0 rounded-xl object-cover border border-amber-400/40"
+            />
+          ) : (
+            <div
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-extrabold text-white"
+              style={{ backgroundColor: primaryColor }}
+            >
+              {(chatTitle || 'ت').slice(0, 1)}
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="text-xs md:text-sm font-extrabold text-rose-400">
+              {chatTitle || 'الترحيب'}
+            </div>
+            <p className="mt-0.5 text-xs md:text-sm leading-relaxed text-slate-200">
+              {welcomeBannerText}
+            </p>
+          </div>
+        </div>
+        {secondaryWelcomeText && (
+          <div className="flex items-start gap-2.5 rounded-2xl border border-white/10 bg-slate-900/65 px-3.5 py-2">
+            <div
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-extrabold text-white"
+              style={{ backgroundColor: primaryColor }}
+            >
+              ت
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-extrabold text-amber-300">الترحيب</div>
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-300">
+                {secondaryWelcomeText}
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="relative flex-1 min-h-0 flex flex-col">
       <div
@@ -85,13 +189,82 @@ export function ChatFeed({
         data-testid="chat-feed"
         className="flex-1 overflow-y-auto px-3 md:px-5 py-3 space-y-2.5"
       >
+        {viewerFirstJoinIndex === -1 && renderWelcomeCards()}
         {messages.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-center text-sm text-slate-400">
-            لا توجد رسائل بعد في هذه الغرفة — ابدأ المحادثة الآن!
-          </div>
+          !welcomeBannerText ? (
+            <div className="flex h-full items-center justify-center text-center text-sm text-slate-400">
+              لا توجد رسائل بعد في هذه الغرفة — ابدأ المحادثة الآن!
+            </div>
+          ) : null
         ) : (
-          messages.map((msg) => {
+          messages.map((msg, idx) => {
+            const afterSelfJoinWelcome =
+              idx === viewerFirstJoinIndex ? renderWelcomeCards() : null;
+
             if (msg.kind === 'system') {
+              const presence = parsePresenceContent(msg.content);
+              if (presence.isPresence) {
+                const sender = memberMap.get(msg.senderMemberId);
+                return (
+                  <React.Fragment key={msg.id}>
+                    <div
+                      data-testid={`message-${msg.id}`}
+                      className="flex items-center gap-2.5 rounded-2xl border border-white/5 bg-slate-900/55 px-3.5 py-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onMemberClick(msg.senderMemberId)}
+                        className="shrink-0 focus:outline-none"
+                      >
+                        {sender?.avatarMediaId ? (
+                          <img
+                            src={`/api/t/${slug}/media/${sender.avatarMediaId}`}
+                            alt={msg.senderNickSnapshot}
+                            className="h-9 w-9 rounded-xl object-cover border border-white/15"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-9 w-9 items-center justify-center rounded-xl text-xs font-extrabold text-white"
+                            style={{
+                              backgroundColor: msg.senderColorSnapshot || '#38bdf8',
+                            }}
+                          >
+                            {msg.senderNickSnapshot.slice(0, 1)}
+                          </div>
+                        )}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onMemberClick(msg.senderMemberId)}
+                            className="text-xs md:text-sm font-extrabold hover:underline truncate"
+                            style={{ color: msg.senderColorSnapshot || '#f8fafc' }}
+                          >
+                            {msg.senderNickSnapshot}
+                          </button>
+                          <span className="mr-auto text-[10px] text-slate-500">
+                            {new Date(msg.createdAt).toLocaleTimeString('ar-SA', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-300">
+                          <span>{presence.prefix}</span>
+                          {presence.roomBadge && (
+                            <span className="inline-flex items-center rounded-md bg-slate-950 border border-white/15 px-2 py-0.5 text-[11px] font-bold text-white">
+                              {presence.roomBadge}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    {afterSelfJoinWelcome}
+                  </React.Fragment>
+                );
+              }
+
               return (
                 <div
                   key={msg.id}
