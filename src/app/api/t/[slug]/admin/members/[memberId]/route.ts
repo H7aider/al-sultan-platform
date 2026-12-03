@@ -2,6 +2,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { bans, tenantMembers, userRatings } from '@/db/schema';
 import { hashPassword } from '@/lib/auth';
+import { buildFutureDateFromDuration, parseBoundedDuration } from '@/lib/duration';
 import { canActOnTarget, hasPermission, parsePermissionsMask } from '@/lib/permissions';
 import {
   requireTenantAdminAuth,
@@ -34,9 +35,14 @@ function getEffectiveTargetWeight(
   targetPlatformRole: 'super_admin' | 'support' | 'owner' | null
 ): number {
   if (targetPlatformRole === 'super_admin') return 999;
+  if (targetPlatformRole === 'support') return 900;
   if (member.rankId) {
-    const rank = rankMap.get(member.rankId);
-    if (rank) return rank.weight;
+    const rankExpired =
+      member.rankExpiresAt !== null && member.rankExpiresAt <= new Date();
+    if (!rankExpired) {
+      const rank = rankMap.get(member.rankId);
+      if (rank) return rank.weight;
+    }
   }
   return member.isGuest ? 0 : 10;
 }
@@ -141,6 +147,13 @@ export async function PATCH(
         'لا يمكن تعديل حساب المدير الأعلى للمنصة'
       );
     }
+    if (targetPlatformRole === 'support' && ctx.platformRole !== 'super_admin' && !isSelf) {
+      throw new AdminValidationError(
+        403,
+        'PROTECTED_SUPPORT',
+        'لا يمكن تعديل حساب دعم فني المنصة'
+      );
+    }
 
     const actorPermObj = {
       memberId: ctx.actorMemberId ?? undefined,
@@ -148,12 +161,15 @@ export async function PATCH(
       permissionsMask: ctx.permissionsMask,
       platformRole: ctx.platformRole,
     };
+    const targetRankExpired =
+      target.rankExpiresAt !== null && target.rankExpiresAt <= new Date();
     const targetPermObj = {
       memberId: target.id,
       rankWeight: targetWeight,
-      permissionsMask: target.rankId
-        ? parsePermissionsMask(rankMap.get(target.rankId)?.permissionsMask ?? '0')
-        : 0n,
+      permissionsMask:
+        target.rankId && !targetRankExpired
+          ? parsePermissionsMask(rankMap.get(target.rankId)?.permissionsMask ?? '0')
+          : 0n,
       platformRole: targetPlatformRole,
     };
 
@@ -239,11 +255,25 @@ export async function PATCH(
       changedFields.push('msgBg');
     }
     if (typeof body.statusBio === 'string' || body.statusBio === null) {
+      if (!isFullOwnerOrSuper && !isSelf && !hasPermission(actorPermObj, 'CHANGE_NICK')) {
+        throw new AdminValidationError(
+          403,
+          'FORBIDDEN_ROLE',
+          'لا تملك صلاحية تعديل السيرة الذاتية للأعضاء'
+        );
+      }
       patch.statusBio =
         body.statusBio === null ? null : stripHtmlTags(body.statusBio).slice(0, 255);
       changedFields.push('statusBio');
     }
     if (typeof body.country === 'string' && body.country.trim().length > 0) {
+      if (!isFullOwnerOrSuper && !isSelf && !hasPermission(actorPermObj, 'CHANGE_NICK')) {
+        throw new AdminValidationError(
+          403,
+          'FORBIDDEN_ROLE',
+          'لا تملك صلاحية تعديل دولة العضو'
+        );
+      }
       patch.country = body.country.trim().toUpperCase().slice(0, 64);
       changedFields.push('country');
     }
@@ -259,6 +289,17 @@ export async function PATCH(
       changedFields.push('vipStyleJson');
     }
     if (Array.isArray(body.badgesJson)) {
+      if (
+        !isFullOwnerOrSuper &&
+        !hasPermission(actorPermObj, 'CHANGE_NICK') &&
+        !hasPermission(actorPermObj, 'ADJUST_POINTS')
+      ) {
+        throw new AdminValidationError(
+          403,
+          'FORBIDDEN_ROLE',
+          'لا تملك صلاحية تعديل شارات الأعضاء'
+        );
+      }
       if (!isFullOwnerOrSuper && isSelf) {
         throw new AdminValidationError(403, 'RANK_HIERARCHY_DENIED', 'لا يمكنك تعديل شارات حسابك الشخصي');
       }
@@ -269,10 +310,34 @@ export async function PATCH(
       changedFields.push('badgesJson');
     }
     if (typeof body.pmDisabled === 'boolean') {
+      if (
+        !isFullOwnerOrSuper &&
+        !isSelf &&
+        !hasPermission(actorPermObj, 'FORCE_PM') &&
+        !hasPermission(actorPermObj, 'MUTE_USER')
+      ) {
+        throw new AdminValidationError(
+          403,
+          'FORBIDDEN_ROLE',
+          'لا تملك صلاحية تعديل إعدادات الرسائل الخاصة للعضو'
+        );
+      }
       patch.pmDisabled = body.pmDisabled;
       changedFields.push('pmDisabled');
     }
     if (typeof body.alertsDisabled === 'boolean') {
+      if (
+        !isFullOwnerOrSuper &&
+        !isSelf &&
+        !hasPermission(actorPermObj, 'FORCE_PM') &&
+        !hasPermission(actorPermObj, 'MUTE_USER')
+      ) {
+        throw new AdminValidationError(
+          403,
+          'FORBIDDEN_ROLE',
+          'لا تملك صلاحية تعديل إعدادات التنبيهات للعضو'
+        );
+      }
       patch.alertsDisabled = body.alertsDisabled;
       changedFields.push('alertsDisabled');
     }
@@ -324,6 +389,18 @@ export async function PATCH(
           ? body.password
           : null;
     if (rawNewPassword !== null && rawNewPassword.length > 0) {
+      if (
+        !isSelf &&
+        !isFullOwnerOrSuper &&
+        !hasPermission(actorPermObj, 'BAN_USER') &&
+        !hasPermission(actorPermObj, 'KICK_GLOBAL')
+      ) {
+        throw new AdminValidationError(
+          403,
+          'FORBIDDEN_ROLE',
+          'لا تملك صلاحية إعادة تعيين كلمات مرور الأعضاء'
+        );
+      }
       if (target.isGuest) {
         throw new AdminValidationError(400, 'GUEST_NO_PASSWORD', 'لا يمكن تعيين كلمة مرور لحساب زائر');
       }
@@ -396,20 +473,36 @@ export async function PATCH(
       if (!canActOnTarget(actorPermObj, targetPermObj)) {
         throw new AdminValidationError(403, 'RANK_HIERARCHY_DENIED', 'لا يمكنك كتم عضو برتبة أعلى أو مساوية');
       }
-      if (body.muteMinutes === null || body.muteMinutes === 0) {
-        patch.isMutedUntil = null;
-      } else {
-        const mins = Number(body.muteMinutes);
-        if (!Number.isSafeInteger(mins) || mins < 1 || mins > 43200) {
-          throw new AdminValidationError(400, 'INVALID_MUTE_DURATION', 'مدة الكتم يجب أن تكون بين 1 و 43200 دقيقة');
-        }
-        patch.isMutedUntil = new Date(Date.now() + mins * 60_000);
+      const parsedMute = parseBoundedDuration(body.muteMinutes, {
+        min: 1,
+        max: 43200,
+        allowNull: true,
+        allowZero: true,
+        labelAr: 'مدة الكتم بالدقائق',
+      });
+      if (!parsedMute.ok) {
+        throw new AdminValidationError(400, parsedMute.code, parsedMute.error);
       }
+      patch.isMutedUntil =
+        parsedMute.value && parsedMute.value > 0
+          ? buildFutureDateFromDuration(parsedMute.value, 60_000)
+          : null;
       changedFields.push('mute');
     }
 
     // Active status toggle
     if (typeof body.isActive === 'boolean' && body.isActive !== target.isActive) {
+      if (
+        !isFullOwnerOrSuper &&
+        !hasPermission(actorPermObj, 'BAN_USER') &&
+        !hasPermission(actorPermObj, 'KICK_GLOBAL')
+      ) {
+        throw new AdminValidationError(
+          403,
+          'FORBIDDEN_ROLE',
+          'لا تملك صلاحية تعطيل أو تفعيل حسابات الأعضاء'
+        );
+      }
       if (isSelf || (targetIsTenantOwner && ctx.platformRole !== 'super_admin')) {
         throw new AdminValidationError(403, 'PROTECTED_TARGET', 'لا يمكن تعطيل هذا الحساب');
       }
@@ -458,14 +551,17 @@ export async function PATCH(
         banTypeRaw === 'ip' || banTypeRaw === 'device' || banTypeRaw === 'combined'
           ? banTypeRaw
           : 'account';
-      const durationHours =
-        banReq.durationHours !== undefined && banReq.durationHours !== null
-          ? Number(banReq.durationHours)
-          : null;
-      const expiresAt =
-        durationHours && Number.isFinite(durationHours) && durationHours > 0
-          ? new Date(Date.now() + durationHours * 3_600_000)
-          : null;
+      const parsedHours = parseBoundedDuration(banReq.durationHours, {
+        min: 1,
+        max: 87600,
+        allowNull: true,
+        defaultValue: null,
+        labelAr: 'مدة الحظر بالساعات',
+      });
+      if (!parsedHours.ok) {
+        throw new AdminValidationError(400, parsedHours.code, parsedHours.error);
+      }
+      const expiresAt = buildFutureDateFromDuration(parsedHours.value, 3_600_000);
       const reason =
         typeof banReq.reason === 'string' && banReq.reason.trim().length > 0
           ? stripHtmlTags(banReq.reason).slice(0, 255)
@@ -545,6 +641,9 @@ export async function DELETE(
     if (targetPlatformRole === 'super_admin') {
       throw new AdminValidationError(403, 'PROTECTED_SUPER_ADMIN', 'لا يمكن حذف حساب المدير الأعلى للمنصة');
     }
+    if (targetPlatformRole === 'support' && ctx.platformRole !== 'super_admin') {
+      throw new AdminValidationError(403, 'PROTECTED_SUPPORT', 'لا يمكن حذف حساب دعم فني المنصة');
+    }
 
     if (target.platformUserId === ctx.tenant.ownerUserId) {
       throw new AdminValidationError(403, 'PROTECTED_OWNER', 'لا يمكن حذف حساب صاحب الشات');
@@ -553,6 +652,15 @@ export async function DELETE(
     const rankMap = await buildRankMap(ctx.scope);
     const targetWeight = getEffectiveTargetWeight(target, rankMap, targetPlatformRole);
     const isFullOwnerOrSuper = ctx.platformRole === 'super_admin' || ctx.rankWeight >= 100;
+    const actorPermObj = {
+      memberId: ctx.actorMemberId ?? undefined,
+      rankWeight: ctx.rankWeight,
+      permissionsMask: ctx.permissionsMask,
+      platformRole: ctx.platformRole,
+    };
+    if (!isFullOwnerOrSuper && !hasPermission(actorPermObj, 'BAN_USER')) {
+      throw new AdminValidationError(403, 'FORBIDDEN_ROLE', 'لا تملك صلاحية حذف الأعضاء');
+    }
     if (!isFullOwnerOrSuper && targetWeight >= ctx.rankWeight) {
       throw new AdminValidationError(403, 'RANK_HIERARCHY_DENIED', 'لا يمكنك حذف عضو برتبة تساوي أو تفوق رتبتك');
     }

@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { auditLogs, bans, messages, roomMics, tenantMembers } from '@/db/schema';
 import { authErrorResponse, hashPassword, requireTenantAuth } from '@/lib/auth';
+import { buildFutureDateFromDuration, parseBoundedDuration } from '@/lib/duration';
 import {
   canActOnTarget,
   hasPermission,
@@ -127,11 +128,21 @@ export async function POST(
           );
         }
 
-        const durationMinutes = Math.max(
-          1,
-          Math.min(1440, Number(body.durationMinutes ?? 5) || 5)
-        );
-        const expiresAt = new Date(Date.now() + durationMinutes * 60_000);
+        const parsedKickMins = parseBoundedDuration(body.durationMinutes, {
+          min: 1,
+          max: 1440,
+          allowNull: true,
+          defaultValue: 5,
+          labelAr: 'مدة الطرد بالدقائق',
+        });
+        if (!parsedKickMins.ok) {
+          return NextResponse.json(
+            { error: parsedKickMins.error, code: parsedKickMins.code },
+            { status: 400 }
+          );
+        }
+        const durationMinutes = parsedKickMins.value ?? 5;
+        const expiresAt = buildFutureDateFromDuration(durationMinutes, 60_000)!;
 
         await scope.createBan({
           targetMemberId: target.id,
@@ -215,13 +226,21 @@ export async function POST(
             ? rawBanType
             : 'combined';
 
-        const durationMinutes =
-          typeof body.durationMinutes === 'number' && body.durationMinutes > 0
-            ? body.durationMinutes
-            : null;
-        const expiresAt = durationMinutes
-          ? new Date(Date.now() + durationMinutes * 60_000)
-          : null;
+        const parsedBanMins = parseBoundedDuration(body.durationMinutes, {
+          min: 1,
+          max: 525600,
+          allowNull: true,
+          defaultValue: null,
+          labelAr: 'مدة الحظر بالدقائق',
+        });
+        if (!parsedBanMins.ok) {
+          return NextResponse.json(
+            { error: parsedBanMins.error, code: parsedBanMins.code },
+            { status: 400 }
+          );
+        }
+        const durationMinutes = parsedBanMins.value;
+        const expiresAt = buildFutureDateFromDuration(durationMinutes, 60_000);
 
         const includeIp = banType === 'ip' || banType === 'combined';
         const includeDevice = banType === 'device' || banType === 'combined';
@@ -371,11 +390,21 @@ export async function POST(
         const { error, target } = await resolveTarget(true);
         if (error || !target) return error!;
 
-        const durationMinutes = Number(body.durationMinutes ?? 15);
-        const isMutedUntil =
-          Number.isFinite(durationMinutes) && durationMinutes > 0
-            ? new Date(Date.now() + durationMinutes * 60_000)
-            : null;
+        const parsedMuteMins = parseBoundedDuration(body.durationMinutes, {
+          min: 1,
+          max: 525600,
+          allowZero: true,
+          defaultValue: 15,
+          labelAr: 'مدة الكتم بالدقائق',
+        });
+        if (!parsedMuteMins.ok) {
+          return NextResponse.json(
+            { error: parsedMuteMins.error, code: parsedMuteMins.code },
+            { status: 400 }
+          );
+        }
+        const durationMinutes = parsedMuteMins.value ?? 0;
+        const isMutedUntil = buildFutureDateFromDuration(durationMinutes, 60_000);
 
         await scope.updateMember(target.id, { isMutedUntil });
         await scope.createAlert({
@@ -704,13 +733,21 @@ export async function POST(
           );
         }
 
-        const durationDays =
-          typeof body.durationDays === 'number' && body.durationDays > 0
-            ? body.durationDays
-            : null;
-        const rankExpiresAt = durationDays
-          ? new Date(Date.now() + durationDays * 86_400_000)
-          : null;
+        const parsedDays = parseBoundedDuration(body.durationDays, {
+          min: 1,
+          max: 3650,
+          allowNull: true,
+          defaultValue: null,
+          labelAr: 'مدة الرتبة بالأيام',
+        });
+        if (!parsedDays.ok) {
+          return NextResponse.json(
+            { error: parsedDays.error, code: parsedDays.code },
+            { status: 400 }
+          );
+        }
+        const durationDays = parsedDays.value;
+        const rankExpiresAt = buildFutureDateFromDuration(durationDays, 86_400_000);
 
         await scope.updateMember(target.id, {
           rankId: newRank.id,
@@ -822,11 +859,20 @@ export async function POST(
           );
         }
         const supersOnly = Boolean(body.supersOnly);
-        const durationMinutes =
-          typeof body.durationMinutes === 'number' && body.durationMinutes > 0
-            ? body.durationMinutes
-            : 60;
-        const expiresAt = new Date(Date.now() + durationMinutes * 60_000);
+        const parsedAnnMins = parseBoundedDuration(body.durationMinutes, {
+          min: 1,
+          max: 525600,
+          defaultValue: 60,
+          labelAr: 'مدة الإعلان بالدقائق',
+        });
+        if (!parsedAnnMins.ok) {
+          return NextResponse.json(
+            { error: parsedAnnMins.error, code: parsedAnnMins.code },
+            { status: 400 }
+          );
+        }
+        const durationMinutes = parsedAnnMins.value ?? 60;
+        const expiresAt = buildFutureDateFromDuration(durationMinutes, 60_000)!;
 
         const announcementId = await scope.createAnnouncement({
           senderMemberId: authCtx.memberId,

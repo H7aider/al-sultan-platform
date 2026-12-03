@@ -46,7 +46,7 @@ export async function PATCH(
 ) {
   try {
     const { slug, filterId } = await context.params;
-    const ctx = await requireTenantAdminAuth(req, slug);
+    const ctx = await requireTenantAdminAuth(req, slug, { ownerOnly: true });
     const id = parsePositiveId(filterId, 'معرف الفلتر');
 
     const [existing] = await db
@@ -151,7 +151,7 @@ export async function DELETE(
 ) {
   try {
     const { slug, filterId } = await context.params;
-    const ctx = await requireTenantAdminAuth(req, slug);
+    const ctx = await requireTenantAdminAuth(req, slug, { ownerOnly: true });
     const id = parsePositiveId(filterId, 'معرف الفلتر');
 
     const [existing] = await db

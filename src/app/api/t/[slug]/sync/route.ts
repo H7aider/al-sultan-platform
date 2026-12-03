@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
 import { hasPermission } from '@/lib/permissions';
 import {
+  buildSanitizedRoomsWithCounts,
   checkRoomKickBan,
   cleanupStaleWebrtcAndMics,
   getActiveBannersForTenant,
@@ -9,12 +10,26 @@ import {
   getEnrichedRoomMics,
   getLatestActiveEvent,
   getRouteParams,
-  getSanitizedRoomsWithCounts,
   listSignalsAfter,
   mapMessageToDTO,
   resolveDefaultRoomId,
   serializeSelfContext,
 } from '@/components/chat/server/chat-helpers';
+
+const SYNC_CLEANUP_TTL_MS = 12_000;
+const lastTenantCleanupAt = new Map<number, number>();
+
+function shouldRunPeriodicCleanup(tenantId: number, nowMs = Date.now()): boolean {
+  const prev = lastTenantCleanupAt.get(tenantId);
+  if (prev !== undefined && nowMs - prev < SYNC_CLEANUP_TTL_MS) {
+    return false;
+  }
+  if (lastTenantCleanupAt.size > 5000) {
+    lastTenantCleanupAt.clear();
+  }
+  lastTenantCleanupAt.set(tenantId, nowMs);
+  return true;
+}
 
 function parseCursor(raw: string | null): number {
   if (!raw) return 0;
@@ -38,10 +53,13 @@ export async function GET(
     const afterSignalId = parseCursor(url.searchParams.get('afterSignalId'));
     const afterAlertId = parseCursor(url.searchParams.get('afterAlertId'));
 
-    const [, , , member, defaultRoomId] = await Promise.all([
-      scope.touchPresence(authCtx.memberId, authCtx.sessionId),
-      scope.cleanupEmptyTempRooms(),
-      cleanupStaleWebrtcAndMics(tenant.id),
+    // Update caller presence first so cleanupEmptyTempRooms never sees stale lastSeenAt
+    await scope.touchPresence(authCtx.memberId, authCtx.sessionId);
+
+    const runCleanup = shouldRunPeriodicCleanup(tenant.id);
+    const [, , member, defaultRoomId] = await Promise.all([
+      runCleanup ? scope.cleanupEmptyTempRooms() : Promise.resolve(0),
+      runCleanup ? cleanupStaleWebrtcAndMics(tenant.id) : Promise.resolve(),
       scope.getMemberById(authCtx.memberId),
       resolveDefaultRoomId(scope),
     ]);
@@ -116,7 +134,7 @@ export async function GET(
       ranksList,
       onlineMembers,
       ignoredIds,
-      roomsList,
+      allRooms,
       rawMessages,
       rawPms,
       signals,
@@ -132,9 +150,10 @@ export async function GET(
       getEnrichedOnlineMembers(scope, {
         includeStealth: canSeeStealth,
         selfMemberId: authCtx.memberId,
+        limit: 500,
       }),
       scope.listIgnoredIds(authCtx.memberId),
-      getSanitizedRoomsWithCounts(scope),
+      scope.listRooms(),
       effectiveRoomId
         ? scope.listMessagesAfter(effectiveRoomId, effectiveAfterMessageId, 60)
         : Promise.resolve([]),
@@ -150,6 +169,8 @@ export async function GET(
         ? getEnrichedRoomMics(tenant.id, scope, effectiveRoomId)
         : Promise.resolve([]),
     ]);
+
+    const roomsList = buildSanitizedRoomsWithCounts(allRooms, onlineMembers);
 
     const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
     const ignoredSet = new Set(ignoredIds);

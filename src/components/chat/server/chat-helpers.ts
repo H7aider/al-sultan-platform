@@ -245,17 +245,13 @@ export async function getEnrichedOnlineMembers(
   });
 }
 
-export async function getSanitizedRoomsWithCounts(
-  scope: TenantScope
-): Promise<ChatRoomDTO[]> {
-  const [allRooms, onlineMembers] = await Promise.all([
-    scope.listRooms(),
-    scope.listOnlineMembers({ includeStealth: false, limit: 500 }),
-  ]);
-
+export function buildSanitizedRoomsWithCounts(
+  allRooms: Array<typeof rooms.$inferSelect>,
+  onlineMembers: Array<{ currentRoomId: number | null; isStealth?: boolean }>
+): ChatRoomDTO[] {
   const counts = new Map<number, number>();
   for (const m of onlineMembers) {
-    if (m.currentRoomId) {
+    if (!m.isStealth && m.currentRoomId) {
       counts.set(m.currentRoomId, (counts.get(m.currentRoomId) ?? 0) + 1);
     }
   }
@@ -279,6 +275,20 @@ export async function getSanitizedRoomsWithCounts(
     onlineCount: counts.get(r.id) ?? 0,
     lastActivityAt: r.lastActivityAt.toISOString(),
   }));
+}
+
+export async function getSanitizedRoomsWithCounts(
+  scope: TenantScope,
+  prefetchedOnlineMembers?: Array<{ currentRoomId: number | null; isStealth?: boolean }>
+): Promise<ChatRoomDTO[]> {
+  const [allRooms, onlineMembers] = await Promise.all([
+    scope.listRooms(),
+    prefetchedOnlineMembers
+      ? Promise.resolve(prefetchedOnlineMembers)
+      : scope.listOnlineMembers({ includeStealth: false, limit: 500 }),
+  ]);
+
+  return buildSanitizedRoomsWithCounts(allRooms, onlineMembers);
 }
 
 export async function getEnrichedRoomMics(
@@ -889,7 +899,9 @@ export async function setSessionStealth(
       .update(tenantSessions)
       .set({ isStealth })
       .where(
-        and(eq(tenantSessions.tenantId, tenantId), eq(tenantSessions.id, sessionId))
+        isStealth
+          ? and(eq(tenantSessions.tenantId, tenantId), eq(tenantSessions.id, sessionId))
+          : and(eq(tenantSessions.tenantId, tenantId), eq(tenantSessions.memberId, memberId))
       ),
   ]);
 }

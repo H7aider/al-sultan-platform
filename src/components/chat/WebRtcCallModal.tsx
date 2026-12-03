@@ -54,6 +54,14 @@ export function WebRtcCallModal({
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const processedSignalIdRef = useRef<number>(0);
   const signalQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const activeCallIdRef = useRef<string | null>(null);
+  const callRef = useRef<ActiveCallSession | null>(null);
+
+  function updateCallSession(next: ActiveCallSession | null) {
+    activeCallIdRef.current = next?.callId ?? null;
+    callRef.current = next;
+    setCall(next);
+  }
 
   function cleanupCallMedia() {
     if (localStreamRef.current) {
@@ -67,6 +75,14 @@ export function WebRtcCallModal({
     remoteStreamRef.current = null;
     pendingIceRef.current = [];
   }
+
+  useEffect(() => {
+    return () => {
+      activeCallIdRef.current = null;
+      callRef.current = null;
+      cleanupCallMedia();
+    };
+  }, []);
 
   async function sendSignal(params: {
     callId: string;
@@ -88,7 +104,10 @@ export function WebRtcCallModal({
     });
   }
 
-  async function acquireMedia(mode: 'audio' | 'video'): Promise<MediaStream | null> {
+  async function acquireMedia(
+    mode: 'audio' | 'video',
+    expectedCallId: string
+  ): Promise<MediaStream | null> {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setErrorMsg('تعذر الوصول إلى الميكروفون أو الكاميرا في هذا المتصفح');
       return null;
@@ -98,18 +117,29 @@ export function WebRtcCallModal({
         audio: true,
         video: mode === 'video',
       });
+      if (activeCallIdRef.current !== expectedCallId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return null;
+      }
       localStreamRef.current = stream;
       if (localVideoRef.current && mode === 'video') {
         localVideoRef.current.srcObject = stream;
       }
       return stream;
     } catch {
+      if (activeCallIdRef.current !== expectedCallId) {
+        return null;
+      }
       if (mode === 'video') {
         try {
           const audioOnly = await navigator.mediaDevices.getUserMedia({
             audio: true,
             video: false,
           });
+          if (activeCallIdRef.current !== expectedCallId) {
+            audioOnly.getTracks().forEach((t) => t.stop());
+            return null;
+          }
           localStreamRef.current = audioOnly;
           setErrorMsg('تعذر تشغيل الكاميرا — تم المتابعة بالصوت فقط');
           return audioOnly;
@@ -162,8 +192,13 @@ export function WebRtcCallModal({
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') {
-        setCall((prev) => (prev ? { ...prev, status: 'connected' } : prev));
+      if (pc.connectionState === 'connected' && activeCallIdRef.current === callId) {
+        setCall((prev) => {
+          if (!prev || prev.callId !== callId) return prev;
+          const next = { ...prev, status: 'connected' as const };
+          callRef.current = next;
+          return next;
+        });
       }
     };
 
@@ -174,6 +209,9 @@ export function WebRtcCallModal({
   useEffect(() => {
     if (!outgoingRequest) return;
     const { target, mode } = outgoingRequest;
+    if (activeCallIdRef.current) {
+      cleanupCallMedia();
+    }
     const callId = crypto.randomUUID();
 
     void (async () => {
@@ -181,7 +219,7 @@ export function WebRtcCallModal({
       setElapsedSec(0);
       setMicMuted(false);
       setCamOff(false);
-      setCall({
+      updateCallSession({
         callId,
         peerMemberId: target.id,
         peerNickname: target.decoratedNick,
@@ -189,7 +227,11 @@ export function WebRtcCallModal({
         direction: 'outgoing',
         status: 'ringing',
       });
-      await acquireMedia(mode);
+      await acquireMedia(mode, callId);
+      if (activeCallIdRef.current !== callId) {
+        onClearOutgoing();
+        return;
+      }
       await sendSignal({
         callId,
         toMemberId: target.id,
@@ -251,9 +293,20 @@ export function WebRtcCallModal({
       signalQueueRef.current = signalQueueRef.current
         .then(async () => {
           if (sig.signalType === 'ring') {
+            if (activeCallIdRef.current && activeCallIdRef.current !== sig.callId) {
+              await sendSignal({
+                callId: sig.callId,
+                toMemberId: sig.fromMemberId,
+                callMode: mode,
+                signalType: 'reject',
+              }).catch(() => {});
+              return;
+            }
             setErrorMsg(null);
             setElapsedSec(0);
-            setCall({
+            setMicMuted(false);
+            setCamOff(false);
+            updateCallSession({
               callId: sig.callId,
               peerMemberId: sig.fromMemberId,
               peerNickname: sig.fromNickname || `عضو #${sig.fromMemberId}`,
@@ -264,15 +317,23 @@ export function WebRtcCallModal({
             return;
           }
 
+          if (!activeCallIdRef.current || sig.callId !== activeCallIdRef.current) {
+            return;
+          }
+
           if (sig.signalType === 'accept') {
-            setCall((prev) =>
-              prev && prev.callId === sig.callId
-                ? { ...prev, status: 'connecting' }
-                : prev
-            );
+            if (callRef.current?.direction !== 'outgoing') {
+              return;
+            }
+            updateCallSession({
+              ...callRef.current,
+              status: 'connecting',
+            });
             const pc = createPeerConnection(sig.callId, sig.fromMemberId, mode);
             const offer = await pc.createOffer();
+            if (activeCallIdRef.current !== sig.callId) return;
             await pc.setLocalDescription(offer);
+            if (activeCallIdRef.current !== sig.callId) return;
             await sendSignal({
               callId: sig.callId,
               toMemberId: sig.fromMemberId,
@@ -284,6 +345,13 @@ export function WebRtcCallModal({
           }
 
           if (sig.signalType === 'offer' && sig.payloadJson.sdp) {
+            const currentCall = callRef.current;
+            if (
+              !currentCall ||
+              (currentCall.direction === 'incoming' && currentCall.status === 'ringing')
+            ) {
+              return;
+            }
             const pc =
               pcRef.current ??
               createPeerConnection(sig.callId, sig.fromMemberId, mode);
@@ -292,12 +360,15 @@ export function WebRtcCallModal({
                 sig.payloadJson.sdp as RTCSessionDescriptionInit
               )
             );
+            if (activeCallIdRef.current !== sig.callId) return;
             while (pendingIceRef.current.length > 0) {
               const cand = pendingIceRef.current.shift();
               if (cand) await pc.addIceCandidate(new RTCIceCandidate(cand));
             }
             const answer = await pc.createAnswer();
+            if (activeCallIdRef.current !== sig.callId) return;
             await pc.setLocalDescription(answer);
+            if (activeCallIdRef.current !== sig.callId) return;
             await sendSignal({
               callId: sig.callId,
               toMemberId: sig.fromMemberId,
@@ -305,11 +376,12 @@ export function WebRtcCallModal({
               signalType: 'answer',
               payload: { sdp: pc.localDescription?.toJSON() },
             });
-            setCall((prev) =>
-              prev && prev.callId === sig.callId
-                ? { ...prev, status: 'connected' }
-                : prev
-            );
+            if (activeCallIdRef.current === sig.callId && callRef.current) {
+              updateCallSession({
+                ...callRef.current,
+                status: 'connected',
+              });
+            }
             return;
           }
 
@@ -321,15 +393,17 @@ export function WebRtcCallModal({
                   sig.payloadJson.sdp as RTCSessionDescriptionInit
                 )
               );
+              if (activeCallIdRef.current !== sig.callId) return;
               while (pendingIceRef.current.length > 0) {
                 const cand = pendingIceRef.current.shift();
                 if (cand) await pc.addIceCandidate(new RTCIceCandidate(cand));
               }
-              setCall((prev) =>
-                prev && prev.callId === sig.callId
-                  ? { ...prev, status: 'connected' }
-                  : prev
-              );
+              if (activeCallIdRef.current === sig.callId && callRef.current) {
+                updateCallSession({
+                  ...callRef.current,
+                  status: 'connected',
+                });
+              }
             }
             return;
           }
@@ -347,7 +421,7 @@ export function WebRtcCallModal({
 
           if (sig.signalType === 'reject' || sig.signalType === 'hangup') {
             cleanupCallMedia();
-            setCall(null);
+            updateCallSession(null);
           }
         })
         .catch(() => {
@@ -358,32 +432,38 @@ export function WebRtcCallModal({
   }, [incomingSignals]);
 
   async function handleAccept() {
-    if (!call) return;
-    setCall({ ...call, status: 'connecting' });
-    await acquireMedia(call.callMode);
-    createPeerConnection(call.callId, call.peerMemberId, call.callMode);
+    const active = callRef.current ?? call;
+    if (!active) return;
+    const callId = active.callId;
+    updateCallSession({ ...active, status: 'connecting' });
+    await acquireMedia(active.callMode, callId);
+    if (activeCallIdRef.current !== callId) {
+      return;
+    }
+    createPeerConnection(callId, active.peerMemberId, active.callMode);
     await sendSignal({
-      callId: call.callId,
-      toMemberId: call.peerMemberId,
-      callMode: call.callMode,
+      callId,
+      toMemberId: active.peerMemberId,
+      callMode: active.callMode,
       signalType: 'accept',
     });
   }
 
   async function handleRejectOrHangup() {
-    if (!call) return;
+    const active = callRef.current ?? call;
+    if (!active) return;
     const signalType =
-      call.direction === 'incoming' && call.status === 'ringing'
+      active.direction === 'incoming' && active.status === 'ringing'
         ? 'reject'
         : 'hangup';
+    cleanupCallMedia();
+    updateCallSession(null);
     await sendSignal({
-      callId: call.callId,
-      toMemberId: call.peerMemberId,
-      callMode: call.callMode,
+      callId: active.callId,
+      toMemberId: active.peerMemberId,
+      callMode: active.callMode,
       signalType,
     }).catch(() => {});
-    cleanupCallMedia();
-    setCall(null);
   }
 
   function toggleMute() {

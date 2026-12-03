@@ -14,7 +14,7 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import { db } from '../db';
+import { db, withDbRetry } from '../db';
 import {
   announcements,
   auditLogs,
@@ -92,11 +92,13 @@ export async function resolveTenantBySlug(
     return null;
   }
 
-  const [row] = await db
-    .select()
-    .from(tenants)
-    .where(eq(tenants.slug, normalized))
-    .limit(1);
+  const [row] = await withDbRetry(() =>
+    db
+      .select()
+      .from(tenants)
+      .where(eq(tenants.slug, normalized))
+      .limit(1)
+  );
 
   if (!row) {
     return null;
@@ -158,16 +160,20 @@ export function createTenantScope(tenantId: number) {
     // Tenant & Settings
     // ========================
     async getTenant() {
-      const [row] = await db.select().from(tenants).where(eq(tenants.id, tid)).limit(1);
+      const [row] = await withDbRetry(() =>
+        db.select().from(tenants).where(eq(tenants.id, tid)).limit(1)
+      );
       return row ?? null;
     },
 
     async getSettings() {
-      const [row] = await db
-        .select()
-        .from(tenantSettings)
-        .where(eq(tenantSettings.tenantId, tid))
-        .limit(1);
+      const [row] = await withDbRetry(() =>
+        db
+          .select()
+          .from(tenantSettings)
+          .where(eq(tenantSettings.tenantId, tid))
+          .limit(1)
+      );
       return row ?? null;
     },
 
@@ -187,28 +193,34 @@ export function createTenantScope(tenantId: number) {
     // Ranks
     // ========================
     async listRanks() {
-      return db
-        .select()
-        .from(tenantRanks)
-        .where(eq(tenantRanks.tenantId, tid))
-        .orderBy(desc(tenantRanks.weight));
+      return withDbRetry(() =>
+        db
+          .select()
+          .from(tenantRanks)
+          .where(eq(tenantRanks.tenantId, tid))
+          .orderBy(desc(tenantRanks.weight))
+      );
     },
 
     async getRankById(rankId: number) {
-      const [row] = await db
-        .select()
-        .from(tenantRanks)
-        .where(and(eq(tenantRanks.tenantId, tid), eq(tenantRanks.id, rankId)))
-        .limit(1);
+      const [row] = await withDbRetry(() =>
+        db
+          .select()
+          .from(tenantRanks)
+          .where(and(eq(tenantRanks.tenantId, tid), eq(tenantRanks.id, rankId)))
+          .limit(1)
+      );
       return row ?? null;
     },
 
     async getRankByKey(keyName: string) {
-      const [row] = await db
-        .select()
-        .from(tenantRanks)
-        .where(and(eq(tenantRanks.tenantId, tid), eq(tenantRanks.keyName, keyName)))
-        .limit(1);
+      const [row] = await withDbRetry(() =>
+        db
+          .select()
+          .from(tenantRanks)
+          .where(and(eq(tenantRanks.tenantId, tid), eq(tenantRanks.keyName, keyName)))
+          .limit(1)
+      );
       return row ?? null;
     },
 
@@ -295,41 +307,47 @@ export function createTenantScope(tenantId: number) {
     // Members
     // ========================
     async getMemberById(memberId: number) {
-      const [row] = await db
-        .select()
-        .from(tenantMembers)
-        .where(and(eq(tenantMembers.tenantId, tid), eq(tenantMembers.id, memberId)))
-        .limit(1);
+      const [row] = await withDbRetry(() =>
+        db
+          .select()
+          .from(tenantMembers)
+          .where(and(eq(tenantMembers.tenantId, tid), eq(tenantMembers.id, memberId)))
+          .limit(1)
+      );
       return row ?? null;
     },
 
     async getMemberByUsername(username: string) {
       const norm = username.trim().toLowerCase();
       if (!norm) return null;
-      const [row] = await db
-        .select()
-        .from(tenantMembers)
-        .where(
-          and(
-            eq(tenantMembers.tenantId, tid),
-            eq(tenantMembers.usernameNormalized, norm)
+      const [row] = await withDbRetry(() =>
+        db
+          .select()
+          .from(tenantMembers)
+          .where(
+            and(
+              eq(tenantMembers.tenantId, tid),
+              eq(tenantMembers.usernameNormalized, norm)
+            )
           )
-        )
-        .limit(1);
+          .limit(1)
+      );
       return row ?? null;
     },
 
     async getMemberByPlatformUserId(platformUserId: number) {
-      const [row] = await db
-        .select()
-        .from(tenantMembers)
-        .where(
-          and(
-            eq(tenantMembers.tenantId, tid),
-            eq(tenantMembers.platformUserId, platformUserId)
+      const [row] = await withDbRetry(() =>
+        db
+          .select()
+          .from(tenantMembers)
+          .where(
+            and(
+              eq(tenantMembers.tenantId, tid),
+              eq(tenantMembers.platformUserId, platformUserId)
+            )
           )
-        )
-        .limit(1);
+          .limit(1)
+      );
       return row ?? null;
     },
 
@@ -384,12 +402,14 @@ export function createTenantScope(tenantId: number) {
         if (s) conditions.push(s);
       }
 
-      return db
-        .select()
-        .from(tenantMembers)
-        .where(and(...conditions))
-        .orderBy(desc(tenantMembers.isFeaturedVip), desc(tenantMembers.likesCount))
-        .limit(opts?.limit ?? 200);
+      return withDbRetry(() =>
+        db
+          .select()
+          .from(tenantMembers)
+          .where(and(...conditions))
+          .orderBy(desc(tenantMembers.isFeaturedVip), desc(tenantMembers.likesCount))
+          .limit(opts?.limit ?? 200)
+      );
     },
 
     async createMember(input: {
@@ -522,18 +542,20 @@ export function createTenantScope(tenantId: number) {
 
     async getActiveSession(sessionId: string) {
       const now = new Date();
-      const [row] = await db
-        .select()
-        .from(tenantSessions)
-        .where(
-          and(
-            eq(tenantSessions.tenantId, tid),
-            eq(tenantSessions.id, sessionId),
-            eq(tenantSessions.isRevoked, false),
-            gt(tenantSessions.expiresAt, now)
+      const [row] = await withDbRetry(() =>
+        db
+          .select()
+          .from(tenantSessions)
+          .where(
+            and(
+              eq(tenantSessions.tenantId, tid),
+              eq(tenantSessions.id, sessionId),
+              eq(tenantSessions.isRevoked, false),
+              gt(tenantSessions.expiresAt, now)
+            )
           )
-        )
-        .limit(1);
+          .limit(1)
+      );
       return row ?? null;
     },
 
@@ -553,6 +575,27 @@ export function createTenantScope(tenantId: number) {
           and(eq(tenantSessions.tenantId, tid), eq(tenantSessions.memberId, memberId))
         );
       return res.affectedRows;
+    },
+
+    async hasActiveMemberSessions(
+      memberId: number
+    ): Promise<{ anyActive: boolean; anyStealth: boolean }> {
+      const now = new Date();
+      const rows = await db
+        .select({ isStealth: tenantSessions.isStealth })
+        .from(tenantSessions)
+        .where(
+          and(
+            eq(tenantSessions.tenantId, tid),
+            eq(tenantSessions.memberId, memberId),
+            eq(tenantSessions.isRevoked, false),
+            gt(tenantSessions.expiresAt, now)
+          )
+        );
+      return {
+        anyActive: rows.length > 0,
+        anyStealth: rows.some((r) => Boolean(r.isStealth)),
+      };
     },
 
     async revealAliases(query: {
@@ -762,19 +805,23 @@ export function createTenantScope(tenantId: number) {
     // Rooms & Mics
     // ========================
     async listRooms() {
-      return db
-        .select()
-        .from(rooms)
-        .where(eq(rooms.tenantId, tid))
-        .orderBy(desc(rooms.isDefault), asc(rooms.id));
+      return withDbRetry(() =>
+        db
+          .select()
+          .from(rooms)
+          .where(eq(rooms.tenantId, tid))
+          .orderBy(desc(rooms.isDefault), asc(rooms.id))
+      );
     },
 
     async getRoomById(roomId: number) {
-      const [row] = await db
-        .select()
-        .from(rooms)
-        .where(and(eq(rooms.tenantId, tid), eq(rooms.id, roomId)))
-        .limit(1);
+      const [row] = await withDbRetry(() =>
+        db
+          .select()
+          .from(rooms)
+          .where(and(eq(rooms.tenantId, tid), eq(rooms.id, roomId)))
+          .limit(1)
+      );
       return row ?? null;
     },
 
@@ -931,35 +978,58 @@ export function createTenantScope(tenantId: number) {
     // ========================
     // Messages & PM
     // ========================
+    async getMessageById(messageId: number, roomId?: number) {
+      const conds: SQL[] = [
+        eq(messages.tenantId, tid),
+        eq(messages.id, messageId),
+        eq(messages.isDeleted, false),
+      ];
+      if (roomId !== undefined) {
+        conds.push(eq(messages.roomId, roomId));
+      }
+      const [row] = await withDbRetry(() =>
+        db
+          .select()
+          .from(messages)
+          .where(and(...conds))
+          .limit(1)
+      );
+      return row ?? null;
+    },
+
     async listMessagesAfter(roomId: number, afterId = 0, limit = 50) {
       if (afterId <= 0) {
-        const rows = await db
+        const rows = await withDbRetry(() =>
+          db
+            .select()
+            .from(messages)
+            .where(
+              and(
+                eq(messages.tenantId, tid),
+                eq(messages.roomId, roomId),
+                eq(messages.isDeleted, false)
+              )
+            )
+            .orderBy(desc(messages.id))
+            .limit(limit)
+        );
+        return rows.reverse();
+      }
+      return withDbRetry(() =>
+        db
           .select()
           .from(messages)
           .where(
             and(
               eq(messages.tenantId, tid),
               eq(messages.roomId, roomId),
-              eq(messages.isDeleted, false)
+              eq(messages.isDeleted, false),
+              gt(messages.id, afterId)
             )
           )
-          .orderBy(desc(messages.id))
-          .limit(limit);
-        return rows.reverse();
-      }
-      return db
-        .select()
-        .from(messages)
-        .where(
-          and(
-            eq(messages.tenantId, tid),
-            eq(messages.roomId, roomId),
-            eq(messages.isDeleted, false),
-            gt(messages.id, afterId)
-          )
-        )
-        .orderBy(asc(messages.id))
-        .limit(limit);
+          .orderBy(asc(messages.id))
+          .limit(limit)
+      );
     },
 
     async insertMessage(input: {
@@ -1104,11 +1174,13 @@ export function createTenantScope(tenantId: number) {
     async listWordFilters(onlyActive = true) {
       const conds: SQL[] = [eq(wordFilters.tenantId, tid)];
       if (onlyActive) conds.push(eq(wordFilters.isActive, true));
-      return db
-        .select()
-        .from(wordFilters)
-        .where(and(...conds))
-        .orderBy(asc(wordFilters.id));
+      return withDbRetry(() =>
+        db
+          .select()
+          .from(wordFilters)
+          .where(and(...conds))
+          .orderBy(asc(wordFilters.id))
+      );
     },
 
     async upsertWordFilter(input: {

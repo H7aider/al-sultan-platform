@@ -66,7 +66,7 @@ async function handleSaveTheme(
 ) {
   try {
     const { slug } = await context.params;
-    const ctx = await requireTenantAdminAuth(req, slug);
+    const ctx = await requireTenantAdminAuth(req, slug, { ownerOnly: true });
     const [tenantRow, current] = await Promise.all([
       ctx.scope.getTenant(),
       ctx.scope.getSettings(),

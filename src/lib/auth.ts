@@ -418,7 +418,7 @@ export async function requireTenantAuth(
     roleKey,
     rankWeight,
     permissionsMask,
-    isStealth: session.isStealth || member.isStealth,
+    isStealth: Boolean(member.isStealth),
     isGuest: member.isGuest,
     isMutedUntil: member.isMutedUntil,
     isPlatformOverride: payload.isPlatformOverride,

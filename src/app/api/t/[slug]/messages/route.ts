@@ -324,6 +324,25 @@ export async function POST(
         : null
     );
 
+    let verifiedReplyToId: number | null = null;
+    if (body.replyToMessageId !== undefined && body.replyToMessageId !== null) {
+      const candidateReplyId = Number(body.replyToMessageId);
+      if (!Number.isSafeInteger(candidateReplyId) || candidateReplyId <= 0) {
+        return NextResponse.json(
+          { error: 'معرف الرسالة المقتبسة غير صالح', code: 'INVALID_REPLY_TARGET' },
+          { status: 400 }
+        );
+      }
+      const parentMsg = await scope.getMessageById(candidateReplyId, roomId);
+      if (!parentMsg) {
+        return NextResponse.json(
+          { error: 'الرسالة المراد الرد عليها غير موجودة في هذه الغرفة', code: 'REPLY_TARGET_NOT_FOUND' },
+          { status: 404 }
+        );
+      }
+      verifiedReplyToId = parentMsg.id;
+    }
+
     const mentionsJson = Array.isArray(body.mentions)
       ? body.mentions.filter((m): m is string => typeof m === 'string').slice(0, 10)
       : null;
@@ -338,10 +357,7 @@ export async function POST(
       kind,
       content: finalContent || (kind === 'image' ? '📷 صورة' : ''),
       mediaId: verifiedMediaId,
-      replyToMessageId:
-        typeof body.replyToMessageId === 'number' && body.replyToMessageId > 0
-          ? body.replyToMessageId
-          : null,
+      replyToMessageId: verifiedReplyToId,
       mentionsJson,
     });
 

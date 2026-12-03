@@ -88,6 +88,9 @@ export async function PATCH(
     if (targetPlatformRole === 'super_admin' && ctx.platformRole !== 'super_admin') {
       throw new AdminValidationError(403, 'PROTECTED_SUPER_ADMIN', 'لا يمكن تعديل حساب المدير الأعلى');
     }
+    if (targetPlatformRole === 'support' && ctx.platformRole !== 'super_admin') {
+      throw new AdminValidationError(403, 'PROTECTED_SUPPORT', 'لا يمكن تعديل رتبة دعم فني المنصة');
+    }
     if (target.platformUserId === ctx.tenant.ownerUserId && ctx.platformRole !== 'super_admin') {
       throw new AdminValidationError(403, 'PROTECTED_OWNER', 'لا يمكن تخفيض أو تعديل رتبة صاحب الشات');
     }
@@ -96,8 +99,18 @@ export async function PATCH(
     }
 
     const currentRank = target.rankId ? await ctx.scope.getRankById(target.rankId) : null;
+    const rankExpired =
+      target.rankExpiresAt !== null && target.rankExpiresAt <= new Date();
+    const targetCurrentWeight =
+      targetPlatformRole === 'super_admin'
+        ? 999
+        : targetPlatformRole === 'support'
+          ? 900
+          : currentRank && !rankExpired
+            ? currentRank.weight
+            : (target.isGuest ? 0 : 10);
     const isFullOwnerOrSuper = ctx.platformRole === 'super_admin' || ctx.rankWeight >= 100;
-    if (!isFullOwnerOrSuper && (currentRank?.weight ?? 10) >= ctx.rankWeight) {
+    if (!isFullOwnerOrSuper && targetCurrentWeight >= ctx.rankWeight) {
       throw new AdminValidationError(403, 'RANK_HIERARCHY_DENIED', 'لا يمكنك تعديل رتبة مراقب يساويك أو يفوقك بالدرجة');
     }
 

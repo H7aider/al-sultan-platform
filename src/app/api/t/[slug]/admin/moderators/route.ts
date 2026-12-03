@@ -208,6 +208,9 @@ export async function POST(
     if (targetPlatformRole === 'super_admin' && ctx.platformRole !== 'super_admin') {
       throw new AdminValidationError(403, 'PROTECTED_SUPER_ADMIN', 'لا يمكن تعديل حساب المدير الأعلى');
     }
+    if (targetPlatformRole === 'support' && ctx.platformRole !== 'super_admin') {
+      throw new AdminValidationError(403, 'PROTECTED_SUPPORT', 'لا يمكن تعديل رتبة دعم فني المنصة');
+    }
     const targetIsTenantOwner = target.platformUserId === ctx.tenant.ownerUserId;
     if (targetIsTenantOwner && ctx.platformRole !== 'super_admin') {
       throw new AdminValidationError(403, 'PROTECTED_OWNER', 'لا يمكن تغيير رتبة صاحب الشات');
@@ -219,10 +222,16 @@ export async function POST(
     const isFullOwnerOrSuper = ctx.platformRole === 'super_admin' || ctx.rankWeight >= 100;
     if (!isFullOwnerOrSuper) {
       const currentRank = target.rankId ? await ctx.scope.getRankById(target.rankId) : null;
+      const rankExpired =
+        target.rankExpiresAt !== null && target.rankExpiresAt <= new Date();
       const targetCurrentWeight =
         targetPlatformRole === 'super_admin'
           ? 999
-          : (currentRank?.weight ?? (target.isGuest ? 0 : 10));
+          : targetPlatformRole === 'support'
+            ? 900
+            : currentRank && !rankExpired
+              ? currentRank.weight
+              : (target.isGuest ? 0 : 10);
 
       const actorPermObj = {
         memberId: ctx.actorMemberId ?? undefined,
@@ -233,7 +242,8 @@ export async function POST(
       const targetPermObj = {
         memberId: target.id,
         rankWeight: targetCurrentWeight,
-        permissionsMask: currentRank ? parsePermissionsMask(currentRank.permissionsMask) : 0n,
+        permissionsMask:
+          currentRank && !rankExpired ? parsePermissionsMask(currentRank.permissionsMask) : 0n,
         platformRole: targetPlatformRole,
       };
 

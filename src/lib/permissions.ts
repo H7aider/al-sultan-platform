@@ -218,7 +218,7 @@ export function canActOnTarget(
     return true;
   }
 
-  if (targetIsSuperAdmin) {
+  if (targetIsSuperAdmin || target.platformRole === 'support') {
     return false;
   }
 

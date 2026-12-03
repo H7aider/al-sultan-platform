@@ -23,14 +23,22 @@ export async function POST(
     const prevRoomId = member?.currentRoomId ?? null;
 
     await scope.revokeSession(authCtx.sessionId);
-    await releaseMemberMics(tenant.id, authCtx.memberId);
-    await scope.updateMember(authCtx.memberId, {
-      currentRoomId: null,
-      isStealth: false,
-    });
+    const remaining = await scope.hasActiveMemberSessions(authCtx.memberId);
 
-    if (prevRoomId) {
-      await deleteTempRoomIfEmpty(scope, prevRoomId);
+    if (!remaining.anyActive) {
+      await releaseMemberMics(tenant.id, authCtx.memberId);
+      await scope.updateMember(authCtx.memberId, {
+        currentRoomId: null,
+        isStealth: false,
+      });
+
+      if (prevRoomId) {
+        await deleteTempRoomIfEmpty(scope, prevRoomId);
+      }
+    } else {
+      await scope.updateMember(authCtx.memberId, {
+        isStealth: remaining.anyStealth,
+      });
     }
 
     const res = NextResponse.json({ ok: true });

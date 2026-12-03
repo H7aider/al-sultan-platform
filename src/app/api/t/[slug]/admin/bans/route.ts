@@ -1,6 +1,7 @@
 import { and, desc, eq, gt, isNull, or, type SQL } from 'drizzle-orm';
 import { db } from '@/db';
 import { bans } from '@/db/schema';
+import { buildFutureDateFromDuration, parseBoundedDuration } from '@/lib/duration';
 import { canActOnTarget, parsePermissionsMask } from '@/lib/permissions';
 import {
   requireTenantAdminAuth,
@@ -125,12 +126,24 @@ export async function POST(
       if (targetPlatformRole === 'super_admin') {
         throw new AdminValidationError(403, 'PROTECTED_SUPER_ADMIN', 'لا يمكن حظر المدير الأعلى للمنصة');
       }
+      if (targetPlatformRole === 'support' && ctx.platformRole !== 'super_admin') {
+        throw new AdminValidationError(403, 'PROTECTED_SUPPORT', 'لا يمكن حظر حساب دعم فني المنصة');
+      }
       if (target.platformUserId === ctx.tenant.ownerUserId && ctx.platformRole !== 'super_admin') {
         throw new AdminValidationError(403, 'PROTECTED_OWNER', 'لا يمكن حظر صاحب الشات');
       }
 
       const targetRank = target.rankId ? await ctx.scope.getRankById(target.rankId) : null;
-      const targetWeight = targetRank?.weight ?? (target.isGuest ? 0 : 10);
+      const rankExpired =
+        target.rankExpiresAt !== null && target.rankExpiresAt <= new Date();
+      const targetWeight =
+        targetPlatformRole === 'support'
+          ? 900
+          : targetRank && !rankExpired
+            ? targetRank.weight
+            : target.isGuest
+              ? 0
+              : 10;
       const actorPerm = {
         memberId: ctx.actorMemberId ?? undefined,
         rankWeight: ctx.rankWeight,
@@ -140,7 +153,8 @@ export async function POST(
       const targetPerm = {
         memberId: target.id,
         rankWeight: targetWeight,
-        permissionsMask: targetRank ? parsePermissionsMask(targetRank.permissionsMask) : 0n,
+        permissionsMask:
+          targetRank && !rankExpired ? parsePermissionsMask(targetRank.permissionsMask) : 0n,
         platformRole: targetPlatformRole,
       };
       if (!canActOnTarget(actorPerm, targetPerm)) {
@@ -167,12 +181,30 @@ export async function POST(
     }
 
     let expiresAt: Date | null = null;
-    if (body.durationHours !== undefined && body.durationHours !== null && body.durationHours !== '') {
-      const hrs = Number(body.durationHours);
-      if (!Number.isFinite(hrs) || hrs <= 0 || hrs > 87600) {
-        throw new AdminValidationError(400, 'INVALID_DURATION', 'مدة الحظر بالساعات غير صالحة');
+    if (body.durationMinutes !== undefined) {
+      const parsedMins = parseBoundedDuration(body.durationMinutes, {
+        min: 1,
+        max: 525600,
+        allowNull: true,
+        defaultValue: null,
+        labelAr: 'مدة الحظر بالدقائق',
+      });
+      if (!parsedMins.ok) {
+        throw new AdminValidationError(400, parsedMins.code, parsedMins.error);
       }
-      expiresAt = new Date(Date.now() + hrs * 3_600_000);
+      expiresAt = buildFutureDateFromDuration(parsedMins.value, 60_000);
+    } else if (body.durationHours !== undefined) {
+      const parsedHrs = parseBoundedDuration(body.durationHours, {
+        min: 1,
+        max: 87600,
+        allowNull: true,
+        defaultValue: null,
+        labelAr: 'مدة الحظر بالساعات',
+      });
+      if (!parsedHrs.ok) {
+        throw new AdminValidationError(400, parsedHrs.code, parsedHrs.error);
+      }
+      expiresAt = buildFutureDateFromDuration(parsedHrs.value, 3_600_000);
     }
 
     const reason =

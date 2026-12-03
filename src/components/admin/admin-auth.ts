@@ -143,7 +143,7 @@ async function evaluatePlatformFallback(
 export async function requireTenantAdminAuth(
   req: Request,
   slug: string,
-  opts?: { requiredPermission?: PermissionKey }
+  opts?: { requiredPermission?: PermissionKey; ownerOnly?: boolean }
 ): Promise<AdminAuthContext> {
   const tenant = await requireActiveTenantBySlug(slug);
   const cookiesMap = parseCookieHeader(req.headers.get('cookie'));
@@ -209,6 +209,18 @@ export async function requireTenantAdminAuth(
     }
   } else {
     adminCtx = await evaluatePlatformFallback(req, tenant);
+  }
+
+  if (opts?.ownerOnly) {
+    const isOwnerLevel =
+      adminCtx.platformRole === 'super_admin' || adminCtx.rankWeight >= 100;
+    if (!isOwnerLevel) {
+      throw new AuthError(
+        403,
+        'FORBIDDEN_ROLE',
+        'هذا الإجراء متاح لصاحب الشات أو المدير الأعلى فقط'
+      );
+    }
   }
 
   if (opts?.requiredPermission) {

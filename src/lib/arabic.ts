@@ -36,13 +36,13 @@ export interface NormalizeOptions {
 }
 
 const ZERO_WIDTH_RE =
-  /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+  /[\u00AD\u0300-\u036F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFE00-\uFE0F\uFEFF]/g;
 const DIACRITICS_TATWEEL_RE = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g;
-const ARABIC_LETTER_RE = /[\u0621-\u064A\u066E-\u06D3\u06EE-\u06FF]/;
+const ARABIC_LETTER_RE = /[\u0621-\u064A\u066E-\u06D3\u06D5\u06EE-\u06FF]/;
 const DIGIT_RE = /[0-9\u0660-\u0669\u06F0-\u06F9]/;
 const PICTOGRAPH_RE =
   /[\p{Extended_Pictographic}\uFE00-\uFE0F\u20E3\u{1F1E6}-\u{1F1FF}]/u;
-const SEPARATOR_IN_WORD_RE = /[.,:;?؟"'`•·—–…_\-*+~،؛|/\\!@#$%^&()[\]{}]+/g;
+const SEPARATOR_IN_WORD_RE = /[.,:;?؟"'`•·—–…_\-*+~،؛|/\\!@#$%^&()[\]{}<>=«»]+/g;
 const MAX_REGEX_PATTERN_LENGTH = 200;
 const MAX_REGEX_INPUT_LENGTH = 8000;
 const MAX_RE2_PROGRAM_SIZE = 500;
@@ -62,13 +62,22 @@ function mapArabicChar(ch: string, normalizeTaaMarbuta: boolean): string {
       return 'ا';
     case 'ة':
       return normalizeTaaMarbuta ? 'ه' : 'ة';
+    case '\u06BE': // ھ Heh Doachashmee
+    case '\u06C0': // ۀ Heh with Yeh above
+    case '\u06C1': // ہ Heh Goal
+    case '\u06D5': // ە Ae
+      return 'ه';
     case 'ى':
     case 'ی':
     case 'ئ':
+    case '\u06D0': // ې Pashto Yeh
+    case '\u06D2': // ے Yeh Barree
       return 'ي';
     case 'ؤ':
       return 'و';
     case 'ک':
+    case '\u06AA': // ڪ Swash Kaf
+    case '\u06AB': // ګ Kaf with ring
       return 'ك';
     default:
       return ch >= 'A' && ch <= 'Z' ? ch.toLowerCase() : ch;
@@ -102,7 +111,7 @@ export function normalizeArabicText(
   }
 
   if (collapseRepeatedChars) {
-    out = out.replace(/(.)\1{2,}/gu, '$1');
+    out = out.replace(/(.)\1+/gu, '$1');
   }
 
   if (!preserveWhitespace) {
@@ -441,7 +450,7 @@ function buildDeobfuscatedView(base: NormalizedMappedView): NormalizedMappedView
       j += String.fromCodePoint(nextCp).length;
     }
     const runCodePoints = (j - i) / charLen;
-    if (runCodePoints >= 3 && ch !== ' ') {
+    if (runCodePoints >= 2 && ch !== ' ') {
       finalText += ch;
       for (let u = 0; u < charLen; u++) {
         finalStarts.push(step2Starts[i]);
@@ -648,6 +657,26 @@ export function matchWordFilters(
             const s = standardView.origStarts[matchIdx];
             const e = standardView.origEnds[matchIdx + matchText.length - 1];
             if (s !== undefined && e !== undefined) {
+              matchedRangesForRule.push({ start: s, end: e });
+            }
+          }
+        }
+
+        if (!ruleMatched && ARABIC_LETTER_RE.test(rule.pattern)) {
+          const cappedDeobfuscated = sliceSafeUtf16(
+            deobfuscatedView.text,
+            MAX_REGEX_INPUT_LENGTH
+          );
+          for (const m of compiledRe.matchAll(cappedDeobfuscated)) {
+            const matchText = m[0];
+            const matchIdx = m.index;
+            if (!matchText || matchText.length === 0 || matchIdx === undefined) {
+              continue;
+            }
+            const s = deobfuscatedView.origStarts[matchIdx];
+            const e = deobfuscatedView.origEnds[matchIdx + matchText.length - 1];
+            if (s !== undefined && e !== undefined && e > s) {
+              ruleMatched = true;
               matchedRangesForRule.push({ start: s, end: e });
             }
           }

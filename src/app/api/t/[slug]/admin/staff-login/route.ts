@@ -41,7 +41,7 @@ async function handleSaveStaffLogin(
 ) {
   try {
     const { slug } = await context.params;
-    const ctx = await requireTenantAdminAuth(req, slug);
+    const ctx = await requireTenantAdminAuth(req, slug, { ownerOnly: true });
     const current = await ctx.scope.getSettings();
     const body = await parseJsonBody<Record<string, unknown>>(req);
 

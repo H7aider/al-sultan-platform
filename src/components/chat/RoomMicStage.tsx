@@ -50,12 +50,19 @@ export function RoomMicStage({
 
   const localStreamRef = useRef<MediaStream | null>(null);
   const peersRef = useRef<Map<number, RTCPeerConnection>>(new Map());
+  const peerCallIdsRef = useRef<Map<number, string>>(new Map());
   const pendingIceRef = useRef<Map<number, RTCIceCandidateInit[]>>(new Map());
   const audioCtxRef = useRef<AudioContext | null>(null);
   const speakingIntervalRef = useRef<number | null>(null);
   const lastProcessedSignalIdRef = useRef<number>(0);
+  const micSignalQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const myHeldMicRef = useRef<boolean>(false);
 
   const myHeldMic = mics.find((m) => m.holderMemberId === viewer.memberId) ?? null;
+
+  useEffect(() => {
+    myHeldMicRef.current = Boolean(myHeldMic);
+  }, [myHeldMic]);
 
   const viewerActor = {
     memberId: viewer.memberId,
@@ -93,6 +100,7 @@ export function RoomMicStage({
     }
     peersRef.current.forEach((pc) => pc.close());
     peersRef.current.clear();
+    peerCallIdsRef.current.clear();
     pendingIceRef.current.clear();
     setRemoteStreams({});
   }
@@ -125,13 +133,21 @@ export function RoomMicStage({
         sig.id
       );
 
-      void (async () => {
-        try {
+      micSignalQueueRef.current = micSignalQueueRef.current
+        .then(async () => {
+          if (!room?.voiceEnabled) return;
+          if (sig.roomId !== null && sig.roomId !== undefined && sig.roomId !== room.id) {
+            return;
+          }
+
           if (sig.signalType === 'offer' && sig.payloadJson.sdp) {
             const existingPc = peersRef.current.get(sig.fromMemberId);
             if (existingPc) {
               existingPc.close();
             }
+            pendingIceRef.current.delete(sig.fromMemberId);
+            peerCallIdsRef.current.set(sig.fromMemberId, sig.callId);
+
             const pc = new RTCPeerConnection(RTC_CONFIG);
             peersRef.current.set(sig.fromMemberId, pc);
             if (localStreamRef.current) {
@@ -146,13 +162,13 @@ export function RoomMicStage({
               }
             };
             pc.onicecandidate = (ev) => {
-              if (ev.candidate) {
+              if (ev.candidate && peerCallIdsRef.current.get(sig.fromMemberId) === sig.callId) {
                 void fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/signal`, {
                   method: 'POST',
                   headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
                   body: JSON.stringify({
                     callId: sig.callId,
-                    roomId: room?.id ?? null,
+                    roomId: room.id,
                     toMemberId: sig.fromMemberId,
                     callMode: 'mic',
                     signalType: 'ice',
@@ -167,15 +183,23 @@ export function RoomMicStage({
                 sig.payloadJson.sdp as RTCSessionDescriptionInit
               )
             );
+            if (peerCallIdsRef.current.get(sig.fromMemberId) !== sig.callId) {
+              pc.close();
+              return;
+            }
             await flushPendingIce(sig.fromMemberId, pc);
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
+            if (peerCallIdsRef.current.get(sig.fromMemberId) !== sig.callId) {
+              pc.close();
+              return;
+            }
             await fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/signal`, {
               method: 'POST',
               headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
               body: JSON.stringify({
                 callId: sig.callId,
-                roomId: room?.id ?? null,
+                roomId: room.id,
                 toMemberId: sig.fromMemberId,
                 callMode: 'mic',
                 signalType: 'answer',
@@ -183,6 +207,9 @@ export function RoomMicStage({
               }),
             });
           } else if (sig.signalType === 'answer' && sig.payloadJson.sdp) {
+            if (!myHeldMicRef.current) return;
+            const activeCallId = peerCallIdsRef.current.get(sig.fromMemberId);
+            if (!activeCallId || activeCallId !== sig.callId) return;
             const pc = peersRef.current.get(sig.fromMemberId);
             if (pc && !pc.currentRemoteDescription) {
               await pc.setRemoteDescription(
@@ -193,16 +220,21 @@ export function RoomMicStage({
               await flushPendingIce(sig.fromMemberId, pc);
             }
           } else if (sig.signalType === 'ice' && sig.payloadJson.candidate) {
+            const activeCallId = peerCallIdsRef.current.get(sig.fromMemberId);
+            if (activeCallId && activeCallId !== sig.callId) return;
             const cand = sig.payloadJson.candidate as RTCIceCandidateInit;
             const pc = peersRef.current.get(sig.fromMemberId);
             if (pc && pc.remoteDescription) {
               await pc.addIceCandidate(new RTCIceCandidate(cand));
-            } else {
+            } else if (pc || activeCallId === sig.callId) {
               const queue = pendingIceRef.current.get(sig.fromMemberId) ?? [];
               queue.push(cand);
               pendingIceRef.current.set(sig.fromMemberId, queue);
             }
           } else if (sig.signalType === 'hangup') {
+            const activeCallId = peerCallIdsRef.current.get(sig.fromMemberId);
+            if (activeCallId && activeCallId !== sig.callId) return;
+            peerCallIdsRef.current.delete(sig.fromMemberId);
             pendingIceRef.current.delete(sig.fromMemberId);
             const pc = peersRef.current.get(sig.fromMemberId);
             if (pc) {
@@ -215,12 +247,12 @@ export function RoomMicStage({
               return next;
             });
           }
-        } catch {
+        })
+        .catch(() => {
           // ignore transient WebRTC mic signaling error
-        }
-      })();
+        });
     }
-  }, [incomingMicSignals, room?.id, slug]);
+  }, [incomingMicSignals, room?.id, room?.voiceEnabled, slug]);
 
   async function postMicAction(payload: Record<string, unknown>) {
     const res = await fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/mic`, {
@@ -254,6 +286,7 @@ export function RoomMicStage({
         slotIndex,
       });
       if (!ok) return;
+      myHeldMicRef.current = true;
 
       if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
         try {
@@ -286,6 +319,8 @@ export function RoomMicStage({
             if (existingPc) {
               existingPc.close();
             }
+            const callId = crypto.randomUUID();
+            peerCallIdsRef.current.set(targetId, callId);
             const pc = new RTCPeerConnection(RTC_CONFIG);
             peersRef.current.set(targetId, pc);
             stream.getTracks().forEach((t) => pc.addTrack(t, stream));
@@ -294,9 +329,8 @@ export function RoomMicStage({
                 setRemoteStreams((prev) => ({ ...prev, [targetId]: ev.streams[0] }));
               }
             };
-            const callId = crypto.randomUUID();
             pc.onicecandidate = (ev) => {
-              if (ev.candidate) {
+              if (ev.candidate && peerCallIdsRef.current.get(targetId) === callId) {
                 void fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/signal`, {
                   method: 'POST',
                   headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
@@ -372,13 +406,16 @@ export function RoomMicStage({
   async function handleLeaveMic(slotIndex: number) {
     if (!room) return;
     setBusySlot(slotIndex);
+    myHeldMicRef.current = false;
     try {
       const peerIds = Array.from(peersRef.current.keys());
       for (const peerId of peerIds) {
+        const callId = peerCallIdsRef.current.get(peerId) ?? crypto.randomUUID();
         void fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/signal`, {
           method: 'POST',
           headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
           body: JSON.stringify({
+            callId,
             roomId: room.id,
             toMemberId: peerId,
             callMode: 'mic',

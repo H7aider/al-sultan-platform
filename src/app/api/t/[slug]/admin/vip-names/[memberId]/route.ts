@@ -56,6 +56,9 @@ export async function PATCH(
     if (targetPlatformRole === 'super_admin' && ctx.platformRole !== 'super_admin') {
       throw new AdminValidationError(403, 'PROTECTED_SUPER_ADMIN', 'لا يمكن تعديل مظهر المدير الأعلى');
     }
+    if (targetPlatformRole === 'support' && ctx.platformRole !== 'super_admin') {
+      throw new AdminValidationError(403, 'PROTECTED_SUPPORT', 'لا يمكن تعديل مظهر حساب دعم فني المنصة');
+    }
 
     const ranks = await ctx.scope.listRanks();
     const rankMap = new Map<number, AdminRankItem>(
@@ -68,12 +71,16 @@ export async function PATCH(
       if (targetIsTenantOwner) {
         throw new AdminValidationError(403, 'PROTECTED_OWNER', 'لا يمكن تعديل مظهر صاحب الشات');
       }
+      const rankExpired =
+        target.rankExpiresAt !== null && target.rankExpiresAt <= new Date();
       const targetWeight =
         targetPlatformRole === 'super_admin'
           ? 999
-          : target.rankId
-            ? (rankMap.get(target.rankId)?.weight ?? (target.isGuest ? 0 : 10))
-            : (target.isGuest ? 0 : 10);
+          : targetPlatformRole === 'support'
+            ? 900
+            : target.rankId && !rankExpired
+              ? (rankMap.get(target.rankId)?.weight ?? (target.isGuest ? 0 : 10))
+              : (target.isGuest ? 0 : 10);
       const actorPermObj = {
         memberId: ctx.actorMemberId ?? undefined,
         rankWeight: ctx.rankWeight,
@@ -83,9 +90,10 @@ export async function PATCH(
       const targetPermObj = {
         memberId: target.id,
         rankWeight: targetWeight,
-        permissionsMask: target.rankId
-          ? parsePermissionsMask(rankMap.get(target.rankId)?.permissionsMask ?? '0')
-          : 0n,
+        permissionsMask:
+          target.rankId && !rankExpired
+            ? parsePermissionsMask(rankMap.get(target.rankId)?.permissionsMask ?? '0')
+            : 0n,
         platformRole: targetPlatformRole,
       };
       if (!canActOnTarget(actorPermObj, targetPermObj)) {

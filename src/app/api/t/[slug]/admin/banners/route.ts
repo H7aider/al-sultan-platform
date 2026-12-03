@@ -69,7 +69,7 @@ export async function POST(
 ) {
   try {
     const { slug } = await context.params;
-    const ctx = await requireTenantAdminAuth(req, slug);
+    const ctx = await requireTenantAdminAuth(req, slug, { ownerOnly: true });
     const body = await parseJsonBody<Record<string, unknown>>(req);
 
     const title = typeof body.title === 'string' ? stripHtmlTags(body.title) : '';
