@@ -2,8 +2,10 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Maximize2,
   Mic,
   MicOff,
+  Minimize2,
   Phone,
   PhoneOff,
   Video,
@@ -52,6 +54,7 @@ export function WebRtcCallModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
   const [audioUnlockNeeded, setAudioUnlockNeeded] = useState(false);
+  const [minimized, setMinimized] = useState(true);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -343,6 +346,9 @@ export function WebRtcCallModal({
       setCamOff(false);
       setReconnecting(false);
       setAudioUnlockNeeded(false);
+      // Voice calls start compact/floating immediately so user can browse chat & switch rooms;
+      // video calls start expanded (still non-blocking) with 1-tap PiP minimize.
+      setMinimized(mode === 'audio');
       updateCallSession({
         callId,
         peerMemberId: target.id,
@@ -403,7 +409,7 @@ export function WebRtcCallModal({
       remoteAudioRef.current.srcObject = remoteStreamRef.current;
       tryPlayRemoteMedia();
     }
-  }, [call?.callMode, call?.status]);
+  }, [call?.callMode, call?.status, minimized]);
 
   // Process incoming 1-on-1 WebRTC signals
   useEffect(() => {
@@ -434,6 +440,7 @@ export function WebRtcCallModal({
             setCamOff(false);
             setReconnecting(false);
             setAudioUnlockNeeded(false);
+            setMinimized(mode === 'audio');
             updateCallSession({
               callId: sig.callId,
               peerMemberId: sig.fromMemberId,
@@ -633,129 +640,303 @@ export function WebRtcCallModal({
   const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
   const ss = String(elapsedSec % 60).padStart(2, '0');
 
+  const statusLabel = reconnecting
+    ? 'جاري إعادة ربط الصوت...'
+    : call.status === 'ringing'
+      ? call.direction === 'incoming'
+        ? 'مكالمة واردة...'
+        : 'جاري الرنين...'
+      : call.status === 'connecting'
+        ? 'جاري الاتصال...'
+        : `${mm}:${ss}`;
+
+  const isIncomingRinging =
+    call.direction === 'incoming' && call.status === 'ringing';
+
   return (
     <div
-      data-testid="webrtc-call-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+      className={`fixed top-[60px] z-[78] pointer-events-none flex px-2.5 ${
+        minimized && call.callMode === 'video'
+          ? 'left-0 justify-start'
+          : 'inset-x-0 justify-center'
+      }`}
     >
-      <div className="w-full max-w-md rounded-3xl border border-white/15 bg-slate-900 p-6 text-center shadow-2xl">
-        <p className="text-xs font-semibold text-amber-300 mb-1">
-          {call.callMode === 'video' ? 'مكالمة فيديو' : 'اتصال صوتي'}
-        </p>
-        <h3 className="text-lg font-extrabold text-white">{call.peerNickname}</h3>
-        <p className="mt-1 text-xs text-slate-400">
-          {reconnecting
-            ? 'جاري إعادة ربط الصوت تلقائياً...'
-            : call.status === 'ringing'
-              ? call.direction === 'incoming'
-                ? 'مكالمة واردة...'
-                : 'جاري الرنين...'
-              : call.status === 'connecting'
-                ? 'جاري الاتصال...'
-                : `${mm}:${ss}`}
-        </p>
+      {/* Audio element stays permanently mounted across minimize/expand so sound never cuts! */}
+      <audio ref={remoteAudioRef} autoPlay playsInline className="sr-only" />
 
-        {audioUnlockNeeded && (
-          <button
-            type="button"
-            onClick={() => {
-              unlockSharedAudioContext();
-              setAudioUnlockNeeded(false);
-              tryPlayRemoteMedia();
-            }}
-            className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 animate-pulse"
-          >
-            <Volume2 className="h-4 w-4" />
-            <span>اضغط لتفعيل الصوت</span>
-          </button>
-        )}
+      {minimized ? (
+        /* Compact Non-Blocking Floating Bar (Voice) / Mini PiP Card (Video) */
+        <div
+          data-testid="webrtc-call-modal"
+          className={`pointer-events-auto rounded-2xl border shadow-2xl overflow-hidden ${
+            call.status === 'connected'
+              ? 'border-emerald-400/50 bg-slate-900/95'
+              : 'border-amber-400/50 bg-slate-900/95'
+          } ${call.callMode === 'video' ? 'w-64 sm:w-72' : 'w-full max-w-md'}`}
+        >
+          {call.callMode === 'video' && (
+            <div className="relative h-28 w-full bg-black">
+              <video
+                ref={remoteVideoRef}
+                autoPlay
+                playsInline
+                className="h-full w-full object-cover"
+              />
+              <video
+                ref={localVideoRef}
+                autoPlay
+                playsInline
+                muted
+                className="absolute bottom-1.5 right-1.5 h-11 w-16 rounded-lg border border-white/25 bg-slate-950 object-cover shadow"
+              />
+            </div>
+          )}
 
-        {errorMsg && (
-          <p className="mt-2 rounded-lg bg-amber-950/60 px-3 py-1.5 text-xs text-amber-200">
-            {errorMsg}
-          </p>
-        )}
-
-        {call.callMode === 'video' && (
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            <video
-              ref={remoteVideoRef}
-              autoPlay
-              playsInline
-              className="aspect-video w-full rounded-xl bg-black object-cover"
-            />
-            <video
-              ref={localVideoRef}
-              autoPlay
-              playsInline
-              muted
-              className="aspect-video w-full rounded-xl bg-slate-950 object-cover"
-            />
-          </div>
-        )}
-
-        <audio ref={remoteAudioRef} autoPlay playsInline className="sr-only" />
-
-        <div className="mt-6 flex items-center justify-center gap-3">
-          {call.direction === 'incoming' && call.status === 'ringing' ? (
-            <>
-              <button
-                type="button"
-                onClick={handleAccept}
-                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500"
-              >
-                <Phone className="h-4 w-4" />
-                <span>قبول</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleRejectOrHangup}
-                className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-5 py-2.5 text-xs font-bold text-white shadow-lg hover:bg-rose-500"
-              >
-                <PhoneOff className="h-4 w-4" />
-                <span>رفض</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={toggleMute}
-                className={`rounded-full p-3 border transition ${
-                  micMuted
-                    ? 'border-rose-500/40 bg-rose-500/20 text-rose-300'
-                    : 'border-white/15 bg-slate-800 text-white'
+          <div className="flex items-center justify-between gap-2 px-3 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                  reconnecting
+                    ? 'bg-amber-400 animate-ping'
+                    : call.status === 'connected'
+                      ? 'bg-emerald-400 animate-pulse'
+                      : 'bg-amber-400 animate-pulse'
                 }`}
-              >
-                {micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-              </button>
+              />
+              <div className="min-w-0 text-right leading-tight">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-xs font-extrabold text-white">
+                    {call.peerNickname}
+                  </span>
+                  <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                    {call.callMode === 'video' ? 'مكالمة فيديو' : 'اتصال صوتي'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[10px] font-semibold text-emerald-300 truncate">
+                  {statusLabel}
+                </p>
+              </div>
+            </div>
 
-              {call.callMode === 'video' && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isIncomingRinging ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleAccept}
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white shadow hover:bg-emerald-500"
+                  >
+                    <Phone className="h-3.5 w-3.5" />
+                    <span>قبول</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRejectOrHangup}
+                    className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1.5 text-[11px] font-bold text-white shadow hover:bg-rose-500"
+                  >
+                    <PhoneOff className="h-3.5 w-3.5" />
+                    <span>رفض</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    title={micMuted ? 'إلغاء كتم المايك' : 'كتم المايك'}
+                    className={`rounded-full p-2 border transition ${
+                      micMuted
+                        ? 'border-rose-500/50 bg-rose-500/20 text-rose-300'
+                        : 'border-white/15 bg-slate-800 text-white hover:bg-slate-700'
+                    }`}
+                  >
+                    {micMuted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                  </button>
+
+                  {call.callMode === 'video' && (
+                    <button
+                      type="button"
+                      onClick={toggleCamera}
+                      title={camOff ? 'تشغيل الكاميرا' : 'إيقاف الكاميرا'}
+                      className={`rounded-full p-2 border transition ${
+                        camOff
+                          ? 'border-rose-500/50 bg-rose-500/20 text-rose-300'
+                          : 'border-white/15 bg-slate-800 text-white hover:bg-slate-700'
+                      }`}
+                    >
+                      {camOff ? <VideoOff className="h-3.5 w-3.5" /> : <Video className="h-3.5 w-3.5" />}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setMinimized(false)}
+                    title="توسيع نافذة المكالمة"
+                    className="rounded-full border border-white/15 bg-slate-800 p-2 text-slate-200 hover:bg-slate-700"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleRejectOrHangup}
+                    className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1.5 text-[11px] font-bold text-white shadow hover:bg-rose-500"
+                  >
+                    <PhoneOff className="h-3.5 w-3.5" />
+                    <span>إنهاء</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {audioUnlockNeeded && (
+            <div className="border-t border-white/10 bg-amber-500/15 px-3 py-1.5 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  unlockSharedAudioContext();
+                  setAudioUnlockNeeded(false);
+                  tryPlayRemoteMedia();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-extrabold text-slate-950 animate-pulse"
+              >
+                <Volume2 className="h-3.5 w-3.5" />
+                <span>اضغط لتفعيل الصوت</span>
+              </button>
+            </div>
+          )}
+
+          {errorMsg && (
+            <p className="border-t border-white/10 bg-amber-950/70 px-3 py-1 text-center text-[11px] text-amber-200">
+              {errorMsg}
+            </p>
+          )}
+        </div>
+      ) : (
+        /* Expanded Floating Card (still non-blocking outside the card + 1-tap minimize!) */
+        <div
+          data-testid="webrtc-call-modal"
+          className="pointer-events-auto w-full max-w-sm rounded-3xl border border-white/15 bg-slate-900 p-4 text-center shadow-2xl"
+        >
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <span className="text-[11px] font-semibold text-amber-300">
+              {call.callMode === 'video' ? 'مكالمة فيديو' : 'اتصال صوتي'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setMinimized(true)}
+              title="تصغير للتصفح والكتابة في الشات"
+              className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
+            >
+              <Minimize2 className="h-3 w-3" />
+              <span>تصغير للتصفح</span>
+            </button>
+          </div>
+
+          <h3 className="text-base font-extrabold text-white">{call.peerNickname}</h3>
+          <p className="mt-0.5 text-xs text-emerald-300 font-semibold">{statusLabel}</p>
+
+          {audioUnlockNeeded && (
+            <button
+              type="button"
+              onClick={() => {
+                unlockSharedAudioContext();
+                setAudioUnlockNeeded(false);
+                tryPlayRemoteMedia();
+              }}
+              className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 animate-pulse"
+            >
+              <Volume2 className="h-4 w-4" />
+              <span>اضغط لتفعيل الصوت</span>
+            </button>
+          )}
+
+          {errorMsg && (
+            <p className="mt-2 rounded-lg bg-amber-950/60 px-3 py-1.5 text-xs text-amber-200">
+              {errorMsg}
+            </p>
+          )}
+
+          {call.callMode === 'video' && (
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <video
+                ref={remoteVideoRef}
+                autoPlay
+                playsInline
+                className="aspect-video w-full rounded-xl bg-black object-cover"
+              />
+              <video
+                ref={localVideoRef}
+                autoPlay
+                playsInline
+                muted
+                className="aspect-video w-full rounded-xl bg-slate-950 object-cover"
+              />
+            </div>
+          )}
+
+          <div className="mt-4 flex items-center justify-center gap-3">
+            {isIncomingRinging ? (
+              <>
                 <button
                   type="button"
-                  onClick={toggleCamera}
-                  className={`rounded-full p-3 border transition ${
-                    camOff
+                  onClick={handleAccept}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-5 py-2 text-xs font-bold text-white shadow-lg hover:bg-emerald-500"
+                >
+                  <Phone className="h-4 w-4" />
+                  <span>قبول</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRejectOrHangup}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-5 py-2 text-xs font-bold text-white shadow-lg hover:bg-rose-500"
+                >
+                  <PhoneOff className="h-4 w-4" />
+                  <span>رفض</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  className={`rounded-full p-2.5 border transition ${
+                    micMuted
                       ? 'border-rose-500/40 bg-rose-500/20 text-rose-300'
                       : 'border-white/15 bg-slate-800 text-white'
                   }`}
                 >
-                  {camOff ? <VideoOff className="h-4 w-4" /> : <Video className="h-4 w-4" />}
+                  {micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={handleRejectOrHangup}
-                className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-5 py-2.5 text-xs font-bold text-white shadow-lg hover:bg-rose-500"
-              >
-                <PhoneOff className="h-4 w-4" />
-                <span>إنهاء</span>
-              </button>
-            </>
-          )}
+                {call.callMode === 'video' && (
+                  <button
+                    type="button"
+                    onClick={toggleCamera}
+                    className={`rounded-full p-2.5 border transition ${
+                      camOff
+                        ? 'border-rose-500/40 bg-rose-500/20 text-rose-300'
+                        : 'border-white/15 bg-slate-800 text-white'
+                    }`}
+                  >
+                    {camOff ? <VideoOff className="h-4 w-4" /> : <Video className="h-4 w-4" />}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleRejectOrHangup}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-5 py-2 text-xs font-bold text-white shadow-lg hover:bg-rose-500"
+                >
+                  <PhoneOff className="h-4 w-4" />
+                  <span>إنهاء</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

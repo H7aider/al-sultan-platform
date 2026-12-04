@@ -1303,8 +1303,13 @@ export function ChatWorkspace({
             isClassic ? 'bg-white' : 'bg-slate-950'
           }`}
         >
-          {centerTab === 'chat' && (
-            <div className="flex flex-1 min-h-0 flex-col">
+          <div
+            className={
+              centerTab === 'chat'
+                ? 'flex flex-1 min-h-0 flex-col'
+                : 'hidden'
+            }
+          >
               <StoriesBar
                 slug={tenant.slug}
                 viewer={viewer}
@@ -1380,8 +1385,7 @@ export function ChatWorkspace({
                 }
                 onSendMessage={handleSendMessage}
               />
-            </div>
-          )}
+          </div>
 
           {centerTab === 'events' && (
             <div className="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-6 space-y-4">
