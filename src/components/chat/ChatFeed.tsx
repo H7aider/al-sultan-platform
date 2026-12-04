@@ -585,7 +585,7 @@ export function ChatFeed({
                           }`}
                         >
                           <Crown className="h-3 w-3" />
-                          المدير الأعلى للمنصة
+                          إدارة المنصة
                         </span>
                       ) : msg.platformBadge === 'support' ? (
                         <span

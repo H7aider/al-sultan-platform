@@ -237,7 +237,7 @@ test.describe('Tier 1 — F7: Super Admin Absolute Override Entry', () => {
     });
     await expect(page.getByTestId('chat-composer-input')).toBeVisible();
     await expect(
-      page.getByTestId('members-list').getByText('المدير الأعلى للمنصة').first()
+      page.getByTestId('members-list').getByText('إدارة المنصة').first()
     ).toBeVisible();
   });
 

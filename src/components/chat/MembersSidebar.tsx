@@ -237,7 +237,7 @@ export function MembersSidebar({
                   (m.platformBadge === 'super_admin' ? (
                     <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-400 shrink-0">
                       <Crown className="h-3 w-3" />
-                      المدير الأعلى
+                      إدارة المنصة
                     </span>
                   ) : m.platformBadge === 'support' ? (
                     <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/50 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-400 shrink-0">

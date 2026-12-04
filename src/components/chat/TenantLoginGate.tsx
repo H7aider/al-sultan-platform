@@ -717,7 +717,7 @@ export function TenantLoginGate({
                     {m.platformBadge === 'super_admin' ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold text-amber-300 shrink-0">
                         <Crown className="h-3 w-3" />
-                        المدير الأعلى
+                        إدارة المنصة
                       </span>
                     ) : m.platformBadge === 'support' ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2 py-0.5 text-[10px] font-bold text-cyan-300 shrink-0">

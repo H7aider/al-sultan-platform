@@ -386,7 +386,7 @@ test.describe('Tier 4 — Dual-Session Wall, Ratings, Events & Live Moderation (
 
       // Verify Owner A is invisible in B's members list (Stealth)
       await expect(pair.pageB.getByTestId('members-list')).not.toContainText(
-        'المدير الأعلى للمنصة'
+        'إدارة المنصة'
       );
 
       // Member B sends spam messages

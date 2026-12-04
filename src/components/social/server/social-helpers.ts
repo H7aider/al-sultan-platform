@@ -421,7 +421,7 @@ export async function resolveSocialAuthorsMap(
     let rankColor = m.isGuest ? '#94a3b8' : '#38bdf8';
 
     if (pRole === 'super_admin') {
-      rankNameAr = 'المدير الأعلى للمنصة';
+      rankNameAr = 'إدارة المنصة';
       rankColor = '#f59e0b';
     } else if (pRole === 'support') {
       rankNameAr = 'دعم فني المنصة';

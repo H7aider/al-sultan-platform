@@ -85,7 +85,7 @@ export function resolveMemberEffectiveRank(
     const rankBanner = member.rankId ? ranksMap.get(member.rankId)?.bannerMediaId ?? null : null;
     return {
       roleKey: 'super_admin',
-      rankNameAr: 'المدير الأعلى للمنصة',
+      rankNameAr: 'إدارة المنصة',
       rankColor: '#f59e0b',
       rankBadgeIcon: 'crown',
       rankBannerMediaId: rankBanner,

@@ -395,7 +395,7 @@ export function MemberContextMenu({
                 {target.platformBadge === 'super_admin' ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
                     <Crown className="h-3 w-3" />
-                    المدير الأعلى للمنصة
+                    إدارة المنصة
                   </span>
                 ) : target.platformBadge === 'support' ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/50 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-300">

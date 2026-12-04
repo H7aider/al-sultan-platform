@@ -113,8 +113,8 @@ export async function handleEnterTenant(
         member = await scope.createMember({
           platformUserId: auth.userId,
           username: sysUsername,
-          nickname: auth.displayName || 'المدير الأعلى للمنصة',
-          decoratedNick: `👑 ${auth.displayName || 'المدير الأعلى للمنصة'}`,
+          nickname: auth.displayName || 'إدارة المنصة',
+          decoratedNick: `👑 ${auth.displayName || 'إدارة المنصة'}`,
           isGuest: false,
           rankId: ownerRank?.id ?? null,
           nickColor: '#f59e0b',
