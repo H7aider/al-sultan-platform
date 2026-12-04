@@ -1,5 +1,6 @@
 import type React from 'react';
 import type { PermissionKey } from '@/lib/permissions';
+import type { LikeRequirementsConfig } from '@/lib/like-gates';
 
 export type PlatformRoleType = 'super_admin' | 'support' | 'owner';
 export type PlatformBadgeType = 'super_admin' | 'support' | null;
@@ -29,6 +30,7 @@ export interface TenantPublicInfo {
     staffLoginShowRoster: boolean;
     staffLoginLogoMediaId: string | null;
     likeCooldownHours: number;
+    likeRequirements?: LikeRequirementsConfig;
   };
 }
 
@@ -74,6 +76,7 @@ export interface TenantRankDTO {
   weight: number;
   color: string;
   badgeIcon: string;
+  bannerMediaId?: string | null;
   permissionsMask: string;
   isSystem: boolean;
 }
@@ -90,6 +93,10 @@ export interface ChatMemberDTO {
   rankColor: string;
   rankBadgeIcon: string;
   rankWeight: number;
+  bannerMediaId?: string | null;
+  rankBannerMediaId?: string | null;
+  nameBannerMediaId?: string | null;
+  joinedAt?: string | null;
   permissionsMask: string;
   platformRole: PlatformRoleType | null;
   platformBadge: PlatformBadgeType;
@@ -131,9 +138,29 @@ export interface ChatRoomDTO {
   isDefault: boolean;
   iconMediaId: string | null;
   color: string;
+  ambianceEffect?: string | null;
+  spotlightText?: string | null;
   createdByMemberId: number | null;
   onlineCount: number;
   lastActivityAt: string;
+}
+
+export interface StoryDTO {
+  id: number;
+  memberId: number;
+  memberNick: string;
+  memberAvatarMediaId: string | null;
+  memberBannerMediaId?: string | null;
+  memberRankNameAr: string;
+  memberRankColor: string;
+  caption: string;
+  mediaId: string | null;
+  bgGradient: string;
+  viewsCount: number;
+  viewedByMe: boolean;
+  canDelete: boolean;
+  expiresAt: string;
+  createdAt: string;
 }
 
 export interface RoomMicDTO {
@@ -162,6 +189,7 @@ export interface ChatMessageDTO {
   content: string;
   mediaId: string | null;
   replyToMessageId: number | null;
+  whisperTargetMemberId?: number | null;
   mentionsJson: string[] | null;
   reactionsJson: Record<string, number[]> | null;
   createdAt: string;

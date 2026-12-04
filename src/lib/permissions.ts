@@ -24,6 +24,11 @@ export const PERMISSIONS = {
   ADMIN_PANEL: 1n << 22n,
   MANAGE_WALL: 1n << 23n,
   MANAGE_EVENTS: 1n << 24n,
+  POST_STORY: 1n << 25n,
+  ROYAL_ENTRANCE: 1n << 26n,
+  GHOST_WHISPER: 1n << 27n,
+  ROOM_AMBIANCE: 1n << 28n,
+  PIN_ROOM_SPOTLIGHT: 1n << 29n,
 } as const;
 
 export type PermissionKey = keyof typeof PERMISSIONS;
@@ -295,6 +300,7 @@ export const OWNER_EXTENDED_MENU_GROUPS: readonly ExtendedMenuGroup[] = [
       { key: 'send_announcement', labelAr: 'إرسال إعلان عام', permission: 'SEND_ANNOUNCEMENT', requiresHigherRank: false },
       { key: 'send_gift', labelAr: 'إرسال هدية', permission: 'SEND_GIFT', requiresHigherRank: false },
       { key: 'official_warn', labelAr: 'تنبيه إداري رسمي', permission: 'OFFICIAL_WARN', requiresHigherRank: true },
+      { key: 'ghost_whisper', labelAr: 'همسة سرية داخل العام', permission: 'GHOST_WHISPER', requiresHigherRank: false },
     ],
   },
   {

@@ -7,6 +7,7 @@ import {
   type TenantAuthContext,
 } from '@/lib/auth';
 import { hasPermission } from '@/lib/permissions';
+import { normalizeLikeRequirements } from '@/lib/like-gates';
 import {
   createTenantScope,
   DalError,
@@ -92,6 +93,7 @@ export function toTenantPublicInfo(
       staffLoginShowRoster: settings?.staffLoginShowRoster ?? true,
       staffLoginLogoMediaId: settings?.staffLoginLogoMediaId ?? null,
       likeCooldownHours: settings?.likeCooldownHours ?? 24,
+      likeRequirements: normalizeLikeRequirements(settings?.likeRequirementsJson),
     },
   };
 }
@@ -292,6 +294,7 @@ export async function loadChatBootstrap(
     activeRoomId
       ? scope.listMessagesAfter(activeRoomId, 0, 50, {
           minCreatedAt: authCtx.sessionCreatedAt,
+          viewerMemberId: authCtx.memberId,
         })
       : Promise.resolve([]),
     activeRoomId ? scope.getLatestMessageId(activeRoomId) : Promise.resolve(0),

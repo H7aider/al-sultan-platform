@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
 import { matchWordFilters } from '@/lib/arabic';
+import { checkLikeRequirement } from '@/lib/like-gates';
 import { hasPermission } from '@/lib/permissions';
 import { getRouteParams } from '@/components/chat/server/chat-helpers';
 
@@ -53,6 +54,22 @@ export async function POST(
       hasPermission(authCtx, 'OFFICIAL_WARN');
 
     if (!isOfficialOverride) {
+      const [senderMember, settings] = await Promise.all([
+        scope.getMemberById(authCtx.memberId),
+        scope.getSettings(),
+      ]);
+      const gate = checkLikeRequirement({
+        actor: authCtx,
+        currentLikes: senderMember?.likesCount ?? 0,
+        rawRequirements: settings?.likeRequirementsJson,
+        feature: 'sendAlert',
+      });
+      if (!gate.allowed) {
+        return NextResponse.json(
+          { error: gate.error, code: 'MIN_LIKES_REQUIRED' },
+          { status: 403 }
+        );
+      }
       if (target.alertsDisabled) {
         return NextResponse.json(
           { error: 'هذا العضو قام بتعطيل التنبيهات', code: 'ALERTS_DISABLED' },

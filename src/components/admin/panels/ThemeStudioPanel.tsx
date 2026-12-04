@@ -1,7 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Palette, Save, Upload } from 'lucide-react';
+import { Heart, Palette, Save, Upload } from 'lucide-react';
+import {
+  DEFAULT_LIKE_REQUIREMENTS,
+  LIKE_GATED_FEATURES_META,
+  type LikeRequirementsConfig,
+} from '@/lib/like-gates';
 import { adminFetch } from '../api-client';
 import { THEME_PRESETS, type AdminRoomItem, type ThemeConfig, type ThemePresetKey } from '../types';
 
@@ -28,6 +33,9 @@ export function ThemeStudioPanel({
   const [allowRegistration, setAllowRegistration] = useState(true);
   const [defaultRoomId, setDefaultRoomId] = useState<string>('');
   const [likeCooldownHours, setLikeCooldownHours] = useState(24);
+  const [likeRequirements, setLikeRequirements] = useState<LikeRequirementsConfig>({
+    ...DEFAULT_LIKE_REQUIREMENTS,
+  });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -59,6 +67,12 @@ export function ThemeStudioPanel({
           setAllowRegistration(t.allowRegistration);
           setDefaultRoomId(t.defaultRoomId ? String(t.defaultRoomId) : '');
           setLikeCooldownHours(t.likeCooldownHours);
+          if (t.likeRequirements) {
+            setLikeRequirements({
+              ...DEFAULT_LIKE_REQUIREMENTS,
+              ...t.likeRequirements,
+            });
+          }
           setRooms(r);
         }
       })
@@ -127,6 +141,7 @@ export function ThemeStudioPanel({
           allowRegistration,
           defaultRoomId: defaultRoomId ? Number(defaultRoomId) : null,
           likeCooldownHours: Number(likeCooldownHours),
+          likeRequirements,
         }),
       });
       onNotify('تم تحديث هوية ومظهر الشات بنجاح', 'success');
@@ -358,6 +373,50 @@ export function ThemeStudioPanel({
               className="h-12 w-20 rounded-xl border border-slate-700 object-cover"
             />
           )}
+        </div>
+      </div>
+
+      {/* Likes-Based Feature Gating Configuration */}
+      <div className="rounded-2xl border border-rose-500/30 bg-slate-900/70 p-5 space-y-4">
+        <div className="flex items-start gap-2.5">
+          <Heart className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+          <div>
+            <h3 className="text-base font-bold text-white">
+              ربط خصائص الشات بعدد اللايكات (قيود الاستخدام للأعضاء والزوار)
+            </h3>
+            <p className="text-xs text-slate-400">
+              حدّد الحد الأدنى من اللايكات المطلوب لاستخدام كل خاصية (0 = مفتوح للجميع، 10 = يتطلب 10 لايكات). المراقبون والإدارة معفون تلقائياً.
+            </p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {LIKE_GATED_FEATURES_META.map((feat) => (
+            <div
+              key={feat.key}
+              className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1.5"
+            >
+              <label className="block text-xs font-bold text-slate-200">
+                {feat.labelAr}
+              </label>
+              <p className="text-[10px] text-slate-500">{feat.hintAr}</p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={1000000}
+                  value={likeRequirements[feat.key] ?? 0}
+                  onChange={(e) =>
+                    setLikeRequirements((prev) => ({
+                      ...prev,
+                      [feat.key]: Math.max(0, Math.trunc(Number(e.target.value) || 0)),
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm font-bold text-white"
+                />
+                <span className="shrink-0 text-[11px] font-bold text-rose-400">❤️ لايك</span>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
     </form>

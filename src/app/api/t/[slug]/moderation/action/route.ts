@@ -589,11 +589,27 @@ export async function POST(
         if (!prev.includes(target.nickname)) prev.push(target.nickname);
         if (!prev.includes(newNick)) prev.push(newNick);
 
-        await scope.updateMember(target.id, {
+        const nickPatch: Record<string, unknown> = {
           nickname: newNick,
           decoratedNick: newDecorated,
           previousNicksJson: prev.slice(-20),
-        });
+        };
+        if (body.nameBannerMediaId !== undefined) {
+          if (body.nameBannerMediaId === null || body.nameBannerMediaId === '') {
+            nickPatch.nameBannerMediaId = null;
+          } else if (typeof body.nameBannerMediaId === 'string') {
+            const mediaRow = await scope.getMediaById(body.nameBannerMediaId.trim());
+            if (!mediaRow) {
+              return NextResponse.json(
+                { error: 'صورة البنر غير موجودة في هذا الشات', code: 'MEDIA_NOT_FOUND' },
+                { status: 404 }
+              );
+            }
+            nickPatch.nameBannerMediaId = mediaRow.id;
+          }
+        }
+
+        await scope.updateMember(target.id, nickPatch);
 
         await scope.writeAuditLog({
           actorPlatformUserId: authCtx.platformUserId,
@@ -789,8 +805,23 @@ export async function POST(
 
         const likesDelta = Number(body.likesDelta ?? 0) || 0;
         const pointsDelta = Number(body.pointsDelta ?? 0) || 0;
-        const nextLikes = Math.max(0, target.likesCount + Math.trunc(likesDelta));
-        const nextPoints = Math.max(0, target.points + Math.trunc(pointsDelta));
+        const hasSetLikes =
+          body.setLikes !== undefined &&
+          body.setLikes !== null &&
+          body.setLikes !== '' &&
+          Number.isFinite(Number(body.setLikes));
+        const hasSetPoints =
+          body.setPoints !== undefined &&
+          body.setPoints !== null &&
+          body.setPoints !== '' &&
+          Number.isFinite(Number(body.setPoints));
+
+        const nextLikes = hasSetLikes
+          ? Math.max(0, Math.min(10_000_000, Math.trunc(Number(body.setLikes))))
+          : Math.max(0, target.likesCount + Math.trunc(likesDelta));
+        const nextPoints = hasSetPoints
+          ? Math.max(0, Math.min(10_000_000, Math.trunc(Number(body.setPoints))))
+          : Math.max(0, target.points + Math.trunc(pointsDelta));
 
         await scope.updateMember(target.id, {
           likesCount: nextLikes,
@@ -806,7 +837,14 @@ export async function POST(
           targetId: String(target.id),
           targetLabel: target.nickname,
           reason,
-          metadataJson: { likesDelta, pointsDelta, nextLikes, nextPoints },
+          metadataJson: {
+            likesDelta,
+            pointsDelta,
+            setLikes: hasSetLikes ? nextLikes : null,
+            setPoints: hasSetPoints ? nextPoints : null,
+            nextLikes,
+            nextPoints,
+          },
         });
 
         return NextResponse.json({ ok: true, action, likesCount: nextLikes, points: nextPoints });

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { authErrorResponse, requireTenantAuth, verifyPassword } from '@/lib/auth';
 import { matchWordFilters } from '@/lib/arabic';
+import { checkLikeRequirement } from '@/lib/like-gates';
 import { fetchTenantMedia } from '@/lib/media';
 import { hasPermission } from '@/lib/permissions';
 import {
@@ -65,7 +66,9 @@ export async function GET(
     }
 
     const ignoredIds = new Set(await scope.listIgnoredIds(authCtx.memberId));
-    const rows = await scope.listMessagesAfter(roomId, afterId, 60);
+    const rows = await scope.listMessagesAfter(roomId, afterId, 60, {
+      viewerMemberId: authCtx.memberId,
+    });
 
     return NextResponse.json({
       messages: rows
@@ -101,6 +104,7 @@ export async function POST(
       content?: string;
       mediaId?: string | null;
       replyToMessageId?: number | null;
+      whisperTargetMemberId?: number | null;
       mentions?: string[];
     };
 
@@ -214,6 +218,47 @@ export async function POST(
         );
       }
       verifiedMediaId = media.id;
+    }
+
+    if (kind === 'image' || verifiedMediaId) {
+      const settings = await scope.getSettings();
+      const imgGate = checkLikeRequirement({
+        actor: authCtx,
+        currentLikes: member.likesCount,
+        rawRequirements: settings?.likeRequirementsJson,
+        feature: 'chatImage',
+      });
+      if (!imgGate.allowed) {
+        return NextResponse.json(
+          { error: imgGate.error, code: 'MIN_LIKES_REQUIRED' },
+          { status: 403 }
+        );
+      }
+    }
+
+    let verifiedWhisperTargetId: number | null = null;
+    if (body.whisperTargetMemberId !== undefined && body.whisperTargetMemberId !== null) {
+      if (!hasPermission(authCtx, 'GHOST_WHISPER')) {
+        return NextResponse.json(
+          { error: 'لا تملك صلاحية الهمس السري داخل الشات العام', code: 'FORBIDDEN' },
+          { status: 403 }
+        );
+      }
+      const wId = Number(body.whisperTargetMemberId);
+      if (!Number.isSafeInteger(wId) || wId <= 0 || wId === authCtx.memberId) {
+        return NextResponse.json(
+          { error: 'العضو المستهدف للهمسة غير صالح', code: 'INVALID_TARGET' },
+          { status: 400 }
+        );
+      }
+      const wTarget = await scope.getMemberById(wId);
+      if (!wTarget || !wTarget.isActive) {
+        return NextResponse.json(
+          { error: 'العضو المستهدف للهمسة غير موجود', code: 'TARGET_NOT_FOUND' },
+          { status: 404 }
+        );
+      }
+      verifiedWhisperTargetId = wTarget.id;
     }
 
     if (kind !== 'image' && rawContent.length === 0) {
@@ -358,6 +403,7 @@ export async function POST(
       content: finalContent || (kind === 'image' ? '📷 صورة' : ''),
       mediaId: verifiedMediaId,
       replyToMessageId: verifiedReplyToId,
+      whisperTargetMemberId: verifiedWhisperTargetId,
       mentionsJson,
     });
 

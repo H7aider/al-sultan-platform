@@ -31,6 +31,7 @@ import type { TenantAuthContext } from '@/lib/auth';
 import {
   ALL_PERMISSIONS_MASK,
   decodePermissions,
+  hasPermission,
   parsePermissionsMask,
   serializePermissionsMask,
   SUPPORT_DEFAULT_MASK,
@@ -70,6 +71,7 @@ export interface EffectiveRankInfo {
   rankNameAr: string;
   rankColor: string;
   rankBadgeIcon: string;
+  rankBannerMediaId: string | null;
   rankWeight: number;
   permissionsMask: bigint;
 }
@@ -80,22 +82,26 @@ export function resolveMemberEffectiveRank(
   platformRole?: PlatformRoleType | null
 ): EffectiveRankInfo {
   if (platformRole === 'super_admin') {
+    const rankBanner = member.rankId ? ranksMap.get(member.rankId)?.bannerMediaId ?? null : null;
     return {
       roleKey: 'super_admin',
       rankNameAr: 'المدير الأعلى للمنصة',
       rankColor: '#f59e0b',
       rankBadgeIcon: 'crown',
-      rankWeight: 999,
+      rankBannerMediaId: rankBanner,
+      rankWeight: 999_999,
       permissionsMask: ALL_PERMISSIONS_MASK,
     };
   }
   if (platformRole === 'support') {
+    const rankBanner = member.rankId ? ranksMap.get(member.rankId)?.bannerMediaId ?? null : null;
     return {
       roleKey: 'support',
       rankNameAr: 'دعم فني المنصة',
       rankColor: '#06b6d4',
       rankBadgeIcon: 'shield-alert',
-      rankWeight: 900,
+      rankBannerMediaId: rankBanner,
+      rankWeight: 999_990,
       permissionsMask: SUPPORT_DEFAULT_MASK,
     };
   }
@@ -110,6 +116,7 @@ export function resolveMemberEffectiveRank(
         rankNameAr: rank.nameAr,
         rankColor: rank.color,
         rankBadgeIcon: rank.badgeIcon,
+        rankBannerMediaId: rank.bannerMediaId ?? null,
         rankWeight: rank.weight,
         permissionsMask: parsePermissionsMask(rank.permissionsMask),
       };
@@ -122,6 +129,7 @@ export function resolveMemberEffectiveRank(
       rankNameAr: 'زائر',
       rankColor: '#94a3b8',
       rankBadgeIcon: 'ghost',
+      rankBannerMediaId: null,
       rankWeight: 0,
       permissionsMask: 0n,
     };
@@ -132,6 +140,7 @@ export function resolveMemberEffectiveRank(
     rankNameAr: 'عضو مسجل',
     rankColor: '#38bdf8',
     rankBadgeIcon: 'user',
+    rankBannerMediaId: null,
     rankWeight: 10,
     permissionsMask: 0n,
   };
@@ -168,9 +177,12 @@ export function toPlatformBadge(role: PlatformRoleType | null): PlatformBadgeTyp
 export function mapMemberToDTO(
   member: typeof tenantMembers.$inferSelect,
   ranksMap: Map<number, typeof tenantRanks.$inferSelect>,
-  platformRole: PlatformRoleType | null
+  platformRole: PlatformRoleType | null,
+  joinedAtDate?: Date | null
 ): ChatMemberDTO {
   const eff = resolveMemberEffectiveRank(member, ranksMap, platformRole);
+  const resolvedBanner = member.nameBannerMediaId ?? eff.rankBannerMediaId ?? null;
+  const effectiveJoinedAt = joinedAtDate ?? member.createdAt;
   return {
     id: member.id,
     username: member.username,
@@ -183,6 +195,10 @@ export function mapMemberToDTO(
     rankColor: eff.rankColor,
     rankBadgeIcon: eff.rankBadgeIcon,
     rankWeight: eff.rankWeight,
+    bannerMediaId: resolvedBanner,
+    rankBannerMediaId: eff.rankBannerMediaId,
+    nameBannerMediaId: member.nameBannerMediaId ?? null,
+    joinedAt: effectiveJoinedAt ? effectiveJoinedAt.toISOString() : null,
     permissionsMask: serializePermissionsMask(eff.permissionsMask),
     platformRole,
     platformBadge: toPlatformBadge(platformRole),
@@ -234,15 +250,29 @@ export async function getEnrichedOnlineMembers(
   const platformIds = membersList
     .map((m) => m.platformUserId)
     .filter((id): id is number => id !== null && id > 0);
-  const platformRolesMap = await getPlatformRolesMap(platformIds);
+  const [platformRolesMap, joinedAtMap] = await Promise.all([
+    getPlatformRolesMap(platformIds),
+    scope.getEarliestActiveSessionCreatedAtMap(membersList.map((m) => m.id)),
+  ]);
 
-  return membersList.map((m) => {
+  const mapped = membersList.map((m) => {
     const pRole = m.platformUserId ? platformRolesMap.get(m.platformUserId) ?? null : null;
     // Only super_admin / support get platformBadge override; owner uses tenant rank
     const effectivePlatformRole =
       pRole === 'super_admin' || pRole === 'support' ? pRole : null;
-    return mapMemberToDTO(m, ranksMap, effectivePlatformRole);
+    return mapMemberToDTO(m, ranksMap, effectivePlatformRole, joinedAtMap.get(m.id) ?? m.createdAt);
   });
+
+  // Sort strictly by rankWeight DESC, then seniority / join precedence (earlier joinedAt ASC), then id ASC
+  mapped.sort((a, b) => {
+    if (b.rankWeight !== a.rankWeight) return b.rankWeight - a.rankWeight;
+    const ta = a.joinedAt ? new Date(a.joinedAt).getTime() : Number.MAX_SAFE_INTEGER;
+    const tb = b.joinedAt ? new Date(b.joinedAt).getTime() : Number.MAX_SAFE_INTEGER;
+    if (ta !== tb) return ta - tb;
+    return a.id - b.id;
+  });
+
+  return mapped;
 }
 
 export function buildSanitizedRoomsWithCounts(
@@ -271,6 +301,8 @@ export function buildSanitizedRoomsWithCounts(
     isDefault: r.isDefault,
     iconMediaId: r.iconMediaId,
     color: r.color,
+    ambianceEffect: r.ambianceEffect ?? null,
+    spotlightText: r.spotlightText ?? null,
     createdByMemberId: r.createdByMemberId,
     onlineCount: counts.get(r.id) ?? 0,
     lastActivityAt: r.lastActivityAt.toISOString(),
@@ -758,6 +790,7 @@ export async function emitRoomPresenceMessage(
       nickname: string;
       decoratedNick: string | null;
       nickColor: string | null;
+      rankId?: number | null;
       isStealth?: boolean;
     };
     kind: 'join' | 'move' | 'leave_room' | 'leave_chat';
@@ -771,7 +804,22 @@ export async function emitRoomPresenceMessage(
   if (input.kind === 'join') {
     const resolvedRoomName =
       input.roomName || (await scope.getRoomById(input.roomId))?.name || 'الغرفة العامة';
-    content = `هذا المستخدم قد دخل ${resolvedRoomName}`;
+    let hasRoyalEntrance = false;
+    if (input.member.rankId) {
+      const rank = await scope.getRankById(input.member.rankId);
+      if (
+        rank &&
+        hasPermission(
+          { rankWeight: rank.weight, permissionsMask: rank.permissionsMask },
+          'ROYAL_ENTRANCE'
+        )
+      ) {
+        hasRoyalEntrance = true;
+      }
+    }
+    content = hasRoyalEntrance
+      ? `👑✨ دخول ملكي — هذا المستخدم قد دخل ${resolvedRoomName}`
+      : `هذا المستخدم قد دخل ${resolvedRoomName}`;
   } else if (input.kind === 'move') {
     content = `هذا المستخدم انتقل إلى ${input.targetRoomName || 'غرفة أخرى'}`;
   } else if (input.kind === 'leave_room') {
@@ -805,6 +853,7 @@ export function mapMessageToDTO(m: typeof messages.$inferSelect): ChatMessageDTO
     content: m.content,
     mediaId: m.mediaId,
     replyToMessageId: m.replyToMessageId,
+    whisperTargetMemberId: m.whisperTargetMemberId ?? null,
     mentionsJson: m.mentionsJson ?? null,
     reactionsJson: m.reactionsJson ?? null,
     createdAt: m.createdAt.toISOString(),
@@ -821,6 +870,7 @@ export function mapRanksToDTO(
     weight: r.weight,
     color: r.color,
     badgeIcon: r.badgeIcon,
+    bannerMediaId: r.bannerMediaId ?? null,
     permissionsMask: r.permissionsMask,
     isSystem: r.isSystem,
   }));

@@ -1,4 +1,5 @@
 import type { PermissionKey } from '@/lib/permissions';
+import type { LikeRequirementsConfig } from '@/lib/like-gates';
 
 export type ThemePresetKey =
   | 'royal-dark'
@@ -108,6 +109,11 @@ export const PERMISSION_META: readonly PermissionMetaItem[] = [
   { key: 'ADMIN_PANEL', bit: 22, labelAr: 'دخول لوحة الإدارة الداخلية', categoryAr: 'إدارة الشات' },
   { key: 'MANAGE_WALL', bit: 23, labelAr: 'إدارة منشورات الحائط', categoryAr: 'المجتمع والفعاليات' },
   { key: 'MANAGE_EVENTS', bit: 24, labelAr: 'إدارة الهدايا والفعاليات', categoryAr: 'المجتمع والفعاليات' },
+  { key: 'POST_STORY', bit: 25, labelAr: 'نشر ستوري / قصة (24 ساعة)', categoryAr: 'المميزات المبتكرة' },
+  { key: 'ROYAL_ENTRANCE', bit: 26, labelAr: 'دخول ملكي بتأثير سينمائي', categoryAr: 'المميزات المبتكرة' },
+  { key: 'GHOST_WHISPER', bit: 27, labelAr: 'الهمس السري داخل الشات العام', categoryAr: 'المميزات المبتكرة' },
+  { key: 'ROOM_AMBIANCE', bit: 28, labelAr: 'مؤثرات جو الغرفة (ثلج/ورد/نجوم)', categoryAr: 'المميزات المبتكرة' },
+  { key: 'PIN_ROOM_SPOTLIGHT', bit: 29, labelAr: 'أضواء الغرفة والتصفيق الجماعي', categoryAr: 'المميزات المبتكرة' },
 ] as const;
 
 export type AdminTabKey =
@@ -155,6 +161,9 @@ export interface AdminRankItem {
   weight: number;
   color: string;
   badgeIcon: string;
+  bannerMediaId: string | null;
+  bannerUrl: string | null;
+  bannerPreviewUrl: string | null;
   permissionsMask: string;
   permissionsJson: PermissionKey[];
   isSystem: boolean;
@@ -192,6 +201,7 @@ export interface AdminMemberItem {
   vipStyleJson: VipStyleConfig | null;
   isFeaturedVip: boolean;
   avatarMediaId: string | null;
+  nameBannerMediaId: string | null;
   statusBio: string | null;
   country: string;
   likesCount: number;
@@ -300,6 +310,7 @@ export interface ThemeConfig {
   allowRegistration: boolean;
   defaultRoomId: number | null;
   likeCooldownHours: number;
+  likeRequirements: LikeRequirementsConfig;
 }
 
 export interface AdminRoomItem {

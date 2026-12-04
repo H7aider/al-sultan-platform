@@ -21,14 +21,16 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Upload,
   UserCog,
   UserX,
   Video,
   VolumeX,
   X,
 } from 'lucide-react';
-import { getMemberClickMenu } from '@/lib/permissions';
+import { canActOnTarget, getMemberClickMenu, hasPermission } from '@/lib/permissions';
 import { buildTenantFetchHeaders } from './fingerprint';
+import { uploadTenantMediaClient } from './media-client';
 import type {
   ChatMemberDTO,
   ChatRoomDTO,
@@ -88,6 +90,13 @@ export function MemberContextMenu({
   const [rankDays, setRankDays] = useState<string>('');
   const [likesDelta, setLikesDelta] = useState<number>(5);
   const [pointsDelta, setPointsDelta] = useState<number>(50);
+  const [exactLikesInput, setExactLikesInput] = useState<string>(String(target.likesCount));
+  const [exactPointsInput, setExactPointsInput] = useState<string>(String(target.points));
+  const [memberBannerMediaId, setMemberBannerMediaId] = useState<string | null>(
+    target.nameBannerMediaId ?? null
+  );
+  const [uploadingBanner, setUploadingBanner] = useState(false);
+  const [whisperText, setWhisperText] = useState('');
   const [targetRoomId, setTargetRoomId] = useState<number>(rooms[0]?.id ?? 0);
   const [announcementText, setAnnouncementText] = useState('');
   const [supersOnly, setSupersOnly] = useState(false);
@@ -103,20 +112,24 @@ export function MemberContextMenu({
   } | null>(null);
 
   const isIgnored = ignoredIds.includes(target.id);
-  const menu = getMemberClickMenu(
-    {
-      memberId: viewer.memberId,
-      rankWeight: viewer.rankWeight,
-      permissionsMask: viewer.permissionsMask,
-      platformRole: viewer.platformRole,
-    },
-    {
-      memberId: target.id,
-      rankWeight: target.rankWeight,
-      permissionsMask: target.permissionsMask,
-      platformRole: target.platformRole,
-    }
-  );
+  const viewerActor = {
+    memberId: viewer.memberId,
+    rankWeight: viewer.rankWeight,
+    permissionsMask: viewer.permissionsMask,
+    platformRole: viewer.platformRole,
+  };
+  const targetActor = {
+    memberId: target.id,
+    rankWeight: target.rankWeight,
+    permissionsMask: target.permissionsMask,
+    platformRole: target.platformRole,
+  };
+  const menu = getMemberClickMenu(viewerActor, targetActor);
+  const canAdjustLikesHere =
+    hasPermission(viewerActor, 'ADJUST_POINTS') &&
+    (canActOnTarget(viewerActor, targetActor) ||
+      (target.id === viewer.memberId &&
+        (viewer.rankWeight >= 100 || viewer.platformRole === 'super_admin')));
 
   const avgRating =
     target.ratingCount > 0
@@ -360,12 +373,23 @@ export function MemberContextMenu({
             )}
 
             <div className="min-w-0">
-              <h3
-                className="truncate text-base font-extrabold"
-                style={{ color: target.nickColor || '#ffffff' }}
-              >
-                {target.decoratedNick}
-              </h3>
+              {target.bannerMediaId ? (
+                <div className="mb-1 inline-flex items-center rounded-lg bg-white/95 px-2 py-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={`/api/t/${slug}/media/${target.bannerMediaId}`}
+                    alt={target.decoratedNick}
+                    className="h-7 max-w-[200px] object-contain"
+                  />
+                </div>
+              ) : (
+                <h3
+                  className="truncate text-base font-extrabold"
+                  style={{ color: target.nickColor || '#ffffff' }}
+                >
+                  {target.decoratedNick}
+                </h3>
+              )}
 
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 {target.platformBadge === 'super_admin' ? (
@@ -432,6 +456,103 @@ export function MemberContextMenu({
         {/* M5 Rating Slot */}
         {memberCardRatingSlot && (
           <div className="mb-3">{memberCardRatingSlot(target)}</div>
+        )}
+
+        {/* Direct Quick Likes Control for Moderators holding ADJUST_POINTS (Bit 12) */}
+        {canAdjustLikesHere && (
+          <div className="mb-3">
+            <button
+              type="button"
+              data-testid="quick-adjust-likes-btn"
+              onClick={() => {
+                setExactLikesInput(String(target.likesCount));
+                setExactPointsInput(String(target.points));
+                setSubPanel((prev) => (prev === 'quick_likes' ? null : 'quick_likes'));
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-rose-400/50 bg-gradient-to-l from-rose-500/20 to-amber-500/20 py-2 text-xs font-extrabold text-rose-200 hover:from-rose-500/30 hover:to-amber-500/30 transition"
+            >
+              <Heart className="h-3.5 w-3.5 fill-rose-400 text-rose-400" />
+              <span>تغيير عدد اللايكات للعضو (الحالي: {target.likesCount} ❤️)</span>
+            </button>
+
+            {subPanel === 'quick_likes' && (
+              <div className="mt-2 rounded-2xl border border-rose-500/40 bg-slate-950/90 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {[1, 5, 10, 25, 50, -5].map((delta) => (
+                    <button
+                      key={delta}
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        const res = await callModerationAction({
+                          action: 'adjust_points',
+                          targetMemberId: target.id,
+                          likesDelta: delta,
+                          pointsDelta: 0,
+                        });
+                        if (res) {
+                          setFeedback(`تم تعديل اللايكات (${delta > 0 ? `+${delta}` : delta})`);
+                          setExactLikesInput(String(Math.max(0, target.likesCount + delta)));
+                        }
+                      }}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition ${
+                        delta > 0
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                          : 'border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
+                      }`}
+                    >
+                      {delta > 0 ? `+${delta}` : delta} ❤️
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] text-slate-400">
+                      تعيين عدد اللايكات مباشرة
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={exactLikesInput}
+                      onChange={(e) => setExactLikesInput(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-bold text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] text-slate-400">
+                      تعيين النقاط مباشرة
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={exactPointsInput}
+                      onChange={(e) => setExactPointsInput(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-bold text-white"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    const res = await callModerationAction({
+                      action: 'adjust_points',
+                      targetMemberId: target.id,
+                      setLikes: Number(exactLikesInput || 0),
+                      setPoints: Number(exactPointsInput || 0),
+                    });
+                    if (res) {
+                      setFeedback(`تم تعيين رصيد اللايكات إلى ${exactLikesInput} بنجاح`);
+                      setSubPanel(null);
+                    }
+                  }}
+                  className="w-full rounded-xl bg-rose-600 py-2 text-xs font-extrabold text-white hover:bg-rose-500"
+                >
+                  حفظ عدد اللايكات والنقاط الجديد
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         {/* Quick WebRTC Call Buttons */}
@@ -584,6 +705,7 @@ export function MemberContextMenu({
                       {act.key === 'send_announcement' && <Megaphone className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
                       {act.key === 'send_gift' && <Gift className="h-3.5 w-3.5 text-pink-400 shrink-0" />}
                       {act.key === 'official_warn' && <Bell className="h-3.5 w-3.5 text-rose-400 shrink-0" />}
+                      {act.key === 'ghost_whisper' && <Sparkles className="h-3.5 w-3.5 text-purple-400 shrink-0" />}
                       {act.key === 'stealth_mode' && <EyeOff className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
                       {act.key === 'create_temp_room' && <Flame className="h-3.5 w-3.5 text-purple-400 shrink-0" />}
                       {act.key === 'move_user' && <Shield className="h-3.5 w-3.5 text-emerald-400 shrink-0" />}
@@ -685,8 +807,8 @@ export function MemberContextMenu({
             )}
 
             {subPanel === 'change_nick' && (
-              <div className="rounded-2xl border border-pink-500/30 bg-slate-950/80 p-3.5 space-y-2">
-                <h5 className="text-xs font-bold text-pink-300">تغيير النك والزخرفة</h5>
+              <div className="rounded-2xl border border-pink-500/30 bg-slate-950/80 p-3.5 space-y-2.5">
+                <h5 className="text-xs font-bold text-pink-300">تغيير النك والزخرفة وبنر الاسم</h5>
                 <input
                   type="text"
                   value={newNick}
@@ -701,6 +823,50 @@ export function MemberContextMenu({
                   placeholder="الاسم المزخرف"
                   className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-white"
                 />
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/70 p-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-pink-500/40 bg-pink-500/15 px-2.5 py-1.5 text-[11px] font-bold text-pink-200 hover:bg-pink-500/25">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{uploadingBanner ? 'جاري الرفع...' : 'رفع بنر اسم خاص للعضو'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      disabled={uploadingBanner}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!f) return;
+                        setUploadingBanner(true);
+                        try {
+                          const up = await uploadTenantMediaClient(slug, 'banner', f);
+                          setMemberBannerMediaId(up.id);
+                          setFeedback('تم رفع البنر — اضغط حفظ لتطبيقه');
+                        } catch (err) {
+                          setFeedback(err instanceof Error ? err.message : 'فشل رفع البنر');
+                        } finally {
+                          setUploadingBanner(false);
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  {memberBannerMediaId && (
+                    <div className="flex items-center gap-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={`/api/t/${slug}/media/${memberBannerMediaId}`}
+                        alt="معاينة البنر"
+                        className="h-6 max-w-[130px] rounded bg-white px-1 object-contain"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setMemberBannerMediaId(null)}
+                        className="text-[11px] text-rose-400 hover:underline"
+                      >
+                        إزالة
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={async () => {
@@ -709,15 +875,16 @@ export function MemberContextMenu({
                       targetMemberId: target.id,
                       newNickname: newNick,
                       newDecoratedNick: newDecorated,
+                      nameBannerMediaId: memberBannerMediaId,
                     });
                     if (res) {
-                      setFeedback('تم تغيير الاسم بنجاح');
+                      setFeedback('تم حفظ الاسم والبنر بنجاح');
                       setSubPanel(null);
                     }
                   }}
                   className="w-full rounded-xl bg-pink-600 py-2 text-xs font-bold text-white"
                 >
-                  حفظ النك الجديد
+                  حفظ النك والبنر
                 </button>
               </div>
             )}
@@ -763,6 +930,61 @@ export function MemberContextMenu({
                   className="w-full rounded-xl bg-purple-600 py-2 text-xs font-bold text-white"
                 >
                   تطبيق الرتبة
+                </button>
+              </div>
+            )}
+
+            {subPanel === 'ghost_whisper' && (
+              <div className="rounded-2xl border border-purple-500/40 bg-purple-950/50 p-3.5 space-y-2">
+                <h5 className="text-xs font-bold text-purple-200">
+                  🤫 همسة سرية داخل الشات العام (تظهر لك ولـ {target.decoratedNick} فقط)
+                </h5>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={whisperText}
+                  onChange={(e) => setWhisperText(e.target.value)}
+                  placeholder="اكتب همستك السرية..."
+                  className="w-full rounded-lg border border-purple-400/30 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  disabled={busy || !whisperText.trim()}
+                  onClick={async () => {
+                    setBusy(true);
+                    setFeedback(null);
+                    try {
+                      const res = await fetch(
+                        `/api/t/${encodeURIComponent(slug)}/messages`,
+                        {
+                          method: 'POST',
+                          headers: buildTenantFetchHeaders({
+                            'content-type': 'application/json',
+                          }),
+                          body: JSON.stringify({
+                            roomId: viewer.currentRoomId,
+                            kind: 'text',
+                            content: whisperText.trim(),
+                            whisperTargetMemberId: target.id,
+                          }),
+                        }
+                      );
+                      const data = (await res.json().catch(() => ({}))) as { error?: string };
+                      if (!res.ok) {
+                        setFeedback(data.error || 'تعذر إرسال الهمسة');
+                        return;
+                      }
+                      setWhisperText('');
+                      setSubPanel(null);
+                      setFeedback('تم إرسال الهمسة السرية في الشات العام بنجاح 🤫');
+                      await onRefreshSync();
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="w-full rounded-xl bg-purple-600 py-2 text-xs font-extrabold text-white hover:bg-purple-500 disabled:opacity-50"
+                >
+                  إرسال الهمسة السرية 🤫
                 </button>
               </div>
             )}

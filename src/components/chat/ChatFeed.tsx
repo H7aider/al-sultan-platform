@@ -61,13 +61,24 @@ function formatRelMin(iso: string): string {
 
 function parsePresenceContent(content: string): {
   isPresence: boolean;
+  isRoyal: boolean;
   prefix: string;
   roomBadge: string | null;
 } {
+  const royalPrefix = '👑✨ دخول ملكي — هذا المستخدم قد دخل ';
+  if (content.startsWith(royalPrefix)) {
+    return {
+      isPresence: true,
+      isRoyal: true,
+      prefix: '👑✨ دخول ملكي — شرّفنا بدخول',
+      roomBadge: content.slice(royalPrefix.length).trim() || null,
+    };
+  }
   const joinPrefix = 'هذا المستخدم قد دخل ';
   if (content.startsWith(joinPrefix)) {
     return {
       isPresence: true,
+      isRoyal: false,
       prefix: 'هذا المستخدم قد دخل',
       roomBadge: content.slice(joinPrefix.length).trim() || null,
     };
@@ -76,14 +87,15 @@ function parsePresenceContent(content: string): {
   if (content.startsWith(movePrefix)) {
     return {
       isPresence: true,
+      isRoyal: false,
       prefix: 'هذا المستخدم انتقل إلى',
       roomBadge: content.slice(movePrefix.length).trim() || null,
     };
   }
   if (content.startsWith('( هذا المستخدم ') || content.startsWith('هذا المستخدم ')) {
-    return { isPresence: true, prefix: content, roomBadge: null };
+    return { isPresence: true, isRoyal: false, prefix: content, roomBadge: null };
   }
-  return { isPresence: false, prefix: content, roomBadge: null };
+  return { isPresence: false, isRoyal: false, prefix: content, roomBadge: null };
 }
 
 export function ChatFeed({
@@ -141,7 +153,8 @@ export function ChatFeed({
     (m) =>
       m.kind === 'system' &&
       m.senderMemberId === viewer.memberId &&
-      m.content.startsWith('هذا المستخدم قد دخل ')
+      (m.content.startsWith('هذا المستخدم قد دخل ') ||
+        m.content.startsWith('👑✨ دخول ملكي — هذا المستخدم قد دخل '))
   );
 
   const welcomeBannerText = roomWelcomeMessage?.trim() || tenantWelcomeMessage?.trim() || null;
@@ -292,9 +305,13 @@ export function ChatFeed({
                     <div
                       data-testid={`message-${msg.id}`}
                       className={
-                        isClassic
-                          ? 'flex items-center gap-2.5 bg-[#fff9f0] px-3 py-2'
-                          : 'flex items-center gap-2.5 rounded-2xl border border-white/5 bg-slate-900/55 px-3.5 py-2'
+                        presence.isRoyal
+                          ? isClassic
+                            ? 'flex items-center gap-2.5 border-y border-amber-400 bg-gradient-to-l from-amber-100 via-yellow-50 to-amber-100 px-3 py-2.5 shadow-sm'
+                            : 'flex items-center gap-2.5 rounded-2xl border border-amber-400/60 bg-gradient-to-l from-amber-500/25 via-yellow-500/15 to-amber-500/20 px-3.5 py-2.5 shadow-[0_0_20px_-6px_rgba(245,158,11,0.65)]'
+                          : isClassic
+                            ? 'flex items-center gap-2.5 bg-[#fff9f0] px-3 py-2'
+                            : 'flex items-center gap-2.5 rounded-2xl border border-white/5 bg-slate-900/55 px-3.5 py-2'
                       }
                     >
                       <button
@@ -341,7 +358,16 @@ export function ChatFeed({
                                 : msg.senderColorSnapshot || '#f8fafc',
                             }}
                           >
-                            {msg.senderNickSnapshot}
+                            {sender?.bannerMediaId ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={`/api/t/${slug}/media/${sender.bannerMediaId}`}
+                                alt={msg.senderNickSnapshot}
+                                className="h-6 max-w-[175px] object-contain"
+                              />
+                            ) : (
+                              msg.senderNickSnapshot
+                            )}
                           </button>
                           <span
                             className={`mr-auto text-[10px] ${
@@ -447,22 +473,31 @@ export function ChatFeed({
             const isMine = msg.senderMemberId === viewer.memberId;
             const canDelete = isMine || canDeleteAny;
 
+            const isWhisper = Boolean(msg.whisperTargetMemberId);
+            const whisperPeer = msg.whisperTargetMemberId
+              ? memberMap.get(msg.whisperTargetMemberId)
+              : null;
+
             return (
               <article
                 key={msg.id}
                 data-testid={`message-${msg.id}`}
                 className={
-                  isClassic
-                    ? `group px-3 py-2 transition ${
-                        sender?.isFeaturedVip
-                          ? 'bg-amber-50/70 hover:bg-amber-50'
-                          : 'bg-white hover:bg-slate-50/80'
-                      }`
-                    : `group rounded-2xl border px-3.5 py-2.5 transition ${
-                        sender?.isFeaturedVip
-                          ? 'border-amber-400/35 bg-amber-500/5 shadow-[0_0_15px_-5px_rgba(245,158,11,0.35)]'
-                          : 'border-white/5 bg-slate-900/65 hover:border-white/15'
-                      }`
+                  isWhisper
+                    ? isClassic
+                      ? 'group border-r-4 border-purple-600 bg-purple-50/90 px-3 py-2 transition'
+                      : 'group rounded-2xl border border-purple-400/50 bg-purple-950/55 px-3.5 py-2.5 shadow-[0_0_15px_-5px_rgba(168,85,247,0.5)] transition'
+                    : isClassic
+                      ? `group px-3 py-2 transition ${
+                          sender?.isFeaturedVip
+                            ? 'bg-amber-50/70 hover:bg-amber-50'
+                            : 'bg-white hover:bg-slate-50/80'
+                        }`
+                      : `group rounded-2xl border px-3.5 py-2.5 transition ${
+                          sender?.isFeaturedVip
+                            ? 'border-amber-400/35 bg-amber-500/5 shadow-[0_0_15px_-5px_rgba(245,158,11,0.35)]'
+                            : 'border-white/5 bg-slate-900/65 hover:border-white/15'
+                        }`
                 }
               >
                 <div className="flex items-start gap-2.5">
@@ -519,8 +554,27 @@ export function ChatFeed({
                             : msg.senderColorSnapshot || '#ffffff',
                         }}
                       >
-                        {msg.senderNickSnapshot}
+                        {sender?.bannerMediaId ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={`/api/t/${slug}/media/${sender.bannerMediaId}`}
+                            alt={msg.senderNickSnapshot}
+                            title={msg.senderNickSnapshot}
+                            className="h-7 max-w-[190px] object-contain"
+                          />
+                        ) : (
+                          msg.senderNickSnapshot
+                        )}
                       </button>
+
+                      {isWhisper && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-purple-400/60 bg-purple-600/20 px-2 py-0.5 text-[10px] font-extrabold text-purple-600 dark:text-purple-200">
+                          🤫 همسة سرية{' '}
+                          {msg.senderMemberId === viewer.memberId
+                            ? `إلى ${whisperPeer?.decoratedNick ?? 'العضو'}`
+                            : 'لك فقط'}
+                        </span>
+                      )}
 
                       {msg.platformBadge === 'super_admin' ? (
                         <span

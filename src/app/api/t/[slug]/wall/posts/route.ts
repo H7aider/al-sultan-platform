@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm';
 import { db } from '@/db';
 import { wallComments, wallPosts, wallPostsTempArchive } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
+import { checkLikeRequirement } from '@/lib/like-gates';
 import { fetchTenantMedia } from '@/lib/media';
 import {
   applySocialWordFilter,
@@ -266,6 +267,20 @@ export async function POST(
       return NextResponse.json(
         { error: 'العضوية غير موجودة', code: 'MEMBER_NOT_FOUND' },
         { status: 404 }
+      );
+    }
+
+    const settings = await scope.getSettings();
+    const wallGate = checkLikeRequirement({
+      actor: authCtx,
+      currentLikes: member.likesCount,
+      rawRequirements: settings?.likeRequirementsJson,
+      feature: 'wallPost',
+    });
+    if (!wallGate.allowed) {
+      return NextResponse.json(
+        { error: wallGate.error, code: 'MIN_LIKES_REQUIRED' },
+        { status: 403 }
       );
     }
 

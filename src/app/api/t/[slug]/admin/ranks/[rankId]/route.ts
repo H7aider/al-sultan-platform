@@ -12,6 +12,7 @@ import { requireTenantAdminAuth } from '@/components/admin/admin-auth';
 import {
   adminErrorResponse,
   AdminValidationError,
+  assertTenantMediaExists,
   parseJsonBody,
   parsePositiveId,
   serializeRankRow,
@@ -39,7 +40,7 @@ export async function GET(
     if (!rank) {
       throw new AdminValidationError(404, 'RANK_NOT_FOUND', 'الرتبة غير موجودة');
     }
-    return Response.json({ rank: serializeRankRow(rank) });
+    return Response.json({ rank: serializeRankRow(rank, ctx.tenant.slug) });
   } catch (err) {
     return adminErrorResponse(err);
   }
@@ -60,7 +61,10 @@ export async function PATCH(
       throw new AdminValidationError(404, 'RANK_NOT_FOUND', 'الرتبة غير موجودة');
     }
 
-    const isFullOwnerOrSuper = ctx.platformRole === 'super_admin' || ctx.rankWeight >= 100;
+    const isFullOwnerOrSuper =
+      ctx.platformRole === 'super_admin' ||
+      ctx.roleKey === 'owner' ||
+      ctx.rankWeight >= 100;
     const isProtectedSystem = existing.isSystem || SYSTEM_RANK_KEYS.has(existing.keyName);
     if (!isFullOwnerOrSuper && isProtectedSystem) {
       throw new AdminValidationError(
@@ -82,11 +86,11 @@ export async function PATCH(
     let weight = existing.weight;
     if (body.weight !== undefined) {
       const nextWeight = Number(body.weight);
-      if (existing.keyName === 'owner' && nextWeight !== 100) {
-        throw new AdminValidationError(403, 'PROTECTED_SYSTEM_RANK', 'لا يمكن تغيير وزن رتبة صاحب الشات عن 100');
+      if (!Number.isSafeInteger(nextWeight) || nextWeight < 0 || nextWeight > 999999) {
+        throw new AdminValidationError(400, 'INVALID_RANK_WEIGHT', 'وزن الرتبة يجب أن يكون عدداً صحيحاً بين 0 و 999999');
       }
-      if (existing.keyName !== 'owner' && (!Number.isSafeInteger(nextWeight) || nextWeight < 0 || nextWeight >= 100)) {
-        throw new AdminValidationError(400, 'INVALID_RANK_WEIGHT', 'وزن الرتبة يجب أن يكون بين 0 و 99');
+      if (existing.keyName === 'owner' && nextWeight < 100) {
+        throw new AdminValidationError(403, 'PROTECTED_SYSTEM_RANK', 'لا يمكن تخفيض وزن رتبة صاحب الشات عن 100');
       }
       if ((existing.keyName === 'visitor' || existing.keyName === 'member') && nextWeight >= 50) {
         throw new AdminValidationError(
@@ -106,6 +110,14 @@ export async function PATCH(
       typeof body.badgeIcon === 'string' && body.badgeIcon.trim().length > 0
         ? body.badgeIcon.trim().slice(0, 32)
         : existing.badgeIcon;
+
+    const bannerMediaId =
+      body.bannerMediaId !== undefined
+        ? await assertTenantMediaExists(
+            ctx.scope,
+            typeof body.bannerMediaId === 'string' ? body.bannerMediaId : null
+          )
+        : existing.bannerMediaId;
 
     let mask = parsePermissionsMask(existing.permissionsMask);
     if (Array.isArray(body.permissions)) {
@@ -158,6 +170,7 @@ export async function PATCH(
       weight,
       color,
       badgeIcon,
+      bannerMediaId,
       permissionsMask: serializePermissionsMask(mask),
       permissionsJson: decodePermissions(mask),
     });
@@ -177,11 +190,12 @@ export async function PATCH(
       metadataJson: {
         keyName: updated.keyName,
         weight: updated.weight,
+        bannerMediaId: updated.bannerMediaId,
         permissionsCount: decodePermissions(mask).length,
       },
     });
 
-    return Response.json({ rank: serializeRankRow(updated) });
+    return Response.json({ rank: serializeRankRow(updated, ctx.tenant.slug) });
   } catch (err) {
     return adminErrorResponse(err);
   }

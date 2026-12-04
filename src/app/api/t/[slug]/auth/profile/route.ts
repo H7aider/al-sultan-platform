@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
 import { matchWordFilters } from '@/lib/arabic';
+import { checkLikeRequirement } from '@/lib/like-gates';
 import { fetchTenantMedia } from '@/lib/media';
 import {
   getRouteParams,
@@ -41,7 +42,53 @@ export async function PATCH(
     };
 
     const patch: Record<string, unknown> = {};
-    const filters = await scope.listWordFilters(true);
+    const [filters, settings] = await Promise.all([
+      scope.listWordFilters(true),
+      scope.getSettings(),
+    ]);
+
+    const wantsProfileTextChange =
+      (typeof body.nickname === 'string' && body.nickname.trim() !== member.nickname) ||
+      (body.decoratedNick !== undefined &&
+        (body.decoratedNick?.trim() || member.nickname) !==
+          (member.decoratedNick ?? member.nickname)) ||
+      (body.statusBio !== undefined &&
+        (body.statusBio?.trim() || null) !== (member.statusBio ?? null));
+
+    if (wantsProfileTextChange) {
+      const gate = checkLikeRequirement({
+        actor: authCtx,
+        currentLikes: member.likesCount,
+        rawRequirements: settings?.likeRequirementsJson,
+        feature: 'profileEdit',
+      });
+      if (!gate.allowed) {
+        return NextResponse.json(
+          { error: gate.error, code: 'MIN_LIKES_REQUIRED' },
+          { status: 403 }
+        );
+      }
+    }
+
+    if (
+      body.avatarMediaId !== undefined &&
+      body.avatarMediaId !== null &&
+      body.avatarMediaId !== '' &&
+      body.avatarMediaId !== member.avatarMediaId
+    ) {
+      const gate = checkLikeRequirement({
+        actor: authCtx,
+        currentLikes: member.likesCount,
+        rawRequirements: settings?.likeRequirementsJson,
+        feature: 'avatar',
+      });
+      if (!gate.allowed) {
+        return NextResponse.json(
+          { error: gate.error, code: 'MIN_LIKES_REQUIRED' },
+          { status: 403 }
+        );
+      }
+    }
 
     if (typeof body.nickname === 'string') {
       const trimmed = body.nickname.trim();

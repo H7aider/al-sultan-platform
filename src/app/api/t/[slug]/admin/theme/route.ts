@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { tenants } from '@/db/schema';
+import { normalizeLikeRequirements } from '@/lib/like-gates';
 import { requireTenantAdminAuth } from '@/components/admin/admin-auth';
 import {
   adminErrorResponse,
@@ -53,6 +54,7 @@ export async function GET(
         allowRegistration: settings?.allowRegistration ?? true,
         defaultRoomId: settings?.defaultRoomId ?? null,
         likeCooldownHours: settings?.likeCooldownHours ?? 24,
+        likeRequirements: normalizeLikeRequirements(settings?.likeRequirementsJson),
       },
     });
   } catch (err) {
@@ -171,6 +173,11 @@ async function handleSaveTheme(
       likeCooldownHours = hours;
     }
 
+    const likeRequirementsJson =
+      body.likeRequirements !== undefined
+        ? normalizeLikeRequirements(body.likeRequirements)
+        : normalizeLikeRequirements(current?.likeRequirementsJson);
+
     await db
       .update(tenants)
       .set({
@@ -192,6 +199,7 @@ async function handleSaveTheme(
       allowRegistration,
       defaultRoomId,
       likeCooldownHours,
+      likeRequirementsJson,
     });
 
     await ctx.scope.writeAuditLog({
@@ -232,6 +240,9 @@ async function handleSaveTheme(
         allowRegistration: updatedSettings?.allowRegistration ?? allowRegistration,
         defaultRoomId: updatedSettings?.defaultRoomId ?? defaultRoomId,
         likeCooldownHours: updatedSettings?.likeCooldownHours ?? likeCooldownHours,
+        likeRequirements: normalizeLikeRequirements(
+          updatedSettings?.likeRequirementsJson ?? likeRequirementsJson
+        ),
       },
     });
   } catch (err) {

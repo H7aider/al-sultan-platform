@@ -378,11 +378,11 @@ export async function requireTenantAuth(
 
   if (effectivePlatformRole === 'super_admin') {
     roleKey = 'super_admin';
-    rankWeight = 999;
+    rankWeight = 999_999;
     permissionsMask = ALL_PERMISSIONS_MASK;
   } else if (effectivePlatformRole === 'support') {
     roleKey = 'support';
-    rankWeight = 900;
+    rankWeight = 999_990;
     permissionsMask = SUPPORT_DEFAULT_MASK;
   } else if (member.rankId) {
     const liveRank = await scope.getRankById(member.rankId);

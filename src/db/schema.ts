@@ -93,6 +93,7 @@ export const tenantSettings = mysqlTable(
     staffLoginShowRoster: boolean('staff_login_show_roster').notNull().default(true),
     staffLoginLogoMediaId: char('staff_login_logo_media_id', { length: 36 }),
     likeCooldownHours: int('like_cooldown_hours').notNull().default(24),
+    likeRequirementsJson: json('like_requirements_json').$type<Record<string, number> | null>(),
     updatedAt: datetime('updated_at', { fsp: 3, mode: 'date' }).notNull(),
   },
   (t) => [uniqueIndex('uq_tenant_settings_tenant').on(t.tenantId)]
@@ -109,6 +110,7 @@ export const tenantRanks = mysqlTable(
     weight: int('weight').notNull().default(10),
     color: varchar('color', { length: 32 }).notNull().default('#38bdf8'),
     badgeIcon: varchar('badge_icon', { length: 32 }).notNull().default('user'),
+    bannerMediaId: char('banner_media_id', { length: 36 }),
     permissionsMask: varchar('permissions_mask', { length: 32 }).notNull().default('0'),
     permissionsJson: json('permissions_json').$type<string[] | null>(),
     isSystem: boolean('is_system').notNull().default(false),
@@ -144,6 +146,7 @@ export const tenantMembers = mysqlTable(
     isFeaturedVip: boolean('is_featured_vip').notNull().default(false),
     avatarMediaId: char('avatar_media_id', { length: 36 }),
     coverMediaId: char('cover_media_id', { length: 36 }),
+    nameBannerMediaId: char('name_banner_media_id', { length: 36 }),
     statusBio: varchar('status_bio', { length: 255 }),
     country: varchar('country', { length: 64 }).notNull().default('SA'),
     likesCount: int('likes_count').notNull().default(0),
@@ -221,6 +224,8 @@ export const rooms = mysqlTable(
     isDefault: boolean('is_default').notNull().default(false),
     iconMediaId: char('icon_media_id', { length: 36 }),
     color: varchar('color', { length: 32 }).notNull().default('#d97706'),
+    ambianceEffect: varchar('ambiance_effect', { length: 32 }),
+    spotlightText: varchar('spotlight_text', { length: 255 }),
     createdByMemberId: bigint('created_by_member_id', { mode: 'number', unsigned: true }),
     lastActivityAt: datetime('last_activity_at', { fsp: 3, mode: 'date' }).notNull(),
     createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
@@ -257,6 +262,7 @@ export const messages = mysqlTable(
     content: text('content').notNull(),
     mediaId: char('media_id', { length: 36 }),
     replyToMessageId: bigint('reply_to_message_id', { mode: 'number', unsigned: true }),
+    whisperTargetMemberId: bigint('whisper_target_member_id', { mode: 'number', unsigned: true }),
     mentionsJson: json('mentions_json').$type<string[] | null>(),
     reactionsJson: json('reactions_json').$type<Record<string, number[]> | null>(),
     isDeleted: boolean('is_deleted').notNull().default(false),
@@ -700,6 +706,26 @@ export const wallPostsTempArchive = mysqlTable(
   ]
 );
 
+// 30. member_stories (24h ephemeral stories for ranks with POST_STORY permission)
+export const memberStories = mysqlTable(
+  'member_stories',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    memberId: bigint('member_id', { mode: 'number', unsigned: true }).notNull(),
+    caption: varchar('caption', { length: 280 }).notNull().default(''),
+    mediaId: char('media_id', { length: 36 }),
+    bgGradient: varchar('bg_gradient', { length: 64 }).notNull().default('from-amber-600 to-rose-700'),
+    viewsJson: json('views_json').$type<number[] | null>(),
+    expiresAt: datetime('expires_at', { fsp: 3, mode: 'date' }).notNull(),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    index('idx_member_stories_tenant').on(t.tenantId, t.expiresAt, t.id),
+    index('idx_member_stories_member').on(t.tenantId, t.memberId, t.id),
+  ]
+);
+
 export const schema = {
   platformUsers,
   tenants,
@@ -730,4 +756,5 @@ export const schema = {
   memberAlerts,
   announcements,
   wallPostsTempArchive,
+  memberStories,
 };

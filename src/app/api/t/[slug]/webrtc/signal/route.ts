@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
+import { checkLikeRequirement } from '@/lib/like-gates';
 import {
   getRouteParams,
   insertWebrtcSignal,
@@ -57,6 +58,28 @@ export async function POST(
         { error: 'العضو المستلم غير موجود في هذا الشات', code: 'TARGET_NOT_FOUND' },
         { status: 404 }
       );
+    }
+
+    if (
+      (signalType === 'ring' || signalType === 'offer') &&
+      (callMode === 'audio' || callMode === 'video')
+    ) {
+      const [caller, settings] = await Promise.all([
+        scope.getMemberById(authCtx.memberId),
+        scope.getSettings(),
+      ]);
+      const gate = checkLikeRequirement({
+        actor: authCtx,
+        currentLikes: caller?.likesCount ?? 0,
+        rawRequirements: settings?.likeRequirementsJson,
+        feature: callMode === 'video' ? 'videoCall' : 'voiceCall',
+      });
+      if (!gate.allowed) {
+        return NextResponse.json(
+          { error: gate.error, code: 'MIN_LIKES_REQUIRED' },
+          { status: 403 }
+        );
+      }
     }
 
     if (authCtx.platformRole !== 'super_admin') {

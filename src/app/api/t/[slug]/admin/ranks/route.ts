@@ -11,6 +11,7 @@ import { requireTenantAdminAuth } from '@/components/admin/admin-auth';
 import {
   adminErrorResponse,
   AdminValidationError,
+  assertTenantMediaExists,
   parseJsonBody,
   serializeRankRow,
   validateHexColor,
@@ -64,7 +65,7 @@ export async function GET(
     const ranks = await ctx.scope.listRanks();
 
     return Response.json({
-      ranks: ranks.map(serializeRankRow),
+      ranks: ranks.map((r) => serializeRankRow(r, ctx.tenant.slug)),
       permissionCatalog: PERMISSION_META,
     });
   } catch (err) {
@@ -101,15 +102,18 @@ export async function POST(
     }
 
     const weight = Number(body.weight);
-    if (!Number.isSafeInteger(weight) || weight < 0 || weight >= 100) {
+    if (!Number.isSafeInteger(weight) || weight < 0 || weight > 999999) {
       throw new AdminValidationError(
         400,
         'INVALID_RANK_WEIGHT',
-        'وزن الرتبة المخصصة يجب أن يكون عدداً صحيحاً بين 0 و 99 (وزن 100 محجوز لصاحب الشات)'
+        'وزن الرتبة يجب أن يكون عدداً صحيحاً غير سالب (بدون حد أقصى 99 — حتى 999999)'
       );
     }
 
-    const isFullOwnerOrSuper = ctx.platformRole === 'super_admin' || ctx.rankWeight >= 100;
+    const isFullOwnerOrSuper =
+      ctx.platformRole === 'super_admin' ||
+      ctx.roleKey === 'owner' ||
+      ctx.rankWeight >= 100;
     if (!isFullOwnerOrSuper && weight >= ctx.rankWeight) {
       throw new AdminValidationError(
         403,
@@ -129,6 +133,14 @@ export async function POST(
         ? body.badgeIcon.trim().slice(0, 32)
         : 'award';
 
+    const bannerMediaId =
+      body.bannerMediaId !== undefined
+        ? await assertTenantMediaExists(
+            ctx.scope,
+            typeof body.bannerMediaId === 'string' ? body.bannerMediaId : null
+          )
+        : null;
+
     const { mask: rawMask, keys } = resolvePermissionsInput(body);
     if (!isFullOwnerOrSuper && (rawMask & ~ctx.permissionsMask) !== 0n) {
       throw new AdminValidationError(
@@ -144,6 +156,7 @@ export async function POST(
       weight,
       color,
       badgeIcon,
+      bannerMediaId,
       permissionsMask: serializePermissionsMask(mask),
       permissionsJson: keys,
       isSystem: false,
@@ -164,11 +177,12 @@ export async function POST(
       metadataJson: {
         keyName: created.keyName,
         weight: created.weight,
+        bannerMediaId: created.bannerMediaId,
         permissionsCount: keys.length,
       },
     });
 
-    return Response.json({ rank: serializeRankRow(created) }, { status: 201 });
+    return Response.json({ rank: serializeRankRow(created, ctx.tenant.slug) }, { status: 201 });
   } catch (err) {
     return adminErrorResponse(err);
   }

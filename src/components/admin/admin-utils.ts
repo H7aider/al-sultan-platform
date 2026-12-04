@@ -183,9 +183,14 @@ export async function assertTenantMediaExists(
 }
 
 export function serializeRankRow(
-  rank: typeof tenantRanks.$inferSelect
+  rank: typeof tenantRanks.$inferSelect,
+  slugOrIndex?: string | number
 ): AdminRankItem {
   const decoded: PermissionKey[] = decodePermissions(rank.permissionsMask);
+  const slug = typeof slugOrIndex === 'string' ? slugOrIndex : undefined;
+  const bannerUrls = slug
+    ? mediaUrlsFor(slug, rank.bannerMediaId)
+    : { publicUrl: null, adminPreviewUrl: null };
   return {
     id: rank.id,
     keyName: rank.keyName,
@@ -193,6 +198,9 @@ export function serializeRankRow(
     weight: rank.weight,
     color: rank.color,
     badgeIcon: rank.badgeIcon,
+    bannerMediaId: rank.bannerMediaId ?? null,
+    bannerUrl: bannerUrls.publicUrl,
+    bannerPreviewUrl: bannerUrls.adminPreviewUrl,
     permissionsMask: rank.permissionsMask,
     permissionsJson: decoded,
     isSystem: rank.isSystem,
@@ -223,6 +231,7 @@ export function sanitizeMemberRow(
     isFeaturedVip: member.isFeaturedVip,
     avatarMediaId: member.avatarMediaId ?? null,
     coverMediaId: member.coverMediaId ?? null,
+    nameBannerMediaId: member.nameBannerMediaId ?? null,
     statusBio: member.statusBio ?? null,
     country: member.country,
     likesCount: member.likesCount,

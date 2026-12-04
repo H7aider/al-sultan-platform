@@ -213,6 +213,7 @@ export async function GET(
       effectiveRoomId
         ? scope.listMessagesAfter(effectiveRoomId, effectiveAfterMessageId, 50, {
             minCreatedAt: authCtx.sessionCreatedAt,
+            viewerMemberId: authCtx.memberId,
           })
         : Promise.resolve([]),
       scope.listPrivateMessagesAfter(authCtx.memberId, afterPmId, 60, {

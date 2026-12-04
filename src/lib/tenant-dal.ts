@@ -233,38 +233,47 @@ export function createTenantScope(tenantId: number) {
       weight: number;
       color: string;
       badgeIcon: string;
+      bannerMediaId?: string | null;
       permissionsMask: string;
       permissionsJson?: string[] | null;
       isSystem?: boolean;
     }) {
       const now = new Date();
       if (input.id) {
+        const updateSet: Record<string, unknown> = {
+          nameAr: input.nameAr,
+          weight: input.weight,
+          color: input.color,
+          badgeIcon: input.badgeIcon,
+          permissionsMask: input.permissionsMask,
+          permissionsJson: input.permissionsJson ?? null,
+        };
+        if (input.bannerMediaId !== undefined) {
+          updateSet.bannerMediaId = input.bannerMediaId;
+        }
         await db
           .update(tenantRanks)
-          .set({
-            nameAr: input.nameAr,
-            weight: input.weight,
-            color: input.color,
-            badgeIcon: input.badgeIcon,
-            permissionsMask: input.permissionsMask,
-            permissionsJson: input.permissionsJson ?? null,
-          })
+          .set(updateSet)
           .where(and(eq(tenantRanks.tenantId, tid), eq(tenantRanks.id, input.id)));
         return this.getRankById(input.id);
       }
 
       const existing = await this.getRankByKey(input.keyName);
       if (existing) {
+        const updateSet: Record<string, unknown> = {
+          nameAr: input.nameAr,
+          weight: input.weight,
+          color: input.color,
+          badgeIcon: input.badgeIcon,
+          permissionsMask: input.permissionsMask,
+          permissionsJson: input.permissionsJson ?? null,
+        };
+        if (input.bannerMediaId !== undefined) {
+          updateSet.bannerMediaId = input.bannerMediaId;
+        }
         await db
           .update(tenantRanks)
-          .set({
-            nameAr: input.nameAr,
-            weight: input.weight,
-            color: input.color,
-            badgeIcon: input.badgeIcon,
-            permissionsMask: input.permissionsMask,
-            permissionsJson: input.permissionsJson ?? null,
-          })
+          .set(updateSet)
           .where(and(eq(tenantRanks.tenantId, tid), eq(tenantRanks.id, existing.id)));
         return this.getRankById(existing.id);
       }
@@ -276,6 +285,7 @@ export function createTenantScope(tenantId: number) {
         weight: input.weight,
         color: input.color,
         badgeIcon: input.badgeIcon,
+        bannerMediaId: input.bannerMediaId ?? null,
         permissionsMask: input.permissionsMask,
         permissionsJson: input.permissionsJson ?? null,
         isSystem: input.isSystem ?? false,
@@ -1017,18 +1027,61 @@ export function createTenantScope(tenantId: number) {
       return row ? Number(row.id) : 0;
     },
 
+    async getEarliestActiveSessionCreatedAtMap(
+      memberIds: number[]
+    ): Promise<Map<number, Date>> {
+      const map = new Map<number, Date>();
+      const uniqueIds = Array.from(
+        new Set(memberIds.filter((id) => Number.isSafeInteger(id) && id > 0))
+      );
+      if (uniqueIds.length === 0) return map;
+      const now = new Date();
+      const rows = await withDbRetry(() =>
+        db
+          .select({
+            memberId: tenantSessions.memberId,
+            createdAt: tenantSessions.createdAt,
+          })
+          .from(tenantSessions)
+          .where(
+            and(
+              eq(tenantSessions.tenantId, tid),
+              inArray(tenantSessions.memberId, uniqueIds),
+              eq(tenantSessions.isRevoked, false),
+              gt(tenantSessions.expiresAt, now)
+            )
+          )
+      );
+      for (const r of rows) {
+        const prev = map.get(r.memberId);
+        if (!prev || r.createdAt.getTime() < prev.getTime()) {
+          map.set(r.memberId, r.createdAt);
+        }
+      }
+      return map;
+    },
+
     async listMessagesAfter(
       roomId: number,
       afterId = 0,
       limit = 50,
-      opts?: { minCreatedAt?: Date }
+      opts?: { minCreatedAt?: Date; viewerMemberId?: number }
     ) {
+      const whisperFilter = opts?.viewerMemberId
+        ? or(
+            isNull(messages.whisperTargetMemberId),
+            eq(messages.senderMemberId, opts.viewerMemberId),
+            eq(messages.whisperTargetMemberId, opts.viewerMemberId)
+          )
+        : isNull(messages.whisperTargetMemberId);
+
       if (afterId <= 0) {
         const conds: SQL[] = [
           eq(messages.tenantId, tid),
           eq(messages.roomId, roomId),
           eq(messages.isDeleted, false),
         ];
+        if (whisperFilter) conds.push(whisperFilter);
         if (opts?.minCreatedAt) {
           conds.push(gte(messages.createdAt, opts.minCreatedAt));
         }
@@ -1048,6 +1101,7 @@ export function createTenantScope(tenantId: number) {
         eq(messages.isDeleted, false),
         gt(messages.id, afterId),
       ];
+      if (whisperFilter) conds.push(whisperFilter);
       if (opts?.minCreatedAt) {
         conds.push(gte(messages.createdAt, opts.minCreatedAt));
       }
@@ -1072,6 +1126,7 @@ export function createTenantScope(tenantId: number) {
       content: string;
       mediaId?: string | null;
       replyToMessageId?: number | null;
+      whisperTargetMemberId?: number | null;
       mentionsJson?: string[] | null;
     }) {
       const now = new Date();
@@ -1087,6 +1142,7 @@ export function createTenantScope(tenantId: number) {
         content: input.content,
         mediaId: input.mediaId ?? null,
         replyToMessageId: input.replyToMessageId ?? null,
+        whisperTargetMemberId: input.whisperTargetMemberId ?? null,
         mentionsJson: input.mentionsJson ?? null,
         isDeleted: false,
         createdAt: now,

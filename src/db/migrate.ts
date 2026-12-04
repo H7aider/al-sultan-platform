@@ -37,6 +37,7 @@ const EXPECTED_TABLES = [
   'member_alerts',
   'announcements',
   'wall_posts_temp_archive',
+  'member_stories',
 ] as const;
 
 const TABLE_DDLS: string[] = [
@@ -520,6 +521,29 @@ const TABLE_DDLS: string[] = [
     KEY \`idx_wall_archive_tenant\` (\`tenant_id\`, \`archived_at\`),
     KEY \`idx_wall_archive_expires\` (\`tenant_id\`, \`expires_at\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`member_stories\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`member_id\` BIGINT UNSIGNED NOT NULL,
+    \`caption\` VARCHAR(280) NOT NULL DEFAULT '',
+    \`media_id\` CHAR(36) NULL,
+    \`bg_gradient\` VARCHAR(64) NOT NULL DEFAULT 'from-amber-600 to-rose-700',
+    \`views_json\` JSON NULL,
+    \`expires_at\` DATETIME(3) NOT NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_member_stories_tenant\` (\`tenant_id\`, \`expires_at\`, \`id\`),
+    KEY \`idx_member_stories_member\` (\`tenant_id\`, \`member_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+];
+
+const ALTER_DDLS: string[] = [
+  'ALTER TABLE `tenant_settings` ADD COLUMN IF NOT EXISTS `like_requirements_json` JSON NULL',
+  'ALTER TABLE `tenant_ranks` ADD COLUMN IF NOT EXISTS `banner_media_id` CHAR(36) NULL',
+  'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `name_banner_media_id` CHAR(36) NULL',
+  'ALTER TABLE `rooms` ADD COLUMN IF NOT EXISTS `ambiance_effect` VARCHAR(32) NULL',
+  'ALTER TABLE `rooms` ADD COLUMN IF NOT EXISTS `spotlight_text` VARCHAR(255) NULL',
+  'ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `whisper_target_member_id` BIGINT UNSIGNED NULL',
 ];
 
 async function migrate(): Promise<void> {
@@ -555,6 +579,17 @@ async function migrate(): Promise<void> {
 
     for (const ddl of TABLE_DDLS) {
       await conn.query(ddl);
+    }
+
+    for (const alter of ALTER_DDLS) {
+      try {
+        await conn.query(alter);
+      } catch (err: unknown) {
+        const code = (err as { code?: string })?.code;
+        if (code !== 'ER_DUP_FIELDNAME') {
+          throw err;
+        }
+      }
     }
 
     const [rows] = await conn.query<mysql.RowDataPacket[]>('SHOW TABLES');

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Award, CheckSquare, Plus, Square, Trash2 } from 'lucide-react';
+import { Award, CheckSquare, Image as ImageIcon, Plus, Square, Trash2, Upload, X } from 'lucide-react';
 import type { PermissionKey } from '@/lib/permissions';
 import { adminFetch } from '../api-client';
 import { PERMISSION_META, type AdminRankItem } from '../types';
@@ -22,8 +22,12 @@ export function RanksPanel({
   const [weight, setWeight] = useState(40);
   const [color, setColor] = useState('#38bdf8');
   const [badgeIcon, setBadgeIcon] = useState('award');
+  const [bannerMediaId, setBannerMediaId] = useState<string | null>(null);
+  const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null);
+  const [uploadingBanner, setUploadingBanner] = useState(false);
   const [selectedPerms, setSelectedPerms] = useState<Set<PermissionKey>>(new Set());
   const [saving, setSaving] = useState(false);
+  const totalPerms = PERMISSION_META.length;
 
   const fetchRanks = useCallback(async () => {
     const res = await adminFetch<{ ranks: AdminRankItem[] }>(`/api/t/${slug}/admin/ranks`);
@@ -65,6 +69,8 @@ export function RanksPanel({
     setWeight(40);
     setColor('#38bdf8');
     setBadgeIcon('award');
+    setBannerMediaId(null);
+    setBannerPreviewUrl(null);
     setSelectedPerms(new Set());
   };
 
@@ -75,7 +81,29 @@ export function RanksPanel({
     setWeight(rank.weight);
     setColor(rank.color);
     setBadgeIcon(rank.badgeIcon);
+    setBannerMediaId(rank.bannerMediaId ?? null);
+    setBannerPreviewUrl(rank.bannerPreviewUrl ?? rank.bannerUrl ?? null);
     setSelectedPerms(new Set(rank.permissionsJson));
+  };
+
+  const handleUploadBanner = async (file: File) => {
+    setUploadingBanner(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('kind', 'banner');
+      const res = await adminFetch<{ id: string; adminPreviewUrl: string }>(
+        `/api/t/${slug}/admin/media`,
+        { method: 'POST', body: fd }
+      );
+      setBannerMediaId(res.id);
+      setBannerPreviewUrl(res.adminPreviewUrl);
+      onNotify('تم رفع بنر الرتبة بنجاح', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر رفع بنر الرتبة', 'error');
+    } finally {
+      setUploadingBanner(false);
+    }
   };
 
   const togglePerm = (key: PermissionKey) => {
@@ -97,9 +125,10 @@ export function RanksPanel({
           method: 'PATCH',
           body: JSON.stringify({
             nameAr,
-            weight: editing.keyName === 'owner' ? 100 : Number(weight),
+            weight: Number(weight),
             color,
             badgeIcon,
+            bannerMediaId,
             permissions,
           }),
         });
@@ -113,6 +142,7 @@ export function RanksPanel({
             weight: Number(weight),
             color,
             badgeIcon,
+            bannerMediaId,
             permissions,
           }),
         });
@@ -143,9 +173,11 @@ export function RanksPanel({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-white">إدارة الدرجات والرتب (25 صلاحية)</h2>
+          <h2 className="text-xl font-bold text-white">
+            إدارة الدرجات والرتب ({totalPerms} صلاحية — أوزان لا نهائية + بنرات)
+          </h2>
           <p className="text-sm text-slate-400">
-            إنشاء رتب مخصصة وتحديد أوزانها ومصفوفة الصلاحيات الكاملة (من 0 إلى 24 بت)
+            أنشئ عدداً لا نهائياً من الرتب بأي وزن (الأعلى يظهر أولاً في المتواجدين)، واربط كل رتبة ببنر صورة يظهر بدل الاسم
           </p>
         </div>
         <button
@@ -175,9 +207,9 @@ export function RanksPanel({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <span
-                      className="flex h-8 w-8 items-center justify-center rounded-xl border"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
                       style={{
                         borderColor: `${r.color}55`,
                         backgroundColor: `${r.color}22`,
@@ -186,11 +218,21 @@ export function RanksPanel({
                     >
                       <Award className="h-4 w-4" />
                     </span>
-                    <div>
-                      <div className="font-bold text-white">{r.nameAr}</div>
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">{r.nameAr}</div>
                       <div className="text-xs text-slate-400">
-                        {r.keyName} • الوزن: {r.weight} • الصلاحيات: {r.permissionsJson.length}/25
+                        {r.keyName} • الوزن: {r.weight} • الصلاحيات: {r.permissionsJson.length}/{totalPerms}
                       </div>
+                      {(r.bannerPreviewUrl || r.bannerUrl) && (
+                        <div className="mt-1.5 inline-flex items-center rounded-lg border border-slate-700 bg-white px-2 py-0.5">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={r.bannerPreviewUrl || r.bannerUrl || ''}
+                            alt={`بنر ${r.nameAr}`}
+                            className="h-6 max-w-[160px] object-contain"
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -272,17 +314,16 @@ export function RanksPanel({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-300">
-                وزن الرتبة (0 إلى 99)
+                وزن الرتبة (بلا حد — كلما زاد الرقم ارتفع الترتيب في المتواجدين)
               </label>
               <input
                 type="number"
-                min={0}
-                max={editing?.keyName === 'owner' ? 100 : 99}
-                disabled={editing?.keyName === 'owner'}
+                min={editing?.keyName === 'owner' ? 100 : 0}
+                max={999999}
                 value={weight}
                 onChange={(e) => setWeight(Number(e.target.value))}
                 required
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-50"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
               />
             </div>
             <div>
@@ -305,13 +346,80 @@ export function RanksPanel({
             </div>
           </div>
 
+          {/* Rank Name Image Banner Upload */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ImageIcon className="h-4 w-4 text-amber-400" />
+                <div>
+                  <div className="text-xs font-bold text-white">
+                    بنر الرتبة (صورة تظهر بدل الاسم في المتواجدين والشات)
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    ارفع صورة PNG/GIF/WebP شفافة (مقاس مقترح 220×40) لتمييز أصحاب هذه الرتبة
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{uploadingBanner ? 'جاري الرفع...' : 'رفع بنر الرتبة'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    disabled={uploadingBanner}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) void handleUploadBanner(f);
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                {bannerMediaId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBannerMediaId(null);
+                      setBannerPreviewUrl(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/20"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>إزالة</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            {bannerPreviewUrl && (
+              <div className="flex items-center gap-3 rounded-xl border border-slate-700 bg-white px-3 py-2">
+                <div
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white"
+                  style={{ backgroundColor: color }}
+                >
+                  {(nameAr || 'ر').slice(0, 1)}
+                </div>
+                <div className="min-w-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={bannerPreviewUrl}
+                    alt="معاينة بنر الرتبة"
+                    className="h-7 max-w-[200px] object-contain"
+                  />
+                  <div className="text-[10px] text-slate-500">معاينة الظهور في قائمة المتواجدين والشات</div>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div>
             <div className="mb-2 text-xs font-semibold text-amber-300">
-              مصفوفة الصلاحيات ({selectedPerms.size} / 25 محددة)
+              مصفوفة الصلاحيات ({selectedPerms.size} / {totalPerms} محددة)
             </div>
-            <div className="grid max-h-80 grid-cols-1 gap-2 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:grid-cols-2">
+            <div className="grid max-h-96 grid-cols-1 gap-2 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:grid-cols-2">
               {PERMISSION_META.map((perm) => {
                 const checked = selectedPerms.has(perm.key);
+                const isNew = perm.bit >= 25;
                 return (
                   <button
                     key={perm.key}
@@ -320,11 +428,20 @@ export function RanksPanel({
                     className={`flex items-center justify-between rounded-xl border px-3 py-2 text-start text-xs transition ${
                       checked
                         ? 'border-amber-500/50 bg-amber-500/10 text-white'
-                        : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-200'
+                        : isNew
+                          ? 'border-purple-500/35 bg-purple-950/25 text-purple-200 hover:border-purple-400/60'
+                          : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     <div>
-                      <div className="font-semibold">{perm.labelAr}</div>
+                      <div className="flex items-center gap-1.5 font-semibold">
+                        <span>{perm.labelAr}</span>
+                        {isNew && (
+                          <span className="rounded bg-purple-500/30 px-1.5 py-0.2 text-[9px] font-extrabold text-purple-200">
+                            جديد ✨
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[10px] text-slate-500">
                         {perm.categoryAr} • Bit {perm.bit}
                       </div>

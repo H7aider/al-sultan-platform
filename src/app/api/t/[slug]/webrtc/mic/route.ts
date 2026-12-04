@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { roomMics } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
+import { checkLikeRequirement } from '@/lib/like-gates';
 import { canActOnTarget, hasPermission } from '@/lib/permissions';
 import {
   claimRoomMicSlot,
@@ -89,13 +90,18 @@ export async function POST(
             { status: 403 }
           );
         }
-        if (
-          authCtx.rankWeight < 50 &&
-          member.likesCount < room.micMinLikes
-        ) {
+        const settings = await scope.getSettings();
+        const micGate = checkLikeRequirement({
+          actor: authCtx,
+          currentLikes: member.likesCount,
+          rawRequirements: settings?.likeRequirementsJson,
+          feature: 'mic',
+          extraMinimum: room.micMinLikes,
+        });
+        if (!micGate.allowed) {
           return NextResponse.json(
             {
-              error: `يتطلب استلام المايك ${room.micMinLikes} إعجاب على الأقل`,
+              error: micGate.error,
               code: 'MIC_MIN_LIKES_REQUIRED',
             },
             { status: 403 }

@@ -4,6 +4,7 @@ import { db } from '@/db';
 import { privateMessages } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
 import { matchWordFilters } from '@/lib/arabic';
+import { checkLikeRequirement } from '@/lib/like-gates';
 import { fetchTenantMedia } from '@/lib/media';
 import { hasPermission } from '@/lib/permissions';
 import { getRouteParams } from '@/components/chat/server/chat-helpers';
@@ -165,6 +166,22 @@ export async function POST(
 
     const canForcePm =
       authCtx.platformRole === 'super_admin' || hasPermission(authCtx, 'FORCE_PM');
+
+    if (!canForcePm) {
+      const settings = await scope.getSettings();
+      const gate = checkLikeRequirement({
+        actor: authCtx,
+        currentLikes: sender.likesCount,
+        rawRequirements: settings?.likeRequirementsJson,
+        feature: 'sendPm',
+      });
+      if (!gate.allowed) {
+        return NextResponse.json(
+          { error: gate.error, code: 'MIN_LIKES_REQUIRED' },
+          { status: 403 }
+        );
+      }
+    }
 
     const ignoredByTarget = await scope.isIgnored(target.id, authCtx.memberId);
     if (ignoredByTarget && !canForcePm) {
