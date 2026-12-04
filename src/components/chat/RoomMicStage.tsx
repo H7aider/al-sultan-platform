@@ -463,7 +463,7 @@ export function RoomMicStage({
       className={`shrink-0 border-b px-2.5 py-1.5 ${
         isClassic
           ? 'border-slate-800 bg-[#0d1016]'
-          : 'border-white/10 bg-slate-900/95 backdrop-blur'
+          : 'border-white/10 bg-slate-900'
       }`}
     >
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">

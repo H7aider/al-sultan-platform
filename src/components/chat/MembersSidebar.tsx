@@ -82,7 +82,7 @@ export function MembersSidebar({
       className={`flex h-full flex-col border-r p-3 ${
         isClassic
           ? 'border-slate-200 bg-white text-slate-900'
-          : 'border-white/10 bg-slate-900/75'
+          : 'border-white/10 bg-slate-900'
       }`}
     >
       <div className="mb-2.5 flex items-center justify-between gap-2">

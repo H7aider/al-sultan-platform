@@ -154,7 +154,7 @@ export function RoomSidebar({
   }
 
   return (
-    <aside className="flex h-full flex-col border-l border-white/10 bg-slate-900/75 p-3">
+    <aside className="flex h-full flex-col border-l border-white/10 bg-slate-900 p-3">
       {/* Desktop center-tab switcher */}
       <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-slate-950/70 p-1 border border-white/5">
         <button

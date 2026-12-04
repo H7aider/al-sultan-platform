@@ -485,8 +485,8 @@ export function ChatFeed({
                 className={
                   isWhisper
                     ? isClassic
-                      ? 'group border-r-4 border-purple-600 bg-purple-50/90 px-3 py-2 transition'
-                      : 'group rounded-2xl border border-purple-400/50 bg-purple-950/55 px-3.5 py-2.5 shadow-[0_0_15px_-5px_rgba(168,85,247,0.5)] transition'
+                      ? 'group border-r-4 border-purple-600 bg-purple-50 px-3 py-2.5 transition'
+                      : 'group rounded-2xl border border-purple-400/60 border-r-4 border-r-purple-400 bg-[#1e1033] px-3.5 py-2.5 shadow-md transition'
                     : isClassic
                       ? `group px-3 py-2 transition ${
                           sender?.isFeaturedVip

@@ -136,6 +136,8 @@ export function ChatWorkspace({
   const [giftToast, setGiftToast] = useState<ChatMessageDTO | null>(null);
   const [disconnectedState, setDisconnectedState] = useState<'none' | 'offline' | 'reloading'>('none');
   const [effectsMenuOpen, setEffectsMenuOpen] = useState(false);
+  const [effectsBusy, setEffectsBusy] = useState(false);
+  const [effectsError, setEffectsError] = useState<string | null>(null);
   const [spotlightDraft, setSpotlightDraft] = useState('');
 
   // SSR-safe instant style preference per tenant via useSyncExternalStore
@@ -355,18 +357,57 @@ export function ChatWorkspace({
       text?: string | null;
     }) => {
       if (!activeRoomId) return;
-      const res = await fetch(
-        `/api/t/${encodeURIComponent(tenant.slug)}/rooms/${activeRoomId}/effects`,
-        {
-          method: 'POST',
-          headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
-          body: JSON.stringify(payload),
+      setEffectsBusy(true);
+      setEffectsError(null);
+      try {
+        const res = await fetch(
+          `/api/t/${encodeURIComponent(tenant.slug)}/rooms/${activeRoomId}/effects`,
+          {
+            method: 'POST',
+            headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+            body: JSON.stringify(payload),
+          }
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          ambianceEffect?: string | null;
+          spotlightText?: string | null;
+        };
+        if (!res.ok) {
+          setEffectsError(data.error || 'تعذر تطبيق المؤثر');
+          return;
         }
-      );
-      if (res.ok) {
+        // Apply immediately in local state so effect shows instantaneously
+        if (payload.type === 'ambiance') {
+          const nextEff = data.ambianceEffect ?? null;
+          setRooms((prev) =>
+            prev.map((r) =>
+              r.id === activeRoomId ? { ...r, ambianceEffect: nextEff } : r
+            )
+          );
+        } else if (payload.type === 'spotlight') {
+          const nextText = data.spotlightText ?? null;
+          setRooms((prev) =>
+            prev.map((r) =>
+              r.id === activeRoomId ? { ...r, spotlightText: nextText } : r
+            )
+          );
+          setSpotlightDraft('');
+        }
         setEffectsMenuOpen(false);
-        setSpotlightDraft('');
-        // refresh via next sync
+        setSystemToast(
+          payload.type === 'applause'
+            ? '👏 تم إطلاق موجة التصفيق الجماعي في الغرفة!'
+            : payload.type === 'spotlight'
+              ? payload.text
+                ? '👑 تم تثبيت رسالة الأضواء أعلى الغرفة'
+                : 'تمت إزالة رسالة الأضواء'
+              : '✨ تم تحديث المؤثرات الجوية للغرفة'
+        );
+      } catch {
+        setEffectsError('تعذر الاتصال بالخادم لتطبيق المؤثر');
+      } finally {
+        setEffectsBusy(false);
       }
     },
     [activeRoomId, tenant.slug]
@@ -978,10 +1019,10 @@ export function ChatWorkspace({
     >
       {/* Top Header */}
       <header
-        className={`shrink-0 border-b px-3 md:px-4 h-14 flex items-center justify-between gap-2 backdrop-blur ${
+        className={`relative z-20 shrink-0 border-b px-3 md:px-4 h-14 flex items-center justify-between gap-2 ${
           isClassic
             ? 'border-slate-800 bg-[#111318] text-white'
-            : 'border-white/10 bg-slate-900/90'
+            : 'border-white/10 bg-slate-900'
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
@@ -1054,98 +1095,23 @@ export function ChatWorkspace({
           </div>
 
           {(canAmbiance || canSpotlight) && activeRoom && (
-            <div className="relative">
-              <button
-                type="button"
-                data-testid="room-effects-btn"
-                onClick={() => setEffectsMenuOpen((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
-                  effectsMenuOpen
-                    ? 'border-purple-400 bg-purple-500/25 text-purple-200'
-                    : 'border-purple-500/40 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25'
-                }`}
-                title="مؤثرات الغرفة وأضواء الغرفة"
-              >
-                <Wand2 className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">المؤثرات</span>
-              </button>
-
-              {effectsMenuOpen && (
-                <div className="absolute left-0 top-11 z-[70] w-72 rounded-2xl border border-white/15 bg-slate-900 p-3.5 text-white shadow-2xl space-y-3">
-                  {canAmbiance && (
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-extrabold text-purple-300">
-                        ✨ المؤثرات الجوية للغرفة
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-                        {(
-                          [
-                            { id: 'snow', label: '❄️ ثلج' },
-                            { id: 'roses', label: '🌹 ورد' },
-                            { id: 'stars', label: '✨ نجوم' },
-                            { id: 'confetti', label: '🎉 احتفال' },
-                            { id: 'night', label: '🌙 ليلي' },
-                            { id: 'none', label: 'إيقاف' },
-                          ] as const
-                        ).map((eff) => (
-                          <button
-                            key={eff.id}
-                            type="button"
-                            onClick={() =>
-                              void triggerRoomEffect({ type: 'ambiance', effect: eff.id })
-                            }
-                            className={`rounded-lg border px-2 py-1.5 font-bold transition ${
-                              (activeRoom.ambianceEffect ?? 'none') === eff.id
-                                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                                : 'border-white/10 bg-slate-800 text-slate-200 hover:bg-slate-700'
-                            }`}
-                          >
-                            {eff.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {canSpotlight && (
-                    <div className="space-y-2 border-t border-white/10 pt-2.5">
-                      <div className="text-[11px] font-extrabold text-amber-300">
-                        👑 أضواء الغرفة والتصفيق الجماعي
-                      </div>
-                      <div className="flex gap-1.5">
-                        <input
-                          type="text"
-                          maxLength={220}
-                          value={spotlightDraft}
-                          onChange={(e) => setSpotlightDraft(e.target.value)}
-                          placeholder="تثبيت رسالة أضواء أعلى الغرفة..."
-                          className="flex-1 min-w-0 rounded-lg border border-white/15 bg-slate-950 px-2.5 py-1.5 text-[11px] text-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void triggerRoomEffect({
-                              type: 'spotlight',
-                              text: spotlightDraft.trim() || null,
-                            })
-                          }
-                          className="rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-extrabold text-slate-950"
-                        >
-                          تثبيت
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void triggerRoomEffect({ type: 'applause' })}
-                        className="w-full rounded-xl border border-amber-400/50 bg-gradient-to-l from-amber-500/20 to-rose-500/20 py-2 text-xs font-extrabold text-amber-200 hover:from-amber-500/30 hover:to-rose-500/30"
-                      >
-                        👏🔥👑 إطلاق تصفيق جماعي للغرفة!
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              data-testid="room-effects-btn"
+              onClick={() => {
+                setEffectsError(null);
+                setEffectsMenuOpen((v) => !v);
+              }}
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+                effectsMenuOpen
+                  ? 'border-purple-400 bg-purple-500/30 text-purple-100'
+                  : 'border-purple-500/40 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25'
+              }`}
+              title="مؤثرات الغرفة وأضواء الغرفة"
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">المؤثرات</span>
+            </button>
           )}
 
           <button
@@ -1334,7 +1300,7 @@ export function ChatWorkspace({
           className={`${
             mobileTab === 'rooms' || mobileTab === 'members' ? 'hidden' : 'flex flex-1'
           } lg:flex lg:flex-none min-h-0 flex-col ${
-            isClassic ? 'bg-white' : 'bg-slate-950/40'
+            isClassic ? 'bg-white' : 'bg-slate-950'
           }`}
         >
           {centerTab === 'chat' && (
@@ -1536,7 +1502,7 @@ export function ChatWorkspace({
         className={`relative z-40 lg:hidden shrink-0 grid grid-cols-7 border-t pb-[env(safe-area-inset-bottom)] text-[10px] ${
           isClassic
             ? 'border-slate-800 bg-[#0e1015] text-white'
-            : 'border-white/10 bg-slate-900/95'
+            : 'border-white/10 bg-slate-900'
         }`}
       >
         {(
@@ -1805,6 +1771,129 @@ export function ChatWorkspace({
           message={giftToast}
           onDone={handleGiftToastDone}
         />
+      )}
+
+      {/* Room Effects & Spotlight Modal (top-level z-[80] — never trapped behind header/rooms/chat!) */}
+      {effectsMenuOpen && (canAmbiance || canSpotlight) && activeRoom && (
+        <div
+          onClick={() => setEffectsMenuOpen(false)}
+          data-testid="room-effects-modal"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl border border-purple-400/40 bg-slate-900 p-5 text-white shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <Wand2 className="h-4 w-4 text-purple-400" />
+                <h3 className="text-sm font-extrabold text-white">
+                  مؤثرات وأضواء الغرفة (#{activeRoom.name})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEffectsMenuOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {effectsError && (
+              <div className="rounded-xl border border-rose-500/40 bg-rose-950/70 px-3 py-2 text-xs text-rose-200">
+                {effectsError}
+              </div>
+            )}
+
+            {canAmbiance && (
+              <div className="space-y-2">
+                <div className="text-xs font-extrabold text-purple-300">
+                  ✨ المؤثرات الجوية للغرفة
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  {(
+                    [
+                      { id: 'snow', label: '❄️ ثلج' },
+                      { id: 'roses', label: '🌹 ورد' },
+                      { id: 'stars', label: '✨ نجوم' },
+                      { id: 'confetti', label: '🎉 احتفال' },
+                      { id: 'night', label: '🌙 ليلي' },
+                      { id: 'none', label: 'إيقاف' },
+                    ] as const
+                  ).map((eff) => (
+                    <button
+                      key={eff.id}
+                      type="button"
+                      disabled={effectsBusy}
+                      onClick={() =>
+                        void triggerRoomEffect({ type: 'ambiance', effect: eff.id })
+                      }
+                      className={`rounded-xl border px-2.5 py-2 font-bold transition disabled:opacity-50 ${
+                        (activeRoom.ambianceEffect ?? 'none') === eff.id
+                          ? 'border-amber-400 bg-amber-500/25 text-amber-200 shadow'
+                          : 'border-white/10 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      {eff.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {canSpotlight && (
+              <div className="space-y-2.5 border-t border-white/10 pt-3">
+                <div className="text-xs font-extrabold text-amber-300">
+                  👑 أضواء الغرفة والتصفيق الجماعي
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    maxLength={220}
+                    value={spotlightDraft}
+                    onChange={(e) => setSpotlightDraft(e.target.value)}
+                    placeholder="اكتب رسالة الأضواء لتثبيتها أعلى الغرفة..."
+                    className="flex-1 min-w-0 rounded-xl border border-white/15 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={effectsBusy}
+                    onClick={() =>
+                      void triggerRoomEffect({
+                        type: 'spotlight',
+                        text: spotlightDraft.trim() || null,
+                      })
+                    }
+                    className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                  >
+                    تثبيت
+                  </button>
+                </div>
+                {activeRoom.spotlightText && (
+                  <button
+                    type="button"
+                    disabled={effectsBusy}
+                    onClick={() =>
+                      void triggerRoomEffect({ type: 'spotlight', text: null })
+                    }
+                    className="w-full rounded-xl border border-rose-500/40 bg-rose-500/15 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/25"
+                  >
+                    إزالة رسالة الأضواء المثبتة حالياً
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={effectsBusy}
+                  onClick={() => void triggerRoomEffect({ type: 'applause' })}
+                  className="w-full rounded-xl border border-amber-400/50 bg-gradient-to-l from-amber-500/25 to-rose-500/25 py-2.5 text-xs font-extrabold text-amber-200 hover:from-amber-500/35 hover:to-rose-500/35 disabled:opacity-50"
+                >
+                  👏🔥👑 إطلاق تصفيق جماعي للغرفة!
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* 1-on-1 WebRTC Audio/Video Call Modal */}

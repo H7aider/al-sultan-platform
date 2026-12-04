@@ -167,7 +167,7 @@ export function StoriesBar({ slug, viewer, isClassic = false }: StoriesBarProps)
         className={`shrink-0 flex items-center gap-2 overflow-x-auto border-b px-2.5 py-1.5 ${
           isClassic
             ? 'border-slate-200 bg-slate-50 text-slate-900'
-            : 'border-white/10 bg-slate-900/75 text-white'
+            : 'border-white/10 bg-slate-900 text-white'
         }`}
       >
         <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-500">
