@@ -119,12 +119,12 @@ export function PrivateMessagesDrawer({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-40 flex justify-end bg-black/45"
+      className="absolute inset-0 z-30 flex justify-end bg-black/45"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         data-testid="pm-inbox-drawer"
-        className={`flex h-full w-[88%] max-w-md flex-col pb-14 lg:pb-0 shadow-2xl border-r ${
+        className={`flex h-full w-[88%] max-w-md flex-col shadow-2xl border-r ${
           isClassic
             ? 'border-slate-300 bg-white text-slate-900'
             : 'border-white/15 bg-slate-900 text-white'

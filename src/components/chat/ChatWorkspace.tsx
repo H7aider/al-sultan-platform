@@ -207,6 +207,7 @@ export function ChatWorkspace({
   const ejectedRef = useRef<boolean>(false);
   const networkFailCountRef = useRef<number>(0);
   const syncEpochRef = useRef<number>(0);
+  const workspaceRootRef = useRef<HTMLDivElement | null>(null);
   const pendingSyncOptsRef = useRef<{
     forceRoomId?: number | null;
     resetMessages?: boolean;
@@ -219,6 +220,57 @@ export function ChatWorkspace({
   useEffect(() => {
     dockedPmPeerIdRef.current = dockedPmPeerId;
   }, [dockedPmPeerId]);
+
+  // Mobile virtual-keyboard viewport lock:
+  // Keeps the fixed chat shell + bottom tab bar + drawers flush with visualViewport
+  // so there is NEVER a blank gap underneath or hidden send buttons when typing.
+  useEffect(() => {
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+
+    const syncViewportSize = () => {
+      const el = workspaceRootRef.current;
+      if (!el) return;
+      const vv = window.visualViewport;
+      if (vv) {
+        el.style.height = `${Math.round(vv.height)}px`;
+        el.style.top = `${Math.max(0, Math.round(vv.offsetTop))}px`;
+      } else {
+        el.style.height = `${window.innerHeight}px`;
+        el.style.top = '0px';
+      }
+      if (window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+
+    const handleFocusOut = () => {
+      window.setTimeout(() => {
+        window.scrollTo(0, 0);
+        syncViewportSize();
+      }, 60);
+    };
+
+    syncViewportSize();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncViewportSize);
+    vv?.addEventListener('scroll', syncViewportSize);
+    window.addEventListener('resize', syncViewportSize);
+    window.addEventListener('orientationchange', syncViewportSize);
+    document.addEventListener('focusout', handleFocusOut);
+
+    return () => {
+      vv?.removeEventListener('resize', syncViewportSize);
+      vv?.removeEventListener('scroll', syncViewportSize);
+      window.removeEventListener('resize', syncViewportSize);
+      window.removeEventListener('orientationchange', syncViewportSize);
+      document.removeEventListener('focusout', handleFocusOut);
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, []);
 
   const markPmRead = useCallback(
     (peerId?: number) => {
@@ -919,8 +971,9 @@ export function ChatWorkspace({
 
   return (
     <div
-      className={`flex h-dvh flex-col overflow-hidden ${
-        isClassic ? 'bg-white text-slate-900' : ''
+      ref={workspaceRootRef}
+      className={`fixed inset-x-0 top-0 flex h-[100dvh] flex-col overflow-hidden ${
+        isClassic ? 'bg-white text-slate-900' : 'bg-slate-950'
       }`}
     >
       {/* Top Header */}
@@ -1233,8 +1286,9 @@ export function ChatWorkspace({
         </div>
       )}
 
-      {/* Responsive Workspace: 3-Column Desktop Grid + Single-Pane Mobile View */}
-      <div className="flex flex-1 min-h-0 flex-col lg:grid lg:grid-cols-[260px_minmax(0,1fr)_280px] xl:grid-cols-[280px_minmax(0,1fr)_310px]">
+      {/* Middle Workspace Area: 3-Column Grid + Slide-Over Drawers strictly ABOVE Bottom Tab Bar */}
+      <div className="relative flex-1 min-h-0 overflow-hidden">
+        <div className="flex h-full min-h-0 flex-col lg:grid lg:grid-cols-[260px_minmax(0,1fr)_280px] xl:grid-cols-[280px_minmax(0,1fr)_310px]">
         {/* Right in RTL (Start): Room Sidebar */}
         <div
           className={`${
@@ -1409,12 +1463,77 @@ export function ChatWorkspace({
             onOpenPmDrawer={openPmInbox}
           />
         </div>
+        </div>
+
+        {/* Slide-Over Wall Drawer (stays strictly above mobile tab bar & keyboard!) */}
+        {wallOpen && (
+          <div
+            onClick={() => setWallOpen(false)}
+            className="absolute inset-0 z-30 flex justify-end bg-black/35"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="h-full w-[90%] sm:w-[440px] md:w-[500px] shadow-2xl"
+            >
+              {slots?.wallTabSlot ?? (
+                <WallPanel
+                  slug={tenant.slug}
+                  viewer={viewer}
+                  primaryColor={tenant.settings.primaryColor}
+                  variant="drawer"
+                  isClassic={isClassic}
+                  onClose={() => setWallOpen(false)}
+                  onRefreshSync={() => runSync()}
+                />
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* PM Inbox Slide-Over Drawer (stays strictly above mobile tab bar & keyboard!) */}
+        {pmInboxOpen && (
+          <PrivateMessagesDrawer
+            slug={tenant.slug}
+            viewer={viewer}
+            members={onlineMembers}
+            privateMessages={privateMessages}
+            activePeerId={dockedPmPeerId}
+            primaryColor={tenant.settings.primaryColor}
+            isClassic={isClassic}
+            hiddenPeerIds={hiddenPmPeerIds}
+            onSelectPeer={(peerId) => openPmWithPeer(peerId)}
+            onDismissPeer={(peerId) => {
+              setHiddenPmPeerIds((prev) => Array.from(new Set([...prev, peerId])));
+              if (dockedPmPeerId === peerId) {
+                setDockedPmPeerId(null);
+              }
+              markPmRead(peerId);
+            }}
+            onMarkRead={markPmRead}
+            onClose={() => setPmInboxOpen(false)}
+          />
+        )}
+
+        {/* Settings Drawer (stays strictly above mobile tab bar & keyboard!) */}
+        {settingsOpen && (
+          <SettingsDrawer
+            slug={tenant.slug}
+            viewer={viewer}
+            primaryColor={tenant.settings.primaryColor}
+            isClassic={isClassic}
+            styleOverride={styleOverride}
+            onChangeStyleOverride={handleChangeStyleOverride}
+            onClose={() => setSettingsOpen(false)}
+            onRefreshSync={() => runSync()}
+            onLogout={handleLogout}
+          />
+        )}
       </div>
 
-      {/* Mobile Bottom Nav (Classic Banoota black bar with amber unread badges) */}
+      {/* Mobile Bottom Nav (Always flush at bottom of visible viewport — above keyboard when open, full bottom when closed) */}
       <nav
         aria-label="التنقل السفلي"
-        className={`relative z-[45] lg:hidden shrink-0 grid grid-cols-7 border-t text-[10px] ${
+        className={`relative z-40 lg:hidden shrink-0 grid grid-cols-7 border-t pb-[env(safe-area-inset-bottom)] text-[10px] ${
           isClassic
             ? 'border-slate-800 bg-[#0e1015] text-white'
             : 'border-white/10 bg-slate-900/95'
@@ -1626,31 +1745,6 @@ export function ChatWorkspace({
         </div>
       )}
 
-      {/* Slide-Over Wall Drawer (Screenshots 2 & 6 — shows live chat strip alongside it!) */}
-      {wallOpen && (
-        <div
-          onClick={() => setWallOpen(false)}
-          className="fixed inset-0 z-40 flex justify-end bg-black/35"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="h-full w-[88%] sm:w-[440px] md:w-[500px] pb-14 lg:pb-0 shadow-2xl"
-          >
-            {slots?.wallTabSlot ?? (
-              <WallPanel
-                slug={tenant.slug}
-                viewer={viewer}
-                primaryColor={tenant.settings.primaryColor}
-                variant="drawer"
-                isClassic={isClassic}
-                onClose={() => setWallOpen(false)}
-                onRefreshSync={() => runSync()}
-              />
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Member Click Context Menu */}
       {resolvedSelectedMember && (
         <MemberContextMenu
@@ -1710,45 +1804,6 @@ export function ChatWorkspace({
         <GiftCelebrationToast
           message={giftToast}
           onDone={handleGiftToastDone}
-        />
-      )}
-
-      {/* PM Inbox Slide-Over Drawer (Screenshot 4) */}
-      {pmInboxOpen && (
-        <PrivateMessagesDrawer
-          slug={tenant.slug}
-          viewer={viewer}
-          members={onlineMembers}
-          privateMessages={privateMessages}
-          activePeerId={dockedPmPeerId}
-          primaryColor={tenant.settings.primaryColor}
-          isClassic={isClassic}
-          hiddenPeerIds={hiddenPmPeerIds}
-          onSelectPeer={(peerId) => openPmWithPeer(peerId)}
-          onDismissPeer={(peerId) => {
-            setHiddenPmPeerIds((prev) => Array.from(new Set([...prev, peerId])));
-            if (dockedPmPeerId === peerId) {
-              setDockedPmPeerId(null);
-            }
-            markPmRead(peerId);
-          }}
-          onMarkRead={markPmRead}
-          onClose={() => setPmInboxOpen(false)}
-        />
-      )}
-
-      {/* Settings Drawer */}
-      {settingsOpen && (
-        <SettingsDrawer
-          slug={tenant.slug}
-          viewer={viewer}
-          primaryColor={tenant.settings.primaryColor}
-          isClassic={isClassic}
-          styleOverride={styleOverride}
-          onChangeStyleOverride={handleChangeStyleOverride}
-          onClose={() => setSettingsOpen(false)}
-          onRefreshSync={() => runSync()}
-          onLogout={handleLogout}
         />
       )}
 

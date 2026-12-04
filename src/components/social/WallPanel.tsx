@@ -855,7 +855,7 @@ export function WallPanel({
             type="button"
             disabled={uploading}
             onClick={() => fileInputRef.current?.click()}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#111318] text-white hover:bg-slate-800 disabled:opacity-50"
+            className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg bg-[#111318] text-white hover:bg-slate-800 disabled:opacity-50"
             title="إرفاق صورة"
           >
             {uploading ? (
@@ -868,7 +868,7 @@ export function WallPanel({
           <button
             type="button"
             onClick={() => setShowEmoji((v) => !v)}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-300 bg-amber-100 text-amber-600 hover:bg-amber-200"
+            className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg border border-amber-300 bg-amber-100 text-amber-600 hover:bg-amber-200"
             title="إيموجي"
           >
             <Smile className="h-4 w-4" />
@@ -877,7 +877,7 @@ export function WallPanel({
           <button
             type="button"
             onClick={() => setShowYoutubeInput((v) => !v)}
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+            className={`flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg border ${
               light
                 ? 'border-slate-300 bg-white text-rose-600 hover:bg-rose-50'
                 : 'border-white/10 bg-slate-950 text-rose-400 hover:bg-slate-800'
@@ -893,7 +893,7 @@ export function WallPanel({
             value={content}
             onChange={(e) => setContent(e.target.value)}
             placeholder={`اكتب رسالتك هنا يا ${viewer.nickname}...`}
-            className={`flex-1 min-w-0 rounded-lg border px-3 py-2 text-xs focus:outline-none ${
+            className={`flex-1 min-w-0 rounded-lg border px-2.5 py-2 text-xs focus:outline-none ${
               light
                 ? 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'
                 : 'border-white/10 bg-slate-950 text-white placeholder:text-slate-500'
@@ -903,7 +903,7 @@ export function WallPanel({
           <button
             type="submit"
             disabled={submitting || uploading}
-            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-3 text-xs font-extrabold text-white shadow disabled:opacity-50"
+            className="inline-flex h-8 sm:h-9 shrink-0 items-center gap-1 rounded-lg px-2.5 sm:px-3 text-xs font-extrabold text-white shadow disabled:opacity-50"
             style={{ backgroundColor: light ? '#111318' : primaryColor || '#d97706' }}
           >
             {submitting ? (

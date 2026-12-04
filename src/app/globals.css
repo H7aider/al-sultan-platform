@@ -7,4 +7,9 @@
 
 html {
   direction: rtl;
+  overscroll-behavior: none;
+}
+
+body {
+  overscroll-behavior: none;
 }

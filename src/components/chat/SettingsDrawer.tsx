@@ -155,11 +155,11 @@ export function SettingsDrawer({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-40 flex justify-end bg-black/50"
+      className="absolute inset-0 z-30 flex justify-end bg-black/50"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`flex h-full w-full max-w-md flex-col pb-14 lg:pb-0 shadow-2xl ${
+        className={`flex h-full w-full max-w-md flex-col shadow-2xl ${
           isClassic
             ? 'border-r border-slate-300 bg-white text-slate-900'
             : 'border-r border-white/15 bg-slate-900'
