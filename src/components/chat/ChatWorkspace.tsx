@@ -649,7 +649,7 @@ export function ChatWorkspace({
         }
 
         if (data.signals.length > 0) {
-          setSignals((prev) => [...prev.slice(-80), ...data.signals]);
+          setSignals((prev) => [...prev.slice(-200), ...data.signals]);
           afterSignalIdRef.current = data.signals[data.signals.length - 1].id;
         }
 

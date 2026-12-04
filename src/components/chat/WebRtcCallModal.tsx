@@ -8,8 +8,18 @@ import {
   PhoneOff,
   Video,
   VideoOff,
+  Volume2,
 } from 'lucide-react';
 import { buildTenantFetchHeaders } from './fingerprint';
+import {
+  IceCandidateBatcher,
+  acquireVoiceAudioStream,
+  extractIceCandidatesFromPayload,
+  getRtcConfiguration,
+  optimizeOpusSdp,
+  tuneAudioSender,
+  unlockSharedAudioContext,
+} from './webrtc-utils';
 import type { ChatMemberDTO, WebRtcSignalDTO } from './types';
 
 export interface ActiveCallSession {
@@ -29,10 +39,6 @@ interface WebRtcCallModalProps {
   onClearOutgoing: () => void;
 }
 
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-};
-
 export function WebRtcCallModal({
   slug,
   incomingSignals,
@@ -44,6 +50,8 @@ export function WebRtcCallModal({
   const [camOff, setCamOff] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [audioUnlockNeeded, setAudioUnlockNeeded] = useState(false);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -56,6 +64,9 @@ export function WebRtcCallModal({
   const signalQueueRef = useRef<Promise<void>>(Promise.resolve());
   const activeCallIdRef = useRef<string | null>(null);
   const callRef = useRef<ActiveCallSession | null>(null);
+  const disconnectTimerRef = useRef<number | null>(null);
+  const iceRestartCountRef = useRef<number>(0);
+  const iceBatcherRef = useRef<IceCandidateBatcher | null>(null);
 
   function updateCallSession(next: ActiveCallSession | null) {
     activeCallIdRef.current = next?.callId ?? null;
@@ -64,16 +75,28 @@ export function WebRtcCallModal({
   }
 
   function cleanupCallMedia() {
+    if (disconnectTimerRef.current !== null) {
+      window.clearTimeout(disconnectTimerRef.current);
+      disconnectTimerRef.current = null;
+    }
+    iceRestartCountRef.current = 0;
+    iceBatcherRef.current?.clear();
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
     }
     if (pcRef.current) {
+      pcRef.current.onicecandidate = null;
+      pcRef.current.oniceconnectionstatechange = null;
+      pcRef.current.onconnectionstatechange = null;
+      pcRef.current.ontrack = null;
       pcRef.current.close();
       pcRef.current = null;
     }
     remoteStreamRef.current = null;
     pendingIceRef.current = [];
+    setReconnecting(false);
+    setAudioUnlockNeeded(false);
   }
 
   useEffect(() => {
@@ -104,6 +127,53 @@ export function WebRtcCallModal({
     });
   }
 
+  useEffect(() => {
+    const batcher = new IceCandidateBatcher((key, candidates) => {
+      // key format: `${callId}|${peerId}|${mode}`
+      const [callId, peerIdStr, modeStr] = key.split('|');
+      const peerId = Number(peerIdStr);
+      const callMode: 'audio' | 'video' = modeStr === 'video' ? 'video' : 'audio';
+      if (!callId || activeCallIdRef.current !== callId || !Number.isFinite(peerId)) {
+        return;
+      }
+      void sendSignal({
+        callId,
+        toMemberId: peerId,
+        callMode,
+        signalType: 'ice',
+        payload: { candidates },
+      }).catch(() => {});
+    }, 140);
+    iceBatcherRef.current = batcher;
+    return () => {
+      batcher.clear();
+      iceBatcherRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug]);
+
+  function tryPlayRemoteMedia() {
+    if (remoteAudioRef.current && remoteAudioRef.current.srcObject) {
+      remoteAudioRef.current.muted = false;
+      remoteAudioRef.current.volume = 1.0;
+      const p = remoteAudioRef.current.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch((err: unknown) => {
+          const name = err instanceof Error ? err.name : '';
+          if (name === 'NotAllowedError') {
+            setAudioUnlockNeeded(true);
+          }
+        });
+      }
+    }
+    if (remoteVideoRef.current && remoteVideoRef.current.srcObject) {
+      const p = remoteVideoRef.current.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    }
+  }
+
   async function acquireMedia(
     mode: 'audio' | 'video',
     expectedCallId: string
@@ -113,10 +183,7 @@ export function WebRtcCallModal({
       return null;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: mode === 'video',
-      });
+      const stream = await acquireVoiceAudioStream(mode === 'video');
       if (activeCallIdRef.current !== expectedCallId) {
         stream.getTracks().forEach((t) => t.stop());
         return null;
@@ -132,10 +199,7 @@ export function WebRtcCallModal({
       }
       if (mode === 'video') {
         try {
-          const audioOnly = await navigator.mediaDevices.getUserMedia({
-            audio: true,
-            video: false,
-          });
+          const audioOnly = await acquireVoiceAudioStream(false);
           if (activeCallIdRef.current !== expectedCallId) {
             audioOnly.getTracks().forEach((t) => t.stop());
             return null;
@@ -158,18 +222,18 @@ export function WebRtcCallModal({
     peerMemberId: number,
     callMode: 'audio' | 'video'
   ): RTCPeerConnection {
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const pc = new RTCPeerConnection(getRtcConfiguration());
     pcRef.current = pc;
 
     if (localStreamRef.current) {
       localStreamRef.current
         .getTracks()
         .forEach((t) => pc.addTrack(t, localStreamRef.current!));
+      void tuneAudioSender(pc);
     }
 
     pc.ontrack = (ev) => {
-      const stream = ev.streams[0];
-      if (!stream) return;
+      const stream = ev.streams[0] ?? new MediaStream([ev.track]);
       remoteStreamRef.current = stream;
       if (remoteVideoRef.current && callMode === 'video') {
         remoteVideoRef.current.srcObject = stream;
@@ -177,28 +241,85 @@ export function WebRtcCallModal({
       if (remoteAudioRef.current) {
         remoteAudioRef.current.srcObject = stream;
       }
+      tryPlayRemoteMedia();
+      ev.track.addEventListener('unmute', tryPlayRemoteMedia);
     };
 
+    const batchKey = `${callId}|${peerMemberId}|${callMode}`;
     pc.onicecandidate = (ev) => {
+      if (activeCallIdRef.current !== callId) return;
       if (ev.candidate) {
-        void sendSignal({
+        iceBatcherRef.current?.push(batchKey, ev.candidate.toJSON());
+      } else {
+        iceBatcherRef.current?.flush(batchKey);
+      }
+    };
+
+    const attemptIceRestart = async () => {
+      if (activeCallIdRef.current !== callId) return;
+      if (callRef.current?.direction !== 'outgoing') return;
+      if (iceRestartCountRef.current >= 3) return;
+      iceRestartCountRef.current += 1;
+      try {
+        const offer = await pc.createOffer({ iceRestart: true });
+        if (activeCallIdRef.current !== callId) return;
+        await pc.setLocalDescription({
+          type: offer.type,
+          sdp: optimizeOpusSdp(offer.sdp),
+        });
+        if (activeCallIdRef.current !== callId) return;
+        await sendSignal({
           callId,
           toMemberId: peerMemberId,
           callMode,
-          signalType: 'ice',
-          payload: { candidate: ev.candidate.toJSON() },
+          signalType: 'offer',
+          payload: { sdp: pc.localDescription?.toJSON() },
         });
+      } catch {
+        // ignore transient restart failure
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      if (activeCallIdRef.current !== callId) return;
+      const st = pc.iceConnectionState;
+      if (st === 'connected' || st === 'completed') {
+        iceRestartCountRef.current = 0;
+        setReconnecting(false);
+        if (disconnectTimerRef.current !== null) {
+          window.clearTimeout(disconnectTimerRef.current);
+          disconnectTimerRef.current = null;
+        }
+        tryPlayRemoteMedia();
+      } else if (st === 'disconnected') {
+        setReconnecting(true);
+        if (disconnectTimerRef.current === null) {
+          disconnectTimerRef.current = window.setTimeout(() => {
+            disconnectTimerRef.current = null;
+            if (
+              pc.iceConnectionState === 'disconnected' ||
+              pc.iceConnectionState === 'failed'
+            ) {
+              void attemptIceRestart();
+            }
+          }, 3500);
+        }
+      } else if (st === 'failed') {
+        setReconnecting(true);
+        void attemptIceRestart();
       }
     };
 
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected' && activeCallIdRef.current === callId) {
+        setReconnecting(false);
         setCall((prev) => {
           if (!prev || prev.callId !== callId) return prev;
           const next = { ...prev, status: 'connected' as const };
           callRef.current = next;
           return next;
         });
+        tryPlayRemoteMedia();
       }
     };
 
@@ -208,6 +329,7 @@ export function WebRtcCallModal({
   // Handle outgoing call request from parent
   useEffect(() => {
     if (!outgoingRequest) return;
+    unlockSharedAudioContext();
     const { target, mode } = outgoingRequest;
     if (activeCallIdRef.current) {
       cleanupCallMedia();
@@ -219,6 +341,8 @@ export function WebRtcCallModal({
       setElapsedSec(0);
       setMicMuted(false);
       setCamOff(false);
+      setReconnecting(false);
+      setAudioUnlockNeeded(false);
       updateCallSession({
         callId,
         peerMemberId: target.id,
@@ -269,6 +393,7 @@ export function WebRtcCallModal({
       remoteVideoRef.current.srcObject !== remoteStreamRef.current
     ) {
       remoteVideoRef.current.srcObject = remoteStreamRef.current;
+      tryPlayRemoteMedia();
     }
     if (
       remoteAudioRef.current &&
@@ -276,6 +401,7 @@ export function WebRtcCallModal({
       remoteAudioRef.current.srcObject !== remoteStreamRef.current
     ) {
       remoteAudioRef.current.srcObject = remoteStreamRef.current;
+      tryPlayRemoteMedia();
     }
   }, [call?.callMode, call?.status]);
 
@@ -306,6 +432,8 @@ export function WebRtcCallModal({
             setElapsedSec(0);
             setMicMuted(false);
             setCamOff(false);
+            setReconnecting(false);
+            setAudioUnlockNeeded(false);
             updateCallSession({
               callId: sig.callId,
               peerMemberId: sig.fromMemberId,
@@ -332,7 +460,10 @@ export function WebRtcCallModal({
             const pc = createPeerConnection(sig.callId, sig.fromMemberId, mode);
             const offer = await pc.createOffer();
             if (activeCallIdRef.current !== sig.callId) return;
-            await pc.setLocalDescription(offer);
+            await pc.setLocalDescription({
+              type: offer.type,
+              sdp: optimizeOpusSdp(offer.sdp),
+            });
             if (activeCallIdRef.current !== sig.callId) return;
             await sendSignal({
               callId: sig.callId,
@@ -363,11 +494,16 @@ export function WebRtcCallModal({
             if (activeCallIdRef.current !== sig.callId) return;
             while (pendingIceRef.current.length > 0) {
               const cand = pendingIceRef.current.shift();
-              if (cand) await pc.addIceCandidate(new RTCIceCandidate(cand));
+              if (cand) {
+                await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+              }
             }
             const answer = await pc.createAnswer();
             if (activeCallIdRef.current !== sig.callId) return;
-            await pc.setLocalDescription(answer);
+            await pc.setLocalDescription({
+              type: answer.type,
+              sdp: optimizeOpusSdp(answer.sdp),
+            });
             if (activeCallIdRef.current !== sig.callId) return;
             await sendSignal({
               callId: sig.callId,
@@ -396,7 +532,9 @@ export function WebRtcCallModal({
               if (activeCallIdRef.current !== sig.callId) return;
               while (pendingIceRef.current.length > 0) {
                 const cand = pendingIceRef.current.shift();
-                if (cand) await pc.addIceCandidate(new RTCIceCandidate(cand));
+                if (cand) {
+                  await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+                }
               }
               if (activeCallIdRef.current === sig.callId && callRef.current) {
                 updateCallSession({
@@ -408,13 +546,16 @@ export function WebRtcCallModal({
             return;
           }
 
-          if (sig.signalType === 'ice' && sig.payloadJson.candidate) {
-            const cand = sig.payloadJson.candidate as RTCIceCandidateInit;
+          if (sig.signalType === 'ice') {
+            const candidates = extractIceCandidatesFromPayload(sig.payloadJson);
+            if (candidates.length === 0) return;
             const pc = pcRef.current;
             if (pc && pc.remoteDescription) {
-              await pc.addIceCandidate(new RTCIceCandidate(cand));
+              for (const cand of candidates) {
+                await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+              }
             } else {
-              pendingIceRef.current.push(cand);
+              pendingIceRef.current.push(...candidates);
             }
             return;
           }
@@ -432,6 +573,7 @@ export function WebRtcCallModal({
   }, [incomingSignals]);
 
   async function handleAccept() {
+    unlockSharedAudioContext();
     const active = callRef.current ?? call;
     if (!active) return;
     const callId = active.callId;
@@ -502,14 +644,31 @@ export function WebRtcCallModal({
         </p>
         <h3 className="text-lg font-extrabold text-white">{call.peerNickname}</h3>
         <p className="mt-1 text-xs text-slate-400">
-          {call.status === 'ringing'
-            ? call.direction === 'incoming'
-              ? 'مكالمة واردة...'
-              : 'جاري الرنين...'
-            : call.status === 'connecting'
-            ? 'جاري الاتصال...'
-            : `${mm}:${ss}`}
+          {reconnecting
+            ? 'جاري إعادة ربط الصوت تلقائياً...'
+            : call.status === 'ringing'
+              ? call.direction === 'incoming'
+                ? 'مكالمة واردة...'
+                : 'جاري الرنين...'
+              : call.status === 'connecting'
+                ? 'جاري الاتصال...'
+                : `${mm}:${ss}`}
         </p>
+
+        {audioUnlockNeeded && (
+          <button
+            type="button"
+            onClick={() => {
+              unlockSharedAudioContext();
+              setAudioUnlockNeeded(false);
+              tryPlayRemoteMedia();
+            }}
+            className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 animate-pulse"
+          >
+            <Volume2 className="h-4 w-4" />
+            <span>اضغط لتفعيل الصوت</span>
+          </button>
+        )}
 
         {errorMsg && (
           <p className="mt-2 rounded-lg bg-amber-950/60 px-3 py-1.5 text-xs text-amber-200">
@@ -535,7 +694,7 @@ export function WebRtcCallModal({
           </div>
         )}
 
-        <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+        <audio ref={remoteAudioRef} autoPlay playsInline className="sr-only" />
 
         <div className="mt-6 flex items-center justify-center gap-3">
           {call.direction === 'incoming' && call.status === 'ringing' ? (

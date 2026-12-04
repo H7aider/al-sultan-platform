@@ -219,7 +219,7 @@ export async function GET(
       scope.listPrivateMessagesAfter(authCtx.memberId, afterPmId, 60, {
         minCreatedAt: authCtx.sessionCreatedAt,
       }),
-      listSignalsAfter(tenant.id, authCtx.memberId, afterSignalId, 50),
+      listSignalsAfter(tenant.id, authCtx.memberId, afterSignalId, 150),
       scope.listAlertsAfter(authCtx.memberId, afterAlertId, 30, { onlyUnread: true }),
       scope.getLatestAnnouncement(includeStaffAnnouncements),
       getActiveBannersForTenant(scope),
