@@ -132,6 +132,11 @@ export function ChatWorkspace({
   const [watchLaunchRequest, setWatchLaunchRequest] = useState<WatchLaunchRequest | null>(
     null
   );
+  const [focusWatchSignal, setFocusWatchSignal] = useState<{
+    id: number;
+    nonce: number;
+  } | null>(null);
+  const [hasSwitchedRoom, setHasSwitchedRoom] = useState(false);
   const [wallUnreadCount, setWallUnreadCount] = useState<number>(0);
 
   // Font Family (applies to self immediately + persists to profile for outgoing messages)
@@ -536,10 +541,18 @@ export function ChatWorkspace({
       viewer.platformRole === 'super_admin' ||
       viewer.platformRole === 'owner' ||
       viewer.rankWeight >= 80 ||
+      hasPermission(viewerActor, 'HOST_WATCH_PARTY') ||
       hasPermission(viewerActor, 'MANAGE_ROOMS') ||
       (activeRoom.isTemporary && activeRoom.createdByMemberId === viewer.memberId)
     );
   }, [activeRoom, viewer.memberId, viewer.platformRole, viewer.rankWeight, viewerActor]);
+  const activeRoomWatchSession = useMemo(
+    () =>
+      activeWatchSessions.find(
+        (s) => s.isActive && s.scopeType === 'room' && s.roomId === activeRoomId
+      ) ?? null,
+    [activeRoomId, activeWatchSessions]
+  );
   const chatTopBanners = useMemo(
     () => banners.filter((b) => b.placement === 'chat_top'),
     [banners]
@@ -683,6 +696,7 @@ export function ChatWorkspace({
           data.activeRoomState?.room?.id ?? data.self.currentRoomId ?? null;
         if (serverRoomId && serverRoomId !== activeRoomIdRef.current) {
           activeRoomIdRef.current = serverRoomId;
+          setHasSwitchedRoom(true);
           setActiveRoomId(serverRoomId);
           setMics(data.activeRoomState?.mics ?? []);
           if (data.messages.length > 0) {
@@ -1000,6 +1014,7 @@ export function ChatWorkspace({
     }
     syncEpochRef.current += 1;
     activeRoomIdRef.current = roomId;
+    setHasSwitchedRoom(true);
     setActiveRoomId(roomId);
     setMics(data.mics ?? []);
     if (data.joinMessage) {
@@ -1493,6 +1508,18 @@ export function ChatWorkspace({
                 roomOccupants={onlineMembers}
                 incomingMicSignals={signals}
                 isClassic={isClassic}
+                canHostWatchParty={canHostRoomWatch}
+                activeRoomWatchSession={activeRoomWatchSession}
+                onOpenWatchParty={() => {
+                  if (!activeRoom) return;
+                  setWatchLaunchRequest({
+                    scopeType: 'room',
+                    roomId: activeRoom.id,
+                  });
+                }}
+                onFocusWatchParty={(sessionId) =>
+                  setFocusWatchSignal({ id: sessionId, nonce: Date.now() })
+                }
                 onMicsUpdated={setMics}
                 onRefreshMics={() => runSync()}
               />
@@ -1542,6 +1569,7 @@ export function ChatWorkspace({
                 smileys={smileys}
                 tenantWelcomeMessage={tenant.settings.welcomeMessage}
                 roomWelcomeMessage={activeRoom?.welcomeMessage ?? null}
+                showGlobalWelcome={!hasSwitchedRoom}
                 viewer={viewer}
                 messages={messages}
                 onlineMembers={onlineMembers}
@@ -2111,10 +2139,24 @@ export function ChatWorkspace({
         slug={tenant.slug}
         viewer={viewer}
         activeRoomId={activeRoomId}
+        onlineMembers={onlineMembers}
+        roomMessages={messages}
         activeWatchSessions={activeWatchSessions}
         incomingSignals={signals}
         launchRequest={watchLaunchRequest}
+        focusSessionSignal={focusWatchSignal}
         onCloseLaunch={() => setWatchLaunchRequest(null)}
+        onOpenSwapVideo={(session) =>
+          setWatchLaunchRequest({
+            scopeType: session.scopeType,
+            roomId: session.roomId,
+            peerMemberId: session.peerMemberId,
+            replaceSessionId: session.id,
+          })
+        }
+        onSendQuickRoomMessage={async (text) => {
+          await handleSendMessage({ content: text, kind: 'text' });
+        }}
         onRefreshSync={() => runSync()}
         onToast={(msg) => setSystemToast(msg)}
       />

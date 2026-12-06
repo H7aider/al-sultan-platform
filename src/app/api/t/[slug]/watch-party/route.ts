@@ -7,11 +7,18 @@ import {
   serializeWatchSessionRow,
 } from '@/components/chat/server/chat-helpers';
 
-function parseMediaUrl(rawUrl: string): {
-  ok: true;
-  embedType: 'youtube' | 'video' | 'embed';
-  normalizedUrl: string;
-} | { ok: false; error: string } {
+const ALLOWED_WATCH_REACTIONS = new Set(['❤️', '🔥', '😂', '👏', '🍿', '😮']);
+
+function parseMediaUrl(
+  rawUrl: string,
+  hintEmbedType?: unknown
+):
+  | {
+      ok: true;
+      embedType: 'youtube' | 'video' | 'embed';
+      normalizedUrl: string;
+    }
+  | { ok: false; error: string } {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
     return { ok: false, error: 'يرجى إدخال رابط يوتيوب أو فيديو مباشر صالح' };
@@ -55,10 +62,11 @@ function parseMediaUrl(rawUrl: string): {
     };
   }
 
-  // Direct video/audio file extensions
-  const lowerPath = parsed.pathname.toLowerCase();
+  // Respect explicit 'video' hint from Preview Inspector or file extension
+  const lowerPath = (parsed.pathname + parsed.search).toLowerCase();
   if (
-    /\.(mp4|webm|ogg|ogv|mp3|wav|m4a|aac|m3u8)$/i.test(lowerPath)
+    hintEmbedType === 'video' ||
+    /\.(mp4|webm|ogg|ogv|mp3|wav|m4a|aac|m3u8)(\?|$)/i.test(lowerPath)
   ) {
     return {
       ok: true,
@@ -67,7 +75,7 @@ function parseMediaUrl(rawUrl: string): {
     };
   }
 
-  // Otherwise safe HTTPS embed iframe URL (e.g., Vimeo, Dailymotion, SoundCloud, embed links)
+  // Safe HTTPS embed iframe URL
   if (parsed.protocol !== 'https:') {
     return {
       ok: false,
@@ -121,9 +129,21 @@ export async function POST(
       );
     }
 
+    const actorHasAdminWatch =
+      authCtx.platformRole === 'super_admin' ||
+      authCtx.platformRole === 'owner' ||
+      authCtx.rankWeight >= 80 ||
+      hasPermission(authCtx, 'HOST_WATCH_PARTY') ||
+      hasPermission(authCtx, 'MANAGE_ROOMS');
+
     if (action === 'start') {
       const scopeType = body.scopeType === 'pm' ? 'pm' : 'room';
-      const mode = body.mode === 'webrtc_tab' ? 'webrtc_tab' : 'url';
+      const mode: 'url' | 'webrtc_tab' | 'local_file' =
+        body.mode === 'webrtc_tab'
+          ? 'webrtc_tab'
+          : body.mode === 'local_file'
+            ? 'local_file'
+            : 'url';
       const rawTitle =
         typeof body.mediaTitle === 'string' ? body.mediaTitle.trim() : '';
 
@@ -195,17 +215,14 @@ export async function POST(
         }
 
         const canHostRoomWatch =
-          authCtx.platformRole === 'super_admin' ||
-          authCtx.platformRole === 'owner' ||
-          authCtx.rankWeight >= 80 ||
-          hasPermission(authCtx, 'MANAGE_ROOMS') ||
+          actorHasAdminWatch ||
           (room.isTemporary && room.createdByMemberId === member.id);
 
         if (!canHostRoomWatch) {
           return NextResponse.json(
             {
               error:
-                'بدء جلسة المشاهدة للغرفة العامة متاح لمدراء الغرف ومنشئي الغرف المؤقتة فقط (يمكنك بدء جلسة خاصة مع صديقك من نافذة الخاص)',
+                'بدء البث المباشر للغرفة متاح لمن يملك صلاحية «البث المباشر وسينما الغرفة» أو مدراء الغرف ومنشئي الغرف المؤقتة فقط',
               code: 'FORBIDDEN_ROOM_WATCH',
             },
             { status: 403 }
@@ -214,10 +231,11 @@ export async function POST(
         targetRoomId = room.id;
       }
 
-      let embedType: 'youtube' | 'video' | 'embed' | 'live_tab' = 'live_tab';
+      let embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file' =
+        mode === 'local_file' ? 'live_file' : 'live_tab';
       let normalizedUrl: string | null = null;
       if (mode === 'url') {
-        const parsed = parseMediaUrl(String(body.mediaUrl ?? ''));
+        const parsed = parseMediaUrl(String(body.mediaUrl ?? ''), body.embedType);
         if (!parsed.ok) {
           return NextResponse.json(
             { error: parsed.error, code: 'INVALID_MEDIA_URL' },
@@ -233,9 +251,11 @@ export async function POST(
         rawTitle ||
         (mode === 'webrtc_tab'
           ? 'بث مباشر لتبويب الفلم (فيديو + صوت)'
-          : embedType === 'youtube'
-            ? 'جلسة يوتيوب مشتركة'
-            : 'جلسة مشاهدة واستماع مشتركة');
+          : mode === 'local_file'
+            ? 'بث فيلم مباشر من جهاز المضيف'
+            : embedType === 'youtube'
+              ? 'جلسة يوتيوب مشتركة'
+              : 'جلسة مشاهدة واستماع مشتركة');
 
       const created = await scope.startWatchSession({
         scopeType,
@@ -280,38 +300,145 @@ export async function POST(
       );
     }
 
-    if (action === 'sync_state' || action === 'stop') {
-      const sessionId = Number(body.sessionId || 0);
-      if (!Number.isSafeInteger(sessionId) || sessionId <= 0) {
+    // All remaining actions operate on an existing active session
+    const sessionId = Number(body.sessionId || 0);
+    if (!Number.isSafeInteger(sessionId) || sessionId <= 0) {
+      return NextResponse.json(
+        { error: 'معرف الجلسة غير صالح', code: 'INVALID_SESSION_ID' },
+        { status: 400 }
+      );
+    }
+    const existing = await scope.getWatchSessionById(sessionId);
+    if (!existing || !existing.isActive) {
+      return NextResponse.json(
+        { error: 'جلسة المشاهدة غير نشطة أو غير موجودة', code: 'NOT_FOUND' },
+        { status: 404 }
+      );
+    }
+
+    // Feature #1: Live Floating Reactions (any room/PM participant!)
+    if (action === 'react') {
+      const emoji = typeof body.emoji === 'string' ? body.emoji.trim() : '';
+      if (!ALLOWED_WATCH_REACTIONS.has(emoji)) {
         return NextResponse.json(
-          { error: 'معرف الجلسة غير صالح', code: 'INVALID_SESSION_ID' },
+          { error: 'التفاعل غير صالح', code: 'INVALID_REACTION' },
           { status: 400 }
         );
       }
-      const existing = await scope.getWatchSessionById(sessionId);
-      if (!existing || !existing.isActive) {
+      if (
+        existing.scopeType === 'pm' &&
+        existing.hostMemberId !== member.id &&
+        existing.peerMemberId !== member.id
+      ) {
         return NextResponse.json(
-          { error: 'جلسة المشاهدة غير نشطة أو غير موجودة', code: 'NOT_FOUND' },
+          { error: 'غير مصرح بالتفاعل في هذه الجلسة الخاصة', code: 'FORBIDDEN' },
+          { status: 403 }
+        );
+      }
+      const reactions = await scope.appendWatchSessionReaction(sessionId, {
+        emoji,
+        nick: member.decoratedNick || member.nickname,
+      });
+      return NextResponse.json({ ok: true, reactions: reactions ?? [] });
+    }
+
+    // Feature #2: Pass Remote («إعطاء الريموت» لشريك في الغرفة)
+    if (action === 'pass_remote') {
+      const canGrantRemote =
+        existing.hostMemberId === member.id || actorHasAdminWatch;
+      if (!canGrantRemote) {
+        return NextResponse.json(
+          { error: 'فقط مضيف البث أو الإدارة يمكنه إعطاء أو سحب الريموت', code: 'FORBIDDEN' },
+          { status: 403 }
+        );
+      }
+      const rawTargetId = body.targetMemberId;
+      if (rawTargetId === null || rawTargetId === undefined || Number(rawTargetId) <= 0) {
+        const updated = await scope.setWatchSessionCoHost(sessionId, null, null);
+        if (existing.scopeType === 'room' && existing.roomId) {
+          await scope.insertMessage({
+            roomId: existing.roomId,
+            senderMemberId: member.id,
+            senderNickSnapshot: member.decoratedNick || member.nickname,
+            senderColorSnapshot: member.nickColor,
+            kind: 'system',
+            content: `🎮 استعاد ${member.decoratedNick || member.nickname} ريموت التحكم في البث المباشر`,
+          });
+        }
+        return NextResponse.json({
+          ok: true,
+          session: updated ? serializeWatchSessionRow(updated) : null,
+        });
+      }
+
+      const targetId = Number(rawTargetId);
+      if (!Number.isSafeInteger(targetId) || targetId <= 0 || targetId === existing.hostMemberId) {
+        return NextResponse.json(
+          { error: 'العضو المختار غير صالح للريموت', code: 'INVALID_TARGET' },
+          { status: 400 }
+        );
+      }
+      const target = await scope.getMemberById(targetId);
+      if (!target || !target.isActive) {
+        return NextResponse.json(
+          { error: 'العضو المختار غير موجود', code: 'TARGET_NOT_FOUND' },
           { status: 404 }
         );
       }
+      const targetNick = target.decoratedNick || target.nickname;
+      const updated = await scope.setWatchSessionCoHost(sessionId, target.id, targetNick);
+      if (existing.scopeType === 'room' && existing.roomId) {
+        await scope.insertMessage({
+          roomId: existing.roomId,
+          senderMemberId: member.id,
+          senderNickSnapshot: member.decoratedNick || member.nickname,
+          senderColorSnapshot: member.nickColor,
+          kind: 'system',
+          content: `🎮 منح ${member.decoratedNick || member.nickname} ريموت التحكم في البث المباشر إلى ${targetNick}!`,
+        });
+      }
+      return NextResponse.json({
+        ok: true,
+        session: updated ? serializeWatchSessionRow(updated) : null,
+      });
+    }
 
-      const canControl =
-        existing.hostMemberId === member.id ||
-        authCtx.platformRole === 'super_admin' ||
-        authCtx.platformRole === 'owner' ||
-        hasPermission(authCtx, 'MANAGE_ROOMS');
+    // Playback sync / live media swap / stop
+    if (action === 'sync_state' || action === 'stop') {
+      const isHost = existing.hostMemberId === member.id;
+      const isCoHost = existing.coHostMemberId === member.id;
+      const canControl = isHost || isCoHost || actorHasAdminWatch;
 
       if (!canControl) {
         return NextResponse.json(
-          { error: 'فقط مضيف الجلسة أو إدارة الغرف يمكنه التحكم في البث', code: 'FORBIDDEN' },
+          { error: 'فقط مضيف الجلسة أو حامل الريموت يمكنه التحكم في البث', code: 'FORBIDDEN' },
           { status: 403 }
         );
       }
 
       if (action === 'stop') {
+        if (isCoHost && !isHost && !actorHasAdminWatch) {
+          return NextResponse.json(
+            { error: 'حامل الريموت يمكنه التحكم بالتشغيل وتغيير الفيديو، وإنهاء البث للمضيف أو الإدارة', code: 'FORBIDDEN' },
+            { status: 403 }
+          );
+        }
         await scope.stopWatchSession(sessionId);
         return NextResponse.json({ ok: true, stopped: true });
+      }
+
+      let nextMediaUrl: string | undefined;
+      let nextEmbedType: 'youtube' | 'video' | 'embed' | undefined;
+      if (typeof body.mediaUrl === 'string' && body.mediaUrl.trim()) {
+        const parsed = parseMediaUrl(body.mediaUrl, body.embedType);
+        if (!parsed.ok) {
+          return NextResponse.json(
+            { error: parsed.error, code: 'INVALID_MEDIA_URL' },
+            { status: 400 }
+          );
+        }
+        nextMediaUrl = parsed.normalizedUrl;
+        nextEmbedType = parsed.embedType;
       }
 
       const updated = await scope.updateWatchSessionPlayback(sessionId, {
@@ -323,6 +450,8 @@ export async function POST(
             : undefined,
         mediaTitle:
           typeof body.mediaTitle === 'string' ? body.mediaTitle : undefined,
+        mediaUrl: nextMediaUrl,
+        embedType: nextEmbedType,
       });
 
       return NextResponse.json({

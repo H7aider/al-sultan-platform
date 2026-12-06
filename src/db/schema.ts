@@ -790,8 +790,10 @@ export const watchSessions = mysqlTable(
     peerMemberId: bigint('peer_member_id', { mode: 'number', unsigned: true }),
     hostMemberId: bigint('host_member_id', { mode: 'number', unsigned: true }).notNull(),
     hostNickSnapshot: varchar('host_nick_snapshot', { length: 120 }).notNull(),
-    mode: mysqlEnum('mode', ['url', 'webrtc_tab']).notNull().default('url'),
-    embedType: mysqlEnum('embed_type', ['youtube', 'video', 'embed', 'live_tab'])
+    coHostMemberId: bigint('co_host_member_id', { mode: 'number', unsigned: true }),
+    coHostNickSnapshot: varchar('co_host_nick_snapshot', { length: 120 }),
+    mode: mysqlEnum('mode', ['url', 'webrtc_tab', 'local_file']).notNull().default('url'),
+    embedType: mysqlEnum('embed_type', ['youtube', 'video', 'embed', 'live_tab', 'live_file'])
       .notNull()
       .default('youtube'),
     mediaUrl: varchar('media_url', { length: 1000 }),
@@ -799,6 +801,9 @@ export const watchSessions = mysqlTable(
     isPlaying: boolean('is_playing').notNull().default(true),
     playbackSec: int('playback_sec').notNull().default(0),
     playbackUpdatedAt: datetime('playback_updated_at', { fsp: 3, mode: 'date' }).notNull(),
+    reactionsJson: json('reactions_json').$type<
+      Array<{ id: string; emoji: string; nick: string; ts: number }> | null
+    >(),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
     updatedAt: datetime('updated_at', { fsp: 3, mode: 'date' }).notNull(),

@@ -33,6 +33,7 @@ interface ChatFeedProps {
   smileys?: SmileyDTO[];
   tenantWelcomeMessage?: string | null;
   roomWelcomeMessage?: string | null;
+  showGlobalWelcome?: boolean;
   viewer: SerializableViewer;
   messages: ChatMessageDTO[];
   onlineMembers: ChatMemberDTO[];
@@ -115,6 +116,7 @@ export function ChatFeed({
   smileys = [],
   tenantWelcomeMessage,
   roomWelcomeMessage,
+  showGlobalWelcome = true,
   viewer,
   messages,
   onlineMembers,
@@ -174,8 +176,23 @@ export function ChatFeed({
     }
   }
 
-  const welcomeBannerText = roomWelcomeMessage?.trim() || tenantWelcomeMessage?.trim() || null;
+  const latestJoinMsg =
+    viewerLatestJoinIndex !== -1 ? messages[viewerLatestJoinIndex] : null;
+  const isRoomSwitchEntry =
+    !showGlobalWelcome ||
+    Boolean(
+      latestJoinMsg &&
+        (latestJoinMsg.content.startsWith('هذا المستخدم انتقل إلى ') ||
+          latestJoinMsg.content.startsWith('👑✨ دخول ملكي — هذا المستخدم انتقل إلى '))
+    );
+
+  // On initial login into the chat, display room + global chat welcome.
+  // On subsequent room switches, show ONLY the new room's welcome (never repeat global chat welcome).
+  const welcomeBannerText = isRoomSwitchEntry
+    ? roomWelcomeMessage?.trim() || null
+    : roomWelcomeMessage?.trim() || tenantWelcomeMessage?.trim() || null;
   const secondaryWelcomeText =
+    !isRoomSwitchEntry &&
     roomWelcomeMessage?.trim() &&
     tenantWelcomeMessage?.trim() &&
     roomWelcomeMessage.trim() !== tenantWelcomeMessage.trim()

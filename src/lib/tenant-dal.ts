@@ -2370,8 +2370,8 @@ export function createTenantScope(tenantId: number) {
       peerMemberId?: number | null;
       hostMemberId: number;
       hostNickSnapshot: string;
-      mode: 'url' | 'webrtc_tab';
-      embedType: 'youtube' | 'video' | 'embed' | 'live_tab';
+      mode: 'url' | 'webrtc_tab' | 'local_file';
+      embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file';
       mediaUrl?: string | null;
       mediaTitle: string;
     }) {
@@ -2419,6 +2419,8 @@ export function createTenantScope(tenantId: number) {
         peerMemberId: input.scopeType === 'pm' ? (input.peerMemberId ?? null) : null,
         hostMemberId: input.hostMemberId,
         hostNickSnapshot: input.hostNickSnapshot.slice(0, 120),
+        coHostMemberId: null,
+        coHostNickSnapshot: null,
         mode: input.mode,
         embedType: input.embedType,
         mediaUrl: input.mediaUrl ? input.mediaUrl.slice(0, 1000) : null,
@@ -2426,6 +2428,7 @@ export function createTenantScope(tenantId: number) {
         isPlaying: true,
         playbackSec: 0,
         playbackUpdatedAt: now,
+        reactionsJson: [],
         isActive: true,
         createdAt: now,
         updatedAt: now,
@@ -2436,7 +2439,13 @@ export function createTenantScope(tenantId: number) {
 
     async updateWatchSessionPlayback(
       sessionId: number,
-      patch: { isPlaying?: boolean; playbackSec?: number; mediaTitle?: string }
+      patch: {
+        isPlaying?: boolean;
+        playbackSec?: number;
+        mediaTitle?: string;
+        mediaUrl?: string | null;
+        embedType?: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file';
+      }
     ) {
       const now = new Date();
       const setPayload: Partial<typeof watchSessions.$inferInsert> = {
@@ -2450,6 +2459,12 @@ export function createTenantScope(tenantId: number) {
       if (patch.mediaTitle !== undefined) {
         setPayload.mediaTitle = patch.mediaTitle.trim().slice(0, 180) || 'جلسة مشاهدة مشتركة';
       }
+      if (patch.mediaUrl !== undefined) {
+        setPayload.mediaUrl = patch.mediaUrl ? patch.mediaUrl.slice(0, 1000) : null;
+      }
+      if (patch.embedType !== undefined) {
+        setPayload.embedType = patch.embedType;
+      }
 
       await db
         .update(watchSessions)
@@ -2462,6 +2477,60 @@ export function createTenantScope(tenantId: number) {
           )
         );
       return this.getWatchSessionById(sessionId);
+    },
+
+    async setWatchSessionCoHost(
+      sessionId: number,
+      coHostMemberId: number | null,
+      coHostNickSnapshot: string | null
+    ) {
+      const now = new Date();
+      await db
+        .update(watchSessions)
+        .set({
+          coHostMemberId,
+          coHostNickSnapshot: coHostNickSnapshot ? coHostNickSnapshot.slice(0, 120) : null,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(watchSessions.tenantId, tid),
+            eq(watchSessions.id, sessionId),
+            eq(watchSessions.isActive, true)
+          )
+        );
+      return this.getWatchSessionById(sessionId);
+    },
+
+    async appendWatchSessionReaction(
+      sessionId: number,
+      reaction: { emoji: string; nick: string }
+    ) {
+      const existing = await this.getWatchSessionById(sessionId);
+      if (!existing || !existing.isActive) return null;
+      const nowMs = Date.now();
+      const cutoff = nowMs - 30_000;
+      const prev = Array.isArray(existing.reactionsJson)
+        ? existing.reactionsJson.filter((r) => r && typeof r.ts === 'number' && r.ts >= cutoff)
+        : [];
+      const next = [
+        ...prev,
+        {
+          id: `${nowMs.toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+          emoji: reaction.emoji.slice(0, 12),
+          nick: reaction.nick.slice(0, 48),
+          ts: nowMs,
+        },
+      ].slice(-25);
+
+      await db
+        .update(watchSessions)
+        .set({
+          reactionsJson: next,
+          updatedAt: new Date(nowMs),
+        })
+        .where(and(eq(watchSessions.tenantId, tid), eq(watchSessions.id, sessionId)));
+      return next;
     },
 
     async stopWatchSession(sessionId: number): Promise<boolean> {

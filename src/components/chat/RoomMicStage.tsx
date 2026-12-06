@@ -6,6 +6,7 @@ import {
   MicOff,
   PhoneOff,
   Radio,
+  Tv,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ import type {
   ChatRoomDTO,
   RoomMicDTO,
   SerializableViewer,
+  WatchSessionDTO,
   WebRtcSignalDTO,
 } from './types';
 
@@ -38,6 +40,10 @@ interface RoomMicStageProps {
   roomOccupants?: ChatMemberDTO[];
   incomingMicSignals: WebRtcSignalDTO[];
   isClassic?: boolean;
+  canHostWatchParty?: boolean;
+  activeRoomWatchSession?: WatchSessionDTO | null;
+  onOpenWatchParty?: () => void;
+  onFocusWatchParty?: (sessionId: number) => void;
   onMicsUpdated?: (mics: RoomMicDTO[]) => void;
   onRefreshMics: () => Promise<void>;
 }
@@ -80,6 +86,10 @@ export function RoomMicStage({
   roomOccupants = [],
   incomingMicSignals,
   isClassic = false,
+  canHostWatchParty = false,
+  activeRoomWatchSession = null,
+  onOpenWatchParty,
+  onFocusWatchParty,
   onMicsUpdated,
   onRefreshMics,
 }: RoomMicStageProps) {
@@ -1185,12 +1195,18 @@ export function RoomMicStage({
   }
 
   const roomMaxMics = Math.max(0, Math.min(10, Number(room?.maxMics ?? 5)));
+  const showVoiceMics = Boolean(room && room.voiceEnabled && roomMaxMics > 0);
+  const showWatchControls = Boolean(
+    room && (canHostWatchParty || activeRoomWatchSession)
+  );
 
-  if (!room || !room.voiceEnabled || roomMaxMics <= 0) {
+  if (!room || (!showVoiceMics && !showWatchControls)) {
     return null;
   }
 
-  const slotIndices = Array.from({ length: roomMaxMics }, (_, i) => i);
+  const slotIndices = showVoiceMics
+    ? Array.from({ length: roomMaxMics }, (_, i) => i)
+    : [];
   const orderedSlots = slotIndices.map(
     (idx) =>
       mics.find((m) => m.slotIndex === idx) ?? {
@@ -1218,34 +1234,36 @@ export function RoomMicStage({
     >
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
         {/* Speaker Mute/Unmute Tile */}
-        <button
-          id="muteall"
-          type="button"
-          onClick={() => {
-            unlockSharedAudioContext();
-            setAudioUnlockNeeded(false);
-            setMuteAllLocal((v) => {
-              const next = !v;
-              if (!next) {
-                setAudioPlayTrigger((n) => n + 1);
-              }
-              return next;
-            });
-          }}
-          title={muteAllLocal ? 'إلغاء كتم السماع' : 'كتم جميع المايكات'}
-          aria-label={muteAllLocal ? 'إلغاء كتم السماع' : 'كتم الكل'}
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border font-bold shadow-sm transition active:scale-95 ${
-            muteAllLocal
-              ? 'border-rose-400/60 bg-rose-600 text-white hover:bg-rose-500'
-              : 'border-emerald-400/60 bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-          }`}
-        >
-          {muteAllLocal ? (
-            <VolumeX className="h-5 w-5" />
-          ) : (
-            <Volume2 className="h-5 w-5" />
-          )}
-        </button>
+        {showVoiceMics && (
+          <button
+            id="muteall"
+            type="button"
+            onClick={() => {
+              unlockSharedAudioContext();
+              setAudioUnlockNeeded(false);
+              setMuteAllLocal((v) => {
+                const next = !v;
+                if (!next) {
+                  setAudioPlayTrigger((n) => n + 1);
+                }
+                return next;
+              });
+            }}
+            title={muteAllLocal ? 'إلغاء كتم السماع' : 'كتم جميع المايكات'}
+            aria-label={muteAllLocal ? 'إلغاء كتم السماع' : 'كتم الكل'}
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border font-bold shadow-sm transition active:scale-95 ${
+              muteAllLocal
+                ? 'border-rose-400/60 bg-rose-600 text-white hover:bg-rose-500'
+                : 'border-emerald-400/60 bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+            }`}
+          >
+            {muteAllLocal ? (
+              <VolumeX className="h-5 w-5" />
+            ) : (
+              <Volume2 className="h-5 w-5" />
+            )}
+          </button>
+        )}
 
         {/* One-tap Audio Unlock Banner when mobile browser blocks autoplay */}
         {audioUnlockNeeded && !muteAllLocal && (
@@ -1474,6 +1492,39 @@ export function RoomMicStage({
             );
           })}
         </div>
+
+        {/* Live Watch Party / Broadcast Controls right inside the Top Mic Bar */}
+        {showWatchControls && (
+          <div className="mr-auto flex shrink-0 items-center gap-1.5">
+            {activeRoomWatchSession && onFocusWatchParty && (
+              <button
+                type="button"
+                data-testid="micbar-live-watch-btn"
+                onClick={() => onFocusWatchParty(activeRoomWatchSession.id)}
+                className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-rose-400/70 bg-gradient-to-l from-rose-600 to-amber-600 px-3 text-xs font-extrabold text-white shadow-md hover:opacity-95 transition active:scale-95"
+                title={`مشاهدة البث المباشر: ${activeRoomWatchSession.mediaTitle}`}
+              >
+                <span className="h-2 w-2 rounded-full bg-white animate-ping" />
+                <Tv className="h-4 w-4 shrink-0" />
+                <span className="max-w-[110px] sm:max-w-[160px] truncate">
+                  بث مباشر: {activeRoomWatchSession.mediaTitle}
+                </span>
+              </button>
+            )}
+            {canHostWatchParty && onOpenWatchParty && (
+              <button
+                type="button"
+                data-testid="micbar-start-watch-btn"
+                onClick={onOpenWatchParty}
+                className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-500/20 px-3 text-xs font-extrabold text-amber-200 hover:bg-amber-500/30 transition active:scale-95"
+                title="فتح استوديو البث المباشر والمشاهدة المشتركة للغرفة"
+              >
+                <Tv className="h-4 w-4 shrink-0 text-amber-300" />
+                <span>{activeRoomWatchSession ? 'تغيير البث' : 'بث مباشر'}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {statusNotice && (

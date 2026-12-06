@@ -318,6 +318,13 @@ export interface LobbyPreviewMember {
   platformBadge: PlatformBadgeType;
 }
 
+export interface WatchReactionEvent {
+  id: string;
+  emoji: string;
+  nick: string;
+  ts: number;
+}
+
 export interface WatchSessionDTO {
   id: number;
   scopeType: 'room' | 'pm';
@@ -325,13 +332,16 @@ export interface WatchSessionDTO {
   peerMemberId: number | null;
   hostMemberId: number;
   hostNickSnapshot: string;
-  mode: 'url' | 'webrtc_tab';
-  embedType: 'youtube' | 'video' | 'embed' | 'live_tab';
+  coHostMemberId: number | null;
+  coHostNickSnapshot: string | null;
+  mode: 'url' | 'webrtc_tab' | 'local_file';
+  embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file';
   mediaUrl: string | null;
   mediaTitle: string;
   isPlaying: boolean;
   playbackSec: number;
   playbackUpdatedAt: string;
+  reactions: WatchReactionEvent[];
   isActive: boolean;
   createdAt: string;
   updatedAt: string;

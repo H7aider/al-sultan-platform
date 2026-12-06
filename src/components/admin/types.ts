@@ -114,6 +114,7 @@ export const PERMISSION_META: readonly PermissionMetaItem[] = [
   { key: 'GHOST_WHISPER', bit: 27, labelAr: 'الهمس السري داخل الشات العام', categoryAr: 'المميزات المبتكرة' },
   { key: 'ROOM_AMBIANCE', bit: 28, labelAr: 'مؤثرات جو الغرفة (ثلج/ورد/نجوم)', categoryAr: 'المميزات المبتكرة' },
   { key: 'PIN_ROOM_SPOTLIGHT', bit: 29, labelAr: 'أضواء الغرفة والتصفيق الجماعي', categoryAr: 'المميزات المبتكرة' },
+  { key: 'HOST_WATCH_PARTY', bit: 30, labelAr: 'البث المباشر وسينما الغرفة', categoryAr: 'المميزات المبتكرة' },
 ] as const;
 
 export type AdminTabKey =

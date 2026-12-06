@@ -19,6 +19,7 @@
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "drizzle-orm": "^0.45.4",
+    "hls.js": "^1.7.4",
     "jose": "^6.2.18",
     "lucide-react": "^1.81.0",
     "mysql2": "^3.24.6",

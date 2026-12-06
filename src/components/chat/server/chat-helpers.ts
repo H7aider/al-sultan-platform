@@ -1092,6 +1092,10 @@ export function serializeSmileyRow(
 export function serializeWatchSessionRow(
   row: typeof watchSessions.$inferSelect
 ): WatchSessionDTO {
+  const cutoff = Date.now() - 35_000;
+  const reactions = Array.isArray(row.reactionsJson)
+    ? row.reactionsJson.filter((r) => r && typeof r.ts === 'number' && r.ts >= cutoff).slice(-25)
+    : [];
   return {
     id: row.id,
     scopeType: row.scopeType,
@@ -1099,6 +1103,8 @@ export function serializeWatchSessionRow(
     peerMemberId: row.peerMemberId ?? null,
     hostMemberId: row.hostMemberId,
     hostNickSnapshot: row.hostNickSnapshot,
+    coHostMemberId: row.coHostMemberId ?? null,
+    coHostNickSnapshot: row.coHostNickSnapshot ?? null,
     mode: row.mode,
     embedType: row.embedType,
     mediaUrl: row.mediaUrl ?? null,
@@ -1106,6 +1112,7 @@ export function serializeWatchSessionRow(
     isPlaying: row.isPlaying,
     playbackSec: row.playbackSec,
     playbackUpdatedAt: row.playbackUpdatedAt.toISOString(),
+    reactions,
     isActive: row.isActive,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
