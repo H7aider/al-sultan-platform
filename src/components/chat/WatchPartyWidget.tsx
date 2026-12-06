@@ -681,26 +681,31 @@ export function WatchPartyWidget({
     }
 
     // Prefer true W3C Container Fullscreen (keeps RTL Arabic Subtitles, Comments, Scoreboard & HUD inside!)
-    if (typeof stageEl.requestFullscreen === 'function') {
+    if (
+      typeof stageEl.requestFullscreen === 'function' &&
+      document.fullscreenEnabled !== false
+    ) {
       try {
         await stageEl.requestFullscreen();
-        setNativeFullscreen(true);
-        revealStageHud();
-        try {
-          const orient = screen.orientation as ScreenOrientation & {
-            lock?: (o: string) => Promise<void>;
-          };
-          if (
-            typeof orient?.lock === 'function' &&
-            typeof window !== 'undefined' &&
-            window.innerWidth <= 900
-          ) {
-            await orient.lock('landscape').catch(() => {});
+        if (document.fullscreenElement === stageEl) {
+          setNativeFullscreen(true);
+          revealStageHud();
+          try {
+            const orient = screen.orientation as ScreenOrientation & {
+              lock?: (o: string) => Promise<void>;
+            };
+            if (
+              typeof orient?.lock === 'function' &&
+              typeof window !== 'undefined' &&
+              window.innerWidth <= 900
+            ) {
+              await orient.lock('landscape').catch(() => {});
+            }
+          } catch {
+            // orientation lock is optional
           }
-        } catch {
-          // orientation lock is optional
+          return;
         }
-        return;
       } catch {
         // Fallback to iOS-safe edge-to-edge Immersive Theater Fullscreen
       }
@@ -2434,15 +2439,13 @@ export function WatchPartyWidget({
         data-testid="watch-media-stage"
         onClick={showCustomStageHud ? handleStageSurfaceClick : undefined}
         className={`relative bg-black overflow-hidden select-none ${
-          immersiveTheater && !isMiniStrip
-            ? 'fixed inset-0 z-[95] h-[100dvh] w-[100vw]'
-            : nativeFullscreen && !isMiniStrip
-              ? 'h-full w-full'
-              : isMiniStrip
-                ? 'h-9 w-16 shrink-0 rounded-lg border border-white/15'
-                : inCinema
-                  ? 'w-full flex-1 min-h-[200px]'
-                  : 'w-full aspect-video'
+          (immersiveTheater || nativeFullscreen) && !isMiniStrip
+            ? 'h-full w-full flex-1'
+            : isMiniStrip
+              ? 'h-9 w-16 shrink-0 rounded-lg border border-white/15'
+              : inCinema
+                ? 'w-full flex-1 min-h-[200px]'
+                : 'w-full aspect-video'
         }`}
       >
         {/* Private Party Password Lock Gate (prevents connecting or viewing frames until code verified!) */}
@@ -4663,7 +4666,7 @@ export function WatchPartyWidget({
                 : 'watch-party-player'
           }
           style={
-            cinemaMode
+            cinemaMode || immersiveTheater
               ? undefined
               : {
                   left: `${dragPos.x}px`,
@@ -4673,17 +4676,19 @@ export function WatchPartyWidget({
                 }
           }
           className={
-            cinemaMode
-              ? 'fixed inset-0 z-[75] flex flex-col bg-slate-950 text-white'
-              : `fixed z-[65] shadow-2xl border border-amber-400/45 bg-slate-950/95 text-white overflow-hidden ${
-                  isDragging ? '' : 'transition-[width,opacity] duration-150'
-                } ${minimized ? 'rounded-xl' : 'rounded-2xl max-h-[calc(100vh-56px)] flex flex-col'} ${
-                  ghostOpacity && !minimized ? 'opacity-70 hover:opacity-100' : ''
-                }`
+            immersiveTheater
+              ? 'fixed inset-0 z-[95] flex flex-col bg-black text-white h-[100dvh] w-[100vw]'
+              : cinemaMode
+                ? 'fixed inset-0 z-[75] flex flex-col bg-slate-950 text-white'
+                : `fixed z-[65] shadow-2xl border border-amber-400/45 bg-slate-950/95 text-white overflow-hidden ${
+                    isDragging ? '' : 'transition-[width,opacity] duration-150'
+                  } ${minimized ? 'rounded-xl' : 'rounded-2xl max-h-[calc(100vh-56px)] flex flex-col'} ${
+                    ghostOpacity && !minimized ? 'opacity-70 hover:opacity-100' : ''
+                  }`
           }
         >
-          {/* Unified Draggable Header Bar (Touch & Mouse drag handle when Floating!) */}
-          {!minimized && (
+          {/* Unified Draggable Header Bar (hidden in minimized strip & immersive fullscreen!) */}
+          {!minimized && !immersiveTheater && (
             <div
               data-testid={cinemaMode ? undefined : 'watch-drag-handle'}
               onPointerDown={cinemaMode ? undefined : handleDragPointerDown}
@@ -4870,7 +4875,7 @@ export function WatchPartyWidget({
             </div>
           )}
 
-          {!cinemaMode && visibleSessions.length > 1 && !minimized && (
+          {!cinemaMode && !immersiveTheater && visibleSessions.length > 1 && !minimized && (
             <div className="flex items-center gap-1 overflow-x-auto bg-slate-900/90 px-2.5 py-1.5 border-b border-white/10">
               {visibleSessions.map((s) => (
                 <button
@@ -4897,30 +4902,32 @@ export function WatchPartyWidget({
             onPointerUp={minimized && !cinemaMode ? handleDragPointerUp : undefined}
             onPointerCancel={minimized && !cinemaMode ? handleDragPointerUp : undefined}
             className={
-              cinemaMode
-                ? 'flex-1 min-h-0 flex flex-col sm:flex-row'
-                : minimized
-                  ? 'flex items-center gap-2 px-2 py-1.5 bg-gradient-to-l from-slate-900 via-[#161922] to-slate-900 touch-none select-none cursor-grab active:cursor-grabbing'
-                  : 'block'
+              immersiveTheater
+                ? 'flex-1 min-h-0 flex flex-col'
+                : cinemaMode
+                  ? 'flex-1 min-h-0 flex flex-col sm:flex-row'
+                  : minimized
+                    ? 'flex items-center gap-2 px-2 py-1.5 bg-gradient-to-l from-slate-900 via-[#161922] to-slate-900 touch-none select-none cursor-grab active:cursor-grabbing'
+                    : 'block'
             }
           >
             <div
               className={
-                cinemaMode
+                immersiveTheater || cinemaMode
                   ? 'flex-1 min-h-0 flex flex-col'
                   : minimized
                     ? 'flex flex-1 min-w-0 items-center gap-2'
                     : 'block'
               }
             >
-              {minimized && !cinemaMode && (
+              {minimized && !cinemaMode && !immersiveTheater && (
                 <GripHorizontal
                   className="h-4 w-4 shrink-0 text-slate-400"
                   aria-hidden="true"
                 />
               )}
-              {renderMediaStage(cinemaMode, minimized && !cinemaMode)}
-              {minimized && !cinemaMode ? (
+              {renderMediaStage(cinemaMode, minimized && !cinemaMode && !immersiveTheater)}
+              {immersiveTheater ? null : minimized && !cinemaMode ? (
                 <>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[11px] font-extrabold text-white">
@@ -4961,7 +4968,7 @@ export function WatchPartyWidget({
               )}
             </div>
 
-            {cinemaMode && cinemaChatOpen && activeSession.scopeType === 'room' && (
+            {cinemaMode && !immersiveTheater && cinemaChatOpen && activeSession.scopeType === 'room' && (
               <aside className="flex h-48 sm:h-auto sm:w-64 md:w-72 lg:w-80 xl:w-96 shrink-0 flex-col border-t sm:border-t-0 sm:border-r border-white/10 bg-slate-900/95">
                 <div className="shrink-0 border-b border-white/10 px-3 py-2 text-xs font-extrabold text-amber-300">
                   💬 دردشة السينما المباشرة

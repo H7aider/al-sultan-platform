@@ -40,13 +40,13 @@ export function WatchFloatingCommentsOverlay({
     <div
       data-testid="watch-floating-comments"
       className={`pointer-events-none absolute ${
-        hasScoreboard ? 'top-11' : 'top-9'
-      } left-2 z-20 flex max-w-[76%] sm:max-w-[68%] flex-col items-start gap-1`}
+        hasScoreboard ? 'top-10' : 'top-8'
+      } left-2 z-20 flex max-w-[78%] sm:max-w-[68%] flex-col items-start gap-1`}
     >
       {comments.slice(-3).map((c) => (
         <div
           key={c.id}
-          className="[&:nth-child(n+3)]:hidden sm:[&:nth-child(n+3)]:block rounded-xl border border-white/10 bg-black/55 px-2.5 py-1 text-[10.5px] sm:text-[11px] leading-snug text-white shadow-md backdrop-blur-md transition-all duration-300"
+          className="[&:nth-child(n+3)]:hidden sm:[&:nth-child(n+3)]:block rounded-lg border border-white/10 bg-black/52 px-2 py-0.5 text-[10px] sm:text-[11px] leading-snug text-white shadow-md backdrop-blur-md transition-all duration-300"
         >
           <span className="font-extrabold ml-1" style={{ color: c.color }}>
             {c.nick}:

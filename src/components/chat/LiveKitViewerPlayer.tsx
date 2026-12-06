@@ -594,23 +594,23 @@ export function LiveKitViewerPlayer({
   // Eye-friendly responsive cinema subtitles (compact in portrait mobile, spacious in landscape/fullscreen!)
   const subtitleFontClass = isFullscreen
     ? subtitleSize === 'lg'
-      ? 'text-lg sm:text-2xl px-4 py-1.5'
+      ? 'text-lg sm:text-2xl px-4 py-1.5 leading-snug'
       : subtitleSize === 'sm'
-        ? 'text-xs sm:text-sm px-3 py-1'
-        : 'text-sm sm:text-lg px-3.5 py-1'
+        ? 'text-xs sm:text-sm px-3 py-1 leading-snug'
+        : 'text-sm sm:text-lg px-3.5 py-1 leading-snug'
     : subtitleSize === 'lg'
-      ? 'text-sm sm:text-base px-3.5 py-1'
+      ? 'text-[13px] sm:text-base px-3 py-1 leading-tight'
       : subtitleSize === 'sm'
-        ? 'text-[10.5px] sm:text-xs px-2.5 py-0.5'
-        : 'text-[12px] sm:text-sm px-3 py-1';
+        ? 'text-[10px] sm:text-xs px-2 py-0.5 leading-tight'
+        : 'text-[11px] sm:text-sm px-2.5 py-0.5 leading-tight';
 
   const subtitleBottomClass = isFullscreen
     ? hudVisible
       ? 'bottom-20 sm:bottom-24'
       : 'bottom-6 sm:bottom-8'
     : hudVisible
-      ? 'bottom-14 sm:bottom-16'
-      : 'bottom-7 sm:bottom-8';
+      ? 'bottom-12 sm:bottom-14'
+      : 'bottom-6 sm:bottom-7';
 
   const cssFilter = buildCssVideoFilter(visualFilters);
 
