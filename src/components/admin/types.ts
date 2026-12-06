@@ -128,6 +128,8 @@ export type AdminTabKey =
   | 'staff-login'
   | 'theme'
   | 'rooms'
+  | 'wall-manager'
+  | 'store-economy'
   | 'announcements'
   | 'smileys'
   | 'bans'

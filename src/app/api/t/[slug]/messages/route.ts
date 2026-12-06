@@ -409,6 +409,7 @@ export async function POST(
     });
 
     await scope.updateRoom(roomId, { lastActivityAt: new Date() });
+    void scope.recordDailyActivity(member.id, 'message');
 
     if (member.isWatched) {
       await scope.writeWatchLog({

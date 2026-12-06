@@ -25,6 +25,7 @@ import {
   tenantRanks,
   tenantSessions,
   tenantSmileys,
+  watchSessions,
   webrtcSignals,
   messages,
 } from '@/db/schema';
@@ -50,6 +51,7 @@ import type {
   RoomMicDTO,
   SerializableViewer,
   TenantRankDTO,
+  WatchSessionDTO,
   WebRtcSignalDTO,
 } from '../types';
 
@@ -581,7 +583,7 @@ export async function insertWebrtcSignal(
     roomId?: number | null;
     fromMemberId: number;
     toMemberId: number;
-    callMode: 'audio' | 'video' | 'mic';
+    callMode: 'audio' | 'video' | 'mic' | 'watch';
     signalType: 'ring' | 'offer' | 'answer' | 'ice' | 'accept' | 'reject' | 'hangup';
     payloadJson: Record<string, unknown>;
   }
@@ -849,6 +851,12 @@ export async function emitRoomPresenceMessage(
         hasRoyalEntrance = true;
       }
     }
+    if (!hasRoyalEntrance) {
+      hasRoyalEntrance = await scope.hasActivePurchaseEffect(
+        input.member.id,
+        'royal_entrance'
+      );
+    }
     content = hasRoyalEntrance
       ? `👑✨ دخول ملكي — هذا المستخدم قد دخل ${resolvedRoomName}`
       : `هذا المستخدم قد دخل ${resolvedRoomName}`;
@@ -1078,5 +1086,28 @@ export function serializeSmileyRow(
     category: row.category || 'custom',
     sortOrder: row.sortOrder ?? 0,
     isActive: row.isActive,
+  };
+}
+
+export function serializeWatchSessionRow(
+  row: typeof watchSessions.$inferSelect
+): WatchSessionDTO {
+  return {
+    id: row.id,
+    scopeType: row.scopeType,
+    roomId: row.roomId ?? null,
+    peerMemberId: row.peerMemberId ?? null,
+    hostMemberId: row.hostMemberId,
+    hostNickSnapshot: row.hostNickSnapshot,
+    mode: row.mode,
+    embedType: row.embedType,
+    mediaUrl: row.mediaUrl ?? null,
+    mediaTitle: row.mediaTitle,
+    isPlaying: row.isPlaying,
+    playbackSec: row.playbackSec,
+    playbackUpdatedAt: row.playbackUpdatedAt.toISOString(),
+    isActive: row.isActive,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

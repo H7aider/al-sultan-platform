@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { wallPosts } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
+import { normalizePointsEconomy } from '@/lib/points-economy';
 import {
   awardMemberBadge,
   getSocialRouteParams,
@@ -17,7 +18,7 @@ export async function POST(
   try {
     const { slug, postId: rawPostId } = await getSocialRouteParams(context);
     const authCtx = await requireTenantAuth(req, slug);
-    const { tenant } = authCtx;
+    const { scope, tenant } = authCtx;
 
     const postId = parsePositiveInt(rawPostId);
     if (!postId) {
@@ -86,16 +87,27 @@ export async function POST(
       );
     }
 
-    if (
-      result.liked &&
-      result.authorMemberId !== authCtx.memberId &&
-      result.likesCount >= 5
-    ) {
-      await awardMemberBadge(
-        tenant.id,
-        result.authorMemberId,
-        SOCIAL_BADGE_KEYS.WALL_CREATOR
-      );
+    if (result.liked && result.authorMemberId !== authCtx.memberId) {
+      if (result.likesCount >= 5) {
+        await awardMemberBadge(
+          tenant.id,
+          result.authorMemberId,
+          SOCIAL_BADGE_KEYS.WALL_CREATOR
+        );
+      }
+      // Award configurable points to the post author when receiving a wall post like
+      try {
+        const settings = await scope.getSettings();
+        const economy = normalizePointsEconomy(settings?.pointsEconomyJson);
+        if (economy.wallLikePointsEnabled && economy.pointsPerWallLike > 0) {
+          await scope.awardMemberPoints(
+            result.authorMemberId,
+            economy.pointsPerWallLike
+          );
+        }
+      } catch {
+        // non-blocking
+      }
     }
 
     return NextResponse.json({

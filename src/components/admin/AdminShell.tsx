@@ -20,7 +20,9 @@ import {
   ShieldAlert,
   ShieldBan,
   ShieldCheck,
+  ShoppingBag,
   Smile,
+  Sparkles,
   Users,
   X,
 } from 'lucide-react';
@@ -38,8 +40,10 @@ import { RoomsPanel } from './panels/RoomsPanel';
 import { RulesBuilderPanel } from './panels/RulesBuilderPanel';
 import { SmileysPanel } from './panels/SmileysPanel';
 import { StaffLoginPanel } from './panels/StaffLoginPanel';
+import { StoreEconomyPanel } from './panels/StoreEconomyPanel';
 import { ThemeStudioPanel } from './panels/ThemeStudioPanel';
 import { VipNamesPanel } from './panels/VipNamesPanel';
+import { WallManagerPanel } from './panels/WallManagerPanel';
 import { WordFiltersPanel } from './panels/WordFiltersPanel';
 
 interface NavItem {
@@ -64,6 +68,8 @@ const NAV_ITEMS: readonly NavItem[] = [
   { key: 'analytics', label: 'التحليلات اللحظية', group: '10x', icon: BarChart3 },
   { key: 'theme', label: 'استوديو المظهر والهوية', group: '10x', icon: Palette },
   { key: 'rooms', label: 'مدير الغرف', group: '10x', icon: DoorOpen },
+  { key: 'wall-manager', label: 'مدير الجدار', group: '10x', icon: Sparkles },
+  { key: 'store-economy', label: 'المتجر واقتصاد النقاط', group: '10x', icon: ShoppingBag },
   { key: 'announcements', label: 'مدير التنبيهات والإعلانات', group: '10x', icon: Megaphone },
   { key: 'bans', label: 'مركز الحظر', group: '10x', icon: Ban },
   { key: 'gifts-events', label: 'الهدايا والفعاليات', group: '10x', icon: Gift },
@@ -267,6 +273,8 @@ export function AdminShell({
           {activeTab === 'staff-login' && <StaffLoginPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'theme' && <ThemeStudioPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'rooms' && <RoomsPanel slug={slug} onNotify={onNotify} />}
+          {activeTab === 'wall-manager' && <WallManagerPanel slug={slug} onNotify={onNotify} />}
+          {activeTab === 'store-economy' && <StoreEconomyPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'announcements' && <AnnouncementsPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'bans' && <BansPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'gifts-events' && <GiftsEventsPanel slug={slug} onNotify={onNotify} />}

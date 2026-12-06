@@ -9,7 +9,8 @@ export type LikeGatedFeatureKey =
   | 'sendAlert'
   | 'sendPm'
   | 'wallPost'
-  | 'chatImage';
+  | 'chatImage'
+  | 'watchParty';
 
 export type LikeRequirementsConfig = Record<LikeGatedFeatureKey, number>;
 
@@ -23,6 +24,7 @@ export const DEFAULT_LIKE_REQUIREMENTS: LikeRequirementsConfig = {
   sendPm: 0,
   wallPost: 0,
   chatImage: 0,
+  watchParty: 0,
 };
 
 export const LIKE_GATED_FEATURES_META: ReadonlyArray<{
@@ -74,6 +76,11 @@ export const LIKE_GATED_FEATURES_META: ReadonlyArray<{
     key: 'chatImage',
     labelAr: 'رفع الصور داخل الشات العام',
     hintAr: 'إرسال صور في غرف الدردشة العامة',
+  },
+  {
+    key: 'watchParty',
+    labelAr: 'جلسة الاستماع والمشاهدة المشتركة',
+    hintAr: 'مشاركة الفيديوهات أو البث المباشر مع الأصدقاء في الخاص',
   },
 ] as const;
 

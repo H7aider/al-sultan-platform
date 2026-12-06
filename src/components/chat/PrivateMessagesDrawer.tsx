@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   Smile,
   Trash2,
+  Tv,
   User,
   Video,
   X,
@@ -261,6 +262,7 @@ interface PrivateChatDockedWindowProps {
   smileys?: SmileyDTO[];
   onClose: () => void;
   onStartCall: (target: ChatMemberDTO, mode: 'audio' | 'video') => void;
+  onStartWatchParty?: (peerId: number, peerName: string) => void;
   onMemberClick?: (memberId: number) => void;
   onMarkRead: (peerId: number) => void;
   onPmSent: () => Promise<void>;
@@ -281,6 +283,7 @@ export function PrivateChatDockedWindow({
   smileys = [],
   onClose,
   onStartCall,
+  onStartWatchParty,
   onMemberClick,
   onMarkRead,
   onPmSent,
@@ -450,6 +453,17 @@ export function PrivateChatDockedWindow({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {!viewer.isGuest && onStartWatchParty && (
+            <button
+              type="button"
+              onClick={() => onStartWatchParty(peerId, fallbackMeta.nickname)}
+              className="flex h-7 items-center gap-1 rounded-md bg-amber-500 px-2 text-[10px] font-extrabold text-slate-950 hover:bg-amber-400"
+              title="جلسة مشاهدة واستماع مشتركة معاً"
+            >
+              <Tv className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">مشاهدة معاً</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}

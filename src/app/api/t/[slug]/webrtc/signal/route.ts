@@ -15,7 +15,7 @@ const VALID_SIGNAL_TYPES = new Set([
   'reject',
   'hangup',
 ]);
-const VALID_CALL_MODES = new Set(['audio', 'video', 'mic']);
+const VALID_CALL_MODES = new Set(['audio', 'video', 'mic', 'watch']);
 
 export async function POST(
   req: Request,
@@ -108,7 +108,7 @@ export async function POST(
       roomId: typeof body.roomId === 'number' && body.roomId > 0 ? body.roomId : null,
       fromMemberId: authCtx.memberId,
       toMemberId: target.id,
-      callMode: callMode as 'audio' | 'video' | 'mic',
+      callMode: callMode as 'audio' | 'video' | 'mic' | 'watch',
       signalType: signalType as
         | 'ring'
         | 'offer'

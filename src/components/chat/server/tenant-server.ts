@@ -8,6 +8,8 @@ import {
 } from '@/lib/auth';
 import { hasPermission } from '@/lib/permissions';
 import { normalizeLikeRequirements } from '@/lib/like-gates';
+import { normalizePointsEconomy } from '@/lib/points-economy';
+import { normalizeWallSettings } from '@/lib/wall-settings';
 import {
   createTenantScope,
   DalError,
@@ -29,6 +31,7 @@ import type {
   SmileyDTO,
   TenantPublicInfo,
   TenantRankDTO,
+  WatchSessionDTO,
 } from '../types';
 import {
   deleteTempRoomIfEmpty,
@@ -46,6 +49,7 @@ import {
   resolveMemberEffectiveRank,
   serializeSelfContext,
   serializeSmileyRow,
+  serializeWatchSessionRow,
   toPlatformBadge,
 } from './chat-helpers';
 
@@ -96,6 +100,8 @@ export function toTenantPublicInfo(
       staffLoginLogoMediaId: settings?.staffLoginLogoMediaId ?? null,
       likeCooldownHours: settings?.likeCooldownHours ?? 24,
       likeRequirements: normalizeLikeRequirements(settings?.likeRequirementsJson),
+      wallSettings: normalizeWallSettings(settings?.wallSettingsJson),
+      pointsEconomy: normalizePointsEconomy(settings?.pointsEconomyJson),
     },
   };
 }
@@ -161,6 +167,7 @@ export interface TenantBootstrapData {
   initialMessageCursor: number;
   latestWallPostId: number;
   smileys: SmileyDTO[];
+  activeWatchSessions: WatchSessionDTO[];
   ignoredIds: number[];
   gifts: GiftDTO[];
   banners: BannerDTO[];
@@ -284,6 +291,7 @@ export async function loadChatBootstrap(
     latestRoomMessageId,
     latestWallPostId,
     smileysRows,
+    watchSessionsRows,
   ] = await Promise.all([
     scope.listRanks(),
     getSanitizedRoomsWithCounts(scope),
@@ -306,6 +314,7 @@ export async function loadChatBootstrap(
     activeRoomId ? scope.getLatestMessageId(activeRoomId) : Promise.resolve(0),
     scope.getLatestWallPostId(),
     scope.listSmileys(true),
+    scope.listActiveWatchSessionsForViewer(activeRoomId, authCtx.memberId),
   ]);
 
   const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
@@ -330,6 +339,7 @@ export async function loadChatBootstrap(
     initialMessageCursor,
     latestWallPostId,
     smileys: smileysRows.map((s) => serializeSmileyRow(s, tenant.slug)),
+    activeWatchSessions: watchSessionsRows.map(serializeWatchSessionRow),
     ignoredIds,
     gifts: giftsList.map((g) => ({
       id: g.id,

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
+import { normalizePointsEconomy } from '@/lib/points-economy';
 import { getRouteParams } from '@/components/chat/server/chat-helpers';
 
 export async function POST(
@@ -60,6 +61,17 @@ export async function POST(
       isOfficialWarning: false,
       message: '❤️ حصلت على إعجاب',
     });
+
+    void scope.recordDailyActivity(authCtx.memberId, 'like');
+    try {
+      const settings = await scope.getSettings();
+      const economy = normalizePointsEconomy(settings?.pointsEconomyJson);
+      if (economy.memberLikePointsEnabled && economy.pointsPerMemberLike > 0) {
+        await scope.awardMemberPoints(target.id, economy.pointsPerMemberLike);
+      }
+    } catch {
+      // non-blocking
+    }
 
     return NextResponse.json({
       ok: true,

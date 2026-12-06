@@ -26,6 +26,7 @@ import {
   Snowflake,
   Sparkles,
   Trophy,
+  Tv,
   Users,
   Wand2,
   X,
@@ -51,6 +52,7 @@ import { RoomMicStage } from './RoomMicStage';
 import { RoomSidebar } from './RoomSidebar';
 import { SettingsDrawer, type ChatStyleOverride } from './SettingsDrawer';
 import { StoriesBar } from './StoriesBar';
+import { WatchPartyWidget, type WatchLaunchRequest } from './WatchPartyWidget';
 import { WebRtcCallModal } from './WebRtcCallModal';
 import {
   EventsPanel,
@@ -73,6 +75,7 @@ import type {
   SerializableViewer,
   SmileyDTO,
   TenantPublicInfo,
+  WatchSessionDTO,
   WebRtcSignalDTO,
 } from './types';
 
@@ -123,6 +126,12 @@ export function ChatWorkspace({
     initialData.activeEvent
   );
   const [smileys, setSmileys] = useState<SmileyDTO[]>(initialData.smileys ?? []);
+  const [activeWatchSessions, setActiveWatchSessions] = useState<WatchSessionDTO[]>(
+    initialData.activeWatchSessions ?? []
+  );
+  const [watchLaunchRequest, setWatchLaunchRequest] = useState<WatchLaunchRequest | null>(
+    null
+  );
   const [wallUnreadCount, setWallUnreadCount] = useState<number>(0);
 
   // Font Family (applies to self immediately + persists to profile for outgoing messages)
@@ -521,6 +530,16 @@ export function ChatWorkspace({
     () => rooms.find((r) => r.id === activeRoomId) ?? null,
     [rooms, activeRoomId]
   );
+  const canHostRoomWatch = useMemo(() => {
+    if (!activeRoom) return false;
+    return (
+      viewer.platformRole === 'super_admin' ||
+      viewer.platformRole === 'owner' ||
+      viewer.rankWeight >= 80 ||
+      hasPermission(viewerActor, 'MANAGE_ROOMS') ||
+      (activeRoom.isTemporary && activeRoom.createdByMemberId === viewer.memberId)
+    );
+  }, [activeRoom, viewer.memberId, viewer.platformRole, viewer.rankWeight, viewerActor]);
   const chatTopBanners = useMemo(
     () => banners.filter((b) => b.placement === 'chat_top'),
     [banners]
@@ -624,6 +643,7 @@ export function ChatWorkspace({
           wallUnreadCount?: number;
           latestWallPostId?: number;
           smileys?: SmileyDTO[];
+          activeWatchSessions?: WatchSessionDTO[];
         };
 
         if (startEpoch !== syncEpochRef.current) {
@@ -639,6 +659,9 @@ export function ChatWorkspace({
         setActiveEvent(data.activeEvent);
         if (Array.isArray(data.smileys)) {
           setSmileys(data.smileys);
+        }
+        if (Array.isArray(data.activeWatchSessions)) {
+          setActiveWatchSessions(data.activeWatchSessions);
         }
         if (typeof data.latestWallPostId === 'number') {
           latestWallPostIdRef.current = Math.max(
@@ -1241,6 +1264,24 @@ export function ChatWorkspace({
             </button>
           )}
 
+          {canHostRoomWatch && activeRoom && (
+            <button
+              type="button"
+              data-testid="room-watch-party-btn"
+              onClick={() =>
+                setWatchLaunchRequest({
+                  scopeType: 'room',
+                  roomId: activeRoom.id,
+                })
+              }
+              className="inline-flex items-center gap-1 rounded-xl border border-amber-400/45 bg-amber-500/15 px-2.5 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 transition"
+              title="بدء جلسة مشاهدة واستماع مشتركة للغرفة"
+            >
+              <Tv className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">سينما الغرفة</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => openOrToggleWall()}
@@ -1477,6 +1518,13 @@ export function ChatWorkspace({
                   smileys={smileys}
                   onClose={() => setDockedPmPeerId(null)}
                   onStartCall={(target, mode) => setOutgoingCall({ target, mode })}
+                  onStartWatchParty={(peerId, peerName) =>
+                    setWatchLaunchRequest({
+                      scopeType: 'pm',
+                      peerMemberId: peerId,
+                      peerName,
+                    })
+                  }
                   onMemberClick={handleMemberClickById}
                   onMarkRead={markPmRead}
                   onPmSent={() => runSync()}
@@ -2056,6 +2104,19 @@ export function ChatWorkspace({
         incomingSignals={signals}
         outgoingRequest={outgoingCall}
         onClearOutgoing={() => setOutgoingCall(null)}
+      />
+
+      {/* Synced Watch & Listen Party (Public Room + Private Chat) */}
+      <WatchPartyWidget
+        slug={tenant.slug}
+        viewer={viewer}
+        activeRoomId={activeRoomId}
+        activeWatchSessions={activeWatchSessions}
+        incomingSignals={signals}
+        launchRequest={watchLaunchRequest}
+        onCloseLaunch={() => setWatchLaunchRequest(null)}
+        onRefreshSync={() => runSync()}
+        onToast={(msg) => setSystemToast(msg)}
       />
 
       {/* Disconnected / Offline Overlay -> redirects to login page upon reconnect */}

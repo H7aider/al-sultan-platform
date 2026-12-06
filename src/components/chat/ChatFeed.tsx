@@ -158,13 +158,21 @@ export function ChatFeed({
     setIsNearBottom(true);
   }
 
-  const viewerFirstJoinIndex = messages.findIndex(
-    (m) =>
+  let viewerLatestJoinIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (
       m.kind === 'system' &&
       m.senderMemberId === viewer.memberId &&
       (m.content.startsWith('هذا المستخدم قد دخل ') ||
-        m.content.startsWith('👑✨ دخول ملكي — هذا المستخدم قد دخل '))
-  );
+        m.content.startsWith('👑✨ دخول ملكي — هذا المستخدم قد دخل ') ||
+        m.content.startsWith('هذا المستخدم انتقل إلى ') ||
+        m.content.startsWith('👑✨ دخول ملكي — هذا المستخدم انتقل إلى '))
+    ) {
+      viewerLatestJoinIndex = i;
+      break;
+    }
+  }
 
   const welcomeBannerText = roomWelcomeMessage?.trim() || tenantWelcomeMessage?.trim() || null;
   const secondaryWelcomeText =
@@ -289,7 +297,6 @@ export function ChatFeed({
             : 'flex-1 overflow-y-auto px-3 md:px-5 py-3 space-y-2.5'
         }
       >
-        {viewerFirstJoinIndex === -1 && renderWelcomeCards()}
         {messages.length === 0 ? (
           !welcomeBannerText ? (
             <div
@@ -303,7 +310,7 @@ export function ChatFeed({
         ) : (
           messages.map((msg, idx) => {
             const afterSelfJoinWelcome =
-              idx === viewerFirstJoinIndex ? renderWelcomeCards() : null;
+              idx === viewerLatestJoinIndex ? renderWelcomeCards() : null;
 
             if (msg.kind === 'system') {
               const presence = parsePresenceContent(msg.content);
@@ -814,6 +821,7 @@ export function ChatFeed({
             );
           })
         )}
+        {viewerLatestJoinIndex === -1 && renderWelcomeCards()}
       </div>
 
       {!isNearBottom && (

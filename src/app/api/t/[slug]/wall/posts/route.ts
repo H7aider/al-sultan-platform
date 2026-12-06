@@ -5,6 +5,8 @@ import { wallComments, wallPosts, wallPostsTempArchive } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
 import { checkLikeRequirement } from '@/lib/like-gates';
 import { fetchTenantMedia } from '@/lib/media';
+import { normalizePointsEconomy } from '@/lib/points-economy';
+import { normalizeWallSettings } from '@/lib/wall-settings';
 import {
   applySocialWordFilter,
   awardMemberBadge,
@@ -22,21 +24,24 @@ import type {
   WallPostDTO,
 } from '@/components/social/types';
 
-const MAX_ACTIVE_WALL_POSTS = 100;
 const TEMP_ARCHIVE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * Keeps at most 100 active wall posts per tenant; silently moves post #101+ (oldest overflow)
- * into wall_posts_temp_archive (الملفات المؤقتة) and hides them from the live wall.
+ * Keeps at most `maxActivePosts` active wall posts per tenant (default 100, admin-configurable 20..500);
+ * silently moves oldest overflow posts into wall_posts_temp_archive (الملفات المؤقتة).
  */
-async function archiveOverflowWallPosts(tenantId: number): Promise<number> {
+async function archiveOverflowWallPosts(
+  tenantId: number,
+  maxActivePosts = 100
+): Promise<number> {
+  const safeCap = Math.max(20, Math.min(500, Math.trunc(maxActivePosts)));
   const overflow = await db
     .select()
     .from(wallPosts)
     .where(and(eq(wallPosts.tenantId, tenantId), eq(wallPosts.isDeleted, false)))
     .orderBy(desc(wallPosts.isPinned), desc(wallPosts.id))
     .limit(200)
-    .offset(MAX_ACTIVE_WALL_POSTS);
+    .offset(safeCap);
 
   const now = new Date();
   if (overflow.length > 0) {
@@ -101,16 +106,22 @@ export async function GET(
   try {
     const { slug } = await getSocialRouteParams(context);
     const authCtx = await requireTenantAuth(req, slug);
-    const { tenant } = authCtx;
+    const { scope, tenant } = authCtx;
+    const settings = await scope.getSettings();
+    const wallCfg = normalizeWallSettings(settings?.wallSettingsJson);
 
     const url = new URL(req.url);
-    const limitRaw = Number(url.searchParams.get('limit') || 20);
-    const limit = Math.min(100, Math.max(1, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 20));
+    const limitRaw = Number(url.searchParams.get('limit') || wallCfg.maxActivePosts);
+    const maxAllowedLimit = Math.max(100, wallCfg.maxActivePosts);
+    const limit = Math.min(
+      maxAllowedLimit,
+      Math.max(1, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : wallCfg.maxActivePosts)
+    );
     const beforeId = parsePositiveInt(url.searchParams.get('beforeId'));
     const authorMemberId = parsePositiveInt(url.searchParams.get('authorMemberId'));
 
     if (!beforeId && !authorMemberId) {
-      await archiveOverflowWallPosts(tenant.id);
+      await archiveOverflowWallPosts(tenant.id, wallCfg.maxActivePosts);
     }
 
     const baseConds = [
@@ -271,6 +282,36 @@ export async function POST(
     }
 
     const settings = await scope.getSettings();
+    const wallCfg = normalizeWallSettings(settings?.wallSettingsJson);
+    const economyCfg = normalizePointsEconomy(settings?.pointsEconomyJson);
+    const isWallManagerPost = canManageWall(authCtx);
+
+    if (!wallCfg.enabled && !isWallManagerPost) {
+      return NextResponse.json(
+        { error: 'تم إيقاف النشر على الحائط مؤقتاً من قبل الإدارة', code: 'WALL_DISABLED' },
+        { status: 403 }
+      );
+    }
+    if (!wallCfg.allowGuests && authCtx.isGuest && !isWallManagerPost) {
+      return NextResponse.json(
+        { error: 'النشر على الحائط متاح للأعضاء المسجلين فقط', code: 'GUESTS_DISALLOWED' },
+        { status: 403 }
+      );
+    }
+    if (
+      wallCfg.minLikesToPost > 0 &&
+      !isWallManagerPost &&
+      member.likesCount < wallCfg.minLikesToPost
+    ) {
+      return NextResponse.json(
+        {
+          error: `يتطلب النشر على الحائط توفر ${wallCfg.minLikesToPost} لايك على الأقل (لديك حالياً ${member.likesCount})`,
+          code: 'MIN_LIKES_REQUIRED',
+        },
+        { status: 403 }
+      );
+    }
+
     const wallGate = checkLikeRequirement({
       actor: authCtx,
       currentLikes: member.likesCount,
@@ -282,6 +323,33 @@ export async function POST(
         { error: wallGate.error, code: 'MIN_LIKES_REQUIRED' },
         { status: 403 }
       );
+    }
+
+    if (wallCfg.cooldownSeconds > 0 && !isWallManagerPost) {
+      const [latestMine] = await db
+        .select({ createdAt: wallPosts.createdAt })
+        .from(wallPosts)
+        .where(
+          and(
+            eq(wallPosts.tenantId, tenant.id),
+            eq(wallPosts.authorMemberId, member.id)
+          )
+        )
+        .orderBy(desc(wallPosts.id))
+        .limit(1);
+      if (latestMine) {
+        const elapsedSec = Math.floor((Date.now() - latestMine.createdAt.getTime()) / 1000);
+        if (elapsedSec < wallCfg.cooldownSeconds) {
+          const waitSec = wallCfg.cooldownSeconds - elapsedSec;
+          return NextResponse.json(
+            {
+              error: `يرجى الانتظار ${waitSec} ثانية قبل نشر مشاركة جديدة على الحائط`,
+              code: 'WALL_COOLDOWN',
+            },
+            { status: 429 }
+          );
+        }
+      }
     }
 
     if (
@@ -312,9 +380,21 @@ export async function POST(
         { status: 400 }
       );
     }
+    if (ytCheck.url && !wallCfg.allowYoutube && !isWallManagerPost) {
+      return NextResponse.json(
+        { error: 'تم تعطيل إرفاق مقاطع يوتيوب في الحائط من الإدارة', code: 'YOUTUBE_DISALLOWED' },
+        { status: 403 }
+      );
+    }
 
     let verifiedMediaId: string | null = null;
     if (typeof body.mediaId === 'string' && body.mediaId.trim().length > 0) {
+      if (!wallCfg.allowImages && !isWallManagerPost) {
+        return NextResponse.json(
+          { error: 'تم تعطيل إرفاق الصور في الحائط من الإدارة', code: 'IMAGES_DISALLOWED' },
+          { status: 403 }
+        );
+      }
       const media = await fetchTenantMedia(scope, body.mediaId.trim());
       if (!media) {
         return NextResponse.json(
@@ -354,7 +434,10 @@ export async function POST(
     });
 
     const postId = Number(insertRes.insertId);
-    const archivedOverflowCount = await archiveOverflowWallPosts(tenant.id);
+    const archivedOverflowCount = await archiveOverflowWallPosts(
+      tenant.id,
+      wallCfg.maxActivePosts
+    );
     const [created] = await db
       .select()
       .from(wallPosts)
@@ -362,6 +445,10 @@ export async function POST(
       .limit(1);
 
     await awardMemberBadge(tenant.id, member.id, SOCIAL_BADGE_KEYS.WALL_STAR);
+    void scope.recordDailyActivity(member.id, 'wall');
+    if (economyCfg.wallPostPoints > 0) {
+      await scope.awardMemberPoints(member.id, economyCfg.wallPostPoints);
+    }
 
     if (member.isWatched) {
       await scope.writeWatchLog({

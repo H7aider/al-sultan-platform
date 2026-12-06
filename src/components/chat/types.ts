@@ -2,6 +2,8 @@ import type React from 'react';
 import type { PermissionKey } from '@/lib/permissions';
 import type { LikeRequirementsConfig } from '@/lib/like-gates';
 import type { SmileyDTO } from '@/lib/default-smileys';
+import type { WallSettingsConfig } from '@/lib/wall-settings';
+import type { PointsEconomyConfig, DailyMissionStatus, StoreEffectType } from '@/lib/points-economy';
 
 export type { SmileyDTO };
 
@@ -34,6 +36,8 @@ export interface TenantPublicInfo {
     staffLoginLogoMediaId: string | null;
     likeCooldownHours: number;
     likeRequirements?: LikeRequirementsConfig;
+    wallSettings?: WallSettingsConfig;
+    pointsEconomy?: PointsEconomyConfig;
   };
 }
 
@@ -224,7 +228,7 @@ export interface WebRtcSignalDTO {
   roomId: number | null;
   fromMemberId: number;
   toMemberId: number;
-  callMode: 'audio' | 'video' | 'mic';
+  callMode: 'audio' | 'video' | 'mic' | 'watch';
   signalType: 'ring' | 'offer' | 'answer' | 'ice' | 'accept' | 'reject' | 'hangup';
   payloadJson: Record<string, unknown>;
   createdAt: string;
@@ -312,6 +316,61 @@ export interface LobbyPreviewMember {
   avatarMediaId: string | null;
   isFeaturedVip: boolean;
   platformBadge: PlatformBadgeType;
+}
+
+export interface WatchSessionDTO {
+  id: number;
+  scopeType: 'room' | 'pm';
+  roomId: number | null;
+  peerMemberId: number | null;
+  hostMemberId: number;
+  hostNickSnapshot: string;
+  mode: 'url' | 'webrtc_tab';
+  embedType: 'youtube' | 'video' | 'embed' | 'live_tab';
+  mediaUrl: string | null;
+  mediaTitle: string;
+  isPlaying: boolean;
+  playbackSec: number;
+  playbackUpdatedAt: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoreItemDTO {
+  id: number;
+  keyName: string;
+  nameAr: string;
+  descriptionAr: string;
+  iconEmoji: string;
+  effectType: StoreEffectType;
+  effectValue: string;
+  pricePoints: number;
+  durationHours: number;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface MemberPurchaseDTO {
+  id: number;
+  itemId: number;
+  itemNameSnapshot: string;
+  effectType: StoreEffectType;
+  effectValue: string;
+  pricePaid: number;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface MemberStreakDTO {
+  currentStreak: number;
+  longestStreak: number;
+  checkedInToday: boolean;
+  todayDate: string;
+  dailyMessagesCount: number;
+  dailyLikesGiven: number;
+  dailyWallPosts: number;
+  missions: DailyMissionStatus[];
 }
 
 export interface M5WorkspaceSlots {

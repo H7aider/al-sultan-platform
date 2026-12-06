@@ -40,6 +40,10 @@ const EXPECTED_TABLES = [
   'member_stories',
   'scheduled_announcements',
   'tenant_smileys',
+  'watch_sessions',
+  'member_streaks',
+  'store_items',
+  'member_purchases',
 ] as const;
 
 const TABLE_DDLS: string[] = [
@@ -571,10 +575,82 @@ const TABLE_DDLS: string[] = [
     UNIQUE KEY \`uq_tenant_smileys_code\` (\`tenant_id\`, \`code\`),
     KEY \`idx_tenant_smileys_tenant\` (\`tenant_id\`, \`is_active\`, \`sort_order\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`watch_sessions\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`scope_type\` ENUM('room','pm') NOT NULL DEFAULT 'room',
+    \`room_id\` BIGINT UNSIGNED NULL,
+    \`peer_member_id\` BIGINT UNSIGNED NULL,
+    \`host_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`host_nick_snapshot\` VARCHAR(120) NOT NULL,
+    \`mode\` ENUM('url','webrtc_tab') NOT NULL DEFAULT 'url',
+    \`embed_type\` ENUM('youtube','video','embed','live_tab') NOT NULL DEFAULT 'youtube',
+    \`media_url\` VARCHAR(1000) NULL,
+    \`media_title\` VARCHAR(180) NOT NULL DEFAULT 'جلسة مشاهدة مشتركة',
+    \`is_playing\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`playback_sec\` INT NOT NULL DEFAULT 0,
+    \`playback_updated_at\` DATETIME(3) NOT NULL,
+    \`is_active\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`created_at\` DATETIME(3) NOT NULL,
+    \`updated_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_watch_sessions_room\` (\`tenant_id\`, \`scope_type\`, \`room_id\`, \`is_active\`),
+    KEY \`idx_watch_sessions_pm\` (\`tenant_id\`, \`scope_type\`, \`host_member_id\`, \`peer_member_id\`, \`is_active\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`member_streaks\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`member_id\` BIGINT UNSIGNED NOT NULL,
+    \`current_streak\` INT NOT NULL DEFAULT 0,
+    \`longest_streak\` INT NOT NULL DEFAULT 0,
+    \`last_checkin_date\` VARCHAR(16) NULL,
+    \`missions_date\` VARCHAR(16) NULL,
+    \`daily_messages_count\` INT NOT NULL DEFAULT 0,
+    \`daily_likes_given\` INT NOT NULL DEFAULT 0,
+    \`daily_wall_posts\` INT NOT NULL DEFAULT 0,
+    \`claimed_missions_json\` JSON NULL,
+    \`updated_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_member_streaks_member\` (\`tenant_id\`, \`member_id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`store_items\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`key_name\` VARCHAR(64) NOT NULL,
+    \`name_ar\` VARCHAR(100) NOT NULL,
+    \`description_ar\` VARCHAR(255) NOT NULL DEFAULT '',
+    \`icon_emoji\` VARCHAR(16) NOT NULL DEFAULT '✨',
+    \`effect_type\` VARCHAR(32) NOT NULL,
+    \`effect_value\` VARCHAR(64) NOT NULL,
+    \`price_points\` INT NOT NULL DEFAULT 50,
+    \`duration_hours\` INT NOT NULL DEFAULT 24,
+    \`is_active\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`sort_order\` INT NOT NULL DEFAULT 0,
+    \`created_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_store_items_key\` (\`tenant_id\`, \`key_name\`),
+    KEY \`idx_store_items_tenant\` (\`tenant_id\`, \`is_active\`, \`sort_order\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`member_purchases\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`member_id\` BIGINT UNSIGNED NOT NULL,
+    \`item_id\` BIGINT UNSIGNED NOT NULL,
+    \`item_name_snapshot\` VARCHAR(100) NOT NULL,
+    \`effect_type\` VARCHAR(32) NOT NULL,
+    \`effect_value\` VARCHAR(64) NOT NULL,
+    \`price_paid\` INT NOT NULL DEFAULT 0,
+    \`expires_at\` DATETIME(3) NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_member_purchases_member\` (\`tenant_id\`, \`member_id\`, \`expires_at\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 const ALTER_DDLS: string[] = [
   'ALTER TABLE `tenant_settings` ADD COLUMN IF NOT EXISTS `like_requirements_json` JSON NULL',
+  'ALTER TABLE `tenant_settings` ADD COLUMN IF NOT EXISTS `wall_settings_json` JSON NULL',
+  'ALTER TABLE `tenant_settings` ADD COLUMN IF NOT EXISTS `points_economy_json` JSON NULL',
   'ALTER TABLE `tenant_ranks` ADD COLUMN IF NOT EXISTS `banner_media_id` CHAR(36) NULL',
   'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `name_banner_media_id` CHAR(36) NULL',
   'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `font_family` VARCHAR(40) NOT NULL DEFAULT \'cairo\'',
@@ -586,6 +662,7 @@ const ALTER_DDLS: string[] = [
   'ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `sender_font_snapshot` VARCHAR(40) NULL',
   'ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `metadata_json` JSON NULL',
   "ALTER TABLE `tenant_media` MODIFY COLUMN `kind` ENUM('avatar','cover','banner','chat','wall','room','logo','gift','smiley','announcement') NOT NULL",
+  "ALTER TABLE `webrtc_signals` MODIFY COLUMN `call_mode` ENUM('audio','video','mic','watch') NOT NULL DEFAULT 'audio'",
 ];
 
 async function migrate(): Promise<void> {

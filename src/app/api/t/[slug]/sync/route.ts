@@ -21,6 +21,7 @@ import {
   resolveDefaultRoomId,
   serializeSelfContext,
   serializeSmileyRow,
+  serializeWatchSessionRow,
 } from '@/components/chat/server/chat-helpers';
 
 const SYNC_CLEANUP_TTL_MS = 12_000;
@@ -208,6 +209,7 @@ export async function GET(
       activeRoomMics,
       wallUnreadStats,
       smileysRows,
+      watchSessionsRows,
     ] = await Promise.all([
       scope.listRanks(),
       getEnrichedOnlineMembers(scope, {
@@ -238,6 +240,7 @@ export async function GET(
         : Promise.resolve([]),
       scope.getWallUnreadStats(afterWallPostId, authCtx.memberId),
       scope.listSmileys(true),
+      scope.listActiveWatchSessionsForViewer(effectiveRoomId, authCtx.memberId),
     ]);
 
     const roomsList = buildSanitizedRoomsWithCounts(allRooms, onlineMembers);
@@ -397,6 +400,7 @@ export async function GET(
       wallUnreadCount: wallUnreadStats.unreadCount,
       latestWallPostId: wallUnreadStats.latestWallPostId,
       smileys: smileysRows.map((s) => serializeSmileyRow(s, tenant.slug)),
+      activeWatchSessions: watchSessionsRows.map(serializeWatchSessionRow),
     });
   } catch (err) {
     return authErrorResponse(err);

@@ -9,12 +9,14 @@ import {
   HelpCircle,
   Loader2,
   PlusCircle,
+  ShoppingBag,
   Sparkles,
   Trophy,
   Zap,
 } from 'lucide-react';
 import { hasPermission } from '@/lib/permissions';
 import { buildTenantFetchHeaders } from '@/components/chat/fingerprint';
+import { RewardsStoreView } from './RewardsStoreView';
 import type {
   ActiveEventDTO,
   ChatMemberDTO,
@@ -51,6 +53,7 @@ export function EventsPanel({
   onRefreshSync,
 }: EventsPanelProps) {
   const [eventsList, setEventsList] = useState<SocialEventDTO[]>([]);
+  const [activeSubTab, setActiveSubTab] = useState<'arena' | 'store'>('arena');
   const [wheel, setWheel] = useState<WheelStateDTO | null>(null);
   const [catalogGifts, setCatalogGifts] = useState<GiftDTO[]>(gifts);
   const [recentGiftTxs, setRecentGiftTxs] = useState<GiftTransactionDTO[]>([]);
@@ -442,7 +445,44 @@ export function EventsPanel({
         )}
       </div>
 
-      {eventFeedback && (
+      {/* Prominent Sub-Tabs: Arena vs Store & Daily Streak */}
+      <div className="grid grid-cols-2 gap-2 rounded-2xl border border-white/10 bg-slate-900/90 p-1.5">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('arena')}
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold transition ${
+            activeSubTab === 'arena'
+              ? 'bg-amber-500 text-slate-950 shadow'
+              : 'text-slate-300 hover:bg-white/5'
+          }`}
+        >
+          <Trophy className="h-4 w-4" />
+          <span>المسابقات والفعاليات</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('store')}
+          data-testid="events-store-subtab"
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold transition ${
+            activeSubTab === 'store'
+              ? 'bg-gradient-to-l from-amber-500 to-rose-500 text-white shadow'
+              : 'text-amber-200 hover:bg-white/5'
+          }`}
+        >
+          <ShoppingBag className="h-4 w-4" />
+          <span>🛍️ المتجر والحضور اليومي</span>
+        </button>
+      </div>
+
+      {activeSubTab === 'store' ? (
+        <RewardsStoreView
+          slug={slug}
+          activeRoomId={activeRoomId}
+          onRefreshSync={onRefreshSync}
+        />
+      ) : (
+        <>
+          {eventFeedback && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-950/70 px-3 py-2 text-xs font-semibold text-amber-200">
           {eventFeedback}
         </div>
@@ -986,6 +1026,8 @@ export function EventsPanel({
           </div>
         )}
       </section>
+        </>
+      )}
     </div>
   );
 }

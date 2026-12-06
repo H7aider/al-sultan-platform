@@ -94,6 +94,8 @@ export const tenantSettings = mysqlTable(
     staffLoginLogoMediaId: char('staff_login_logo_media_id', { length: 36 }),
     likeCooldownHours: int('like_cooldown_hours').notNull().default(24),
     likeRequirementsJson: json('like_requirements_json').$type<Record<string, number> | null>(),
+    wallSettingsJson: json('wall_settings_json').$type<Record<string, unknown> | null>(),
+    pointsEconomyJson: json('points_economy_json').$type<Record<string, unknown> | null>(),
     updatedAt: datetime('updated_at', { fsp: 3, mode: 'date' }).notNull(),
   },
   (t) => [uniqueIndex('uq_tenant_settings_tenant').on(t.tenantId)]
@@ -313,7 +315,7 @@ export const webrtcSignals = mysqlTable(
     roomId: bigint('room_id', { mode: 'number', unsigned: true }),
     fromMemberId: bigint('from_member_id', { mode: 'number', unsigned: true }).notNull(),
     toMemberId: bigint('to_member_id', { mode: 'number', unsigned: true }).notNull(),
-    callMode: mysqlEnum('call_mode', ['audio', 'video', 'mic']).notNull().default('audio'),
+    callMode: mysqlEnum('call_mode', ['audio', 'video', 'mic', 'watch']).notNull().default('audio'),
     signalType: mysqlEnum('signal_type', [
       'ring',
       'offer',
@@ -777,6 +779,100 @@ export const tenantSmileys = mysqlTable(
   ]
 );
 
+// 33. watch_sessions (synced Watch & Listen Party for public rooms & private chats)
+export const watchSessions = mysqlTable(
+  'watch_sessions',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    scopeType: mysqlEnum('scope_type', ['room', 'pm']).notNull().default('room'),
+    roomId: bigint('room_id', { mode: 'number', unsigned: true }),
+    peerMemberId: bigint('peer_member_id', { mode: 'number', unsigned: true }),
+    hostMemberId: bigint('host_member_id', { mode: 'number', unsigned: true }).notNull(),
+    hostNickSnapshot: varchar('host_nick_snapshot', { length: 120 }).notNull(),
+    mode: mysqlEnum('mode', ['url', 'webrtc_tab']).notNull().default('url'),
+    embedType: mysqlEnum('embed_type', ['youtube', 'video', 'embed', 'live_tab'])
+      .notNull()
+      .default('youtube'),
+    mediaUrl: varchar('media_url', { length: 1000 }),
+    mediaTitle: varchar('media_title', { length: 180 }).notNull().default('جلسة مشاهدة مشتركة'),
+    isPlaying: boolean('is_playing').notNull().default(true),
+    playbackSec: int('playback_sec').notNull().default(0),
+    playbackUpdatedAt: datetime('playback_updated_at', { fsp: 3, mode: 'date' }).notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+    updatedAt: datetime('updated_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    index('idx_watch_sessions_room').on(t.tenantId, t.scopeType, t.roomId, t.isActive),
+    index('idx_watch_sessions_pm').on(t.tenantId, t.scopeType, t.hostMemberId, t.peerMemberId, t.isActive),
+  ]
+);
+
+// 34. member_streaks (smart daily check-in streak + daily missions tracker)
+export const memberStreaks = mysqlTable(
+  'member_streaks',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    memberId: bigint('member_id', { mode: 'number', unsigned: true }).notNull(),
+    currentStreak: int('current_streak').notNull().default(0),
+    longestStreak: int('longest_streak').notNull().default(0),
+    lastCheckinDate: varchar('last_checkin_date', { length: 16 }), // YYYY-MM-DD (UTC+3 / server date)
+    missionsDate: varchar('missions_date', { length: 16 }),
+    dailyMessagesCount: int('daily_messages_count').notNull().default(0),
+    dailyLikesGiven: int('daily_likes_given').notNull().default(0),
+    dailyWallPosts: int('daily_wall_posts').notNull().default(0),
+    claimedMissionsJson: json('claimed_missions_json').$type<string[] | null>(),
+    updatedAt: datetime('updated_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [uniqueIndex('uq_member_streaks_member').on(t.tenantId, t.memberId)]
+);
+
+// 35. store_items (admin-customizable points rewards store catalog)
+export const storeItems = mysqlTable(
+  'store_items',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    keyName: varchar('key_name', { length: 64 }).notNull(),
+    nameAr: varchar('name_ar', { length: 100 }).notNull(),
+    descriptionAr: varchar('description_ar', { length: 255 }).notNull().default(''),
+    iconEmoji: varchar('icon_emoji', { length: 16 }).notNull().default('✨'),
+    effectType: varchar('effect_type', { length: 32 }).notNull(),
+    effectValue: varchar('effect_value', { length: 64 }).notNull(),
+    pricePoints: int('price_points').notNull().default(50),
+    durationHours: int('duration_hours').notNull().default(24),
+    isActive: boolean('is_active').notNull().default(true),
+    sortOrder: int('sort_order').notNull().default(0),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_store_items_key').on(t.tenantId, t.keyName),
+    index('idx_store_items_tenant').on(t.tenantId, t.isActive, t.sortOrder),
+  ]
+);
+
+// 36. member_purchases (active & historical store perk purchases)
+export const memberPurchases = mysqlTable(
+  'member_purchases',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    memberId: bigint('member_id', { mode: 'number', unsigned: true }).notNull(),
+    itemId: bigint('item_id', { mode: 'number', unsigned: true }).notNull(),
+    itemNameSnapshot: varchar('item_name_snapshot', { length: 100 }).notNull(),
+    effectType: varchar('effect_type', { length: 32 }).notNull(),
+    effectValue: varchar('effect_value', { length: 64 }).notNull(),
+    pricePaid: int('price_paid').notNull().default(0),
+    expiresAt: datetime('expires_at', { fsp: 3, mode: 'date' }),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    index('idx_member_purchases_member').on(t.tenantId, t.memberId, t.expiresAt),
+  ]
+);
+
 export const schema = {
   platformUsers,
   tenants,
@@ -810,4 +906,8 @@ export const schema = {
   memberStories,
   scheduledAnnouncements,
   tenantSmileys,
+  watchSessions,
+  memberStreaks,
+  storeItems,
+  memberPurchases,
 };

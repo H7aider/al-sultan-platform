@@ -27,11 +27,14 @@ import {
   memberAlerts,
   memberIgnores,
   memberLikes,
+  memberPurchases,
+  memberStreaks,
   messages,
   privateMessages,
   roomMics,
   rooms,
   scheduledAnnouncements,
+  storeItems,
   tenantMedia,
   tenantMembers,
   tenantRanks,
@@ -40,13 +43,32 @@ import {
   tenantSettings,
   tenantSmileys,
   wallPosts,
+  wallPostsTempArchive,
   watchLogs,
+  watchSessions,
   wordFilters,
 } from '../db/schema';
 import { normalizeArabicIdentifier, normalizeArabicText } from './arabic';
 import { DEFAULT_ANIMATED_SMILEYS } from './default-smileys';
+import {
+  DEFAULT_STORE_ITEMS,
+  normalizePointsEconomy,
+  type DailyMissionStatus,
+  type StoreEffectType,
+} from './points-economy';
 
 const seededSmileysTenants = new Set<number>();
+const seededStoreTenants = new Set<number>();
+
+function getServerDayKey(offsetDays = 0): string {
+  // Use UTC+3 (Arabia/Baghdad/Riyadh standard time) so daily resets align with midnight for Arabic users
+  const nowMs = Date.now() + 3 * 3600_000 + offsetDays * 86_400_000;
+  const d = new Date(nowMs);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 export class DalError extends Error {
   constructor(
@@ -2161,6 +2183,781 @@ export function createTenantScope(tenantId: number) {
         .delete(tenantSmileys)
         .where(and(eq(tenantSmileys.tenantId, tid), eq(tenantSmileys.id, id)));
       return res.affectedRows > 0;
+    },
+
+    // ========================
+    // Wall Manager (Admin Active Posts + Temp Archive)
+    // ========================
+    async listWallPostsForAdmin(limit = 200) {
+      const rows = await db
+        .select({
+          post: wallPosts,
+          authorNick: tenantMembers.nickname,
+          authorDecoratedNick: tenantMembers.decoratedNick,
+          authorAvatarMediaId: tenantMembers.avatarMediaId,
+          authorIsGuest: tenantMembers.isGuest,
+        })
+        .from(wallPosts)
+        .leftJoin(
+          tenantMembers,
+          and(
+            eq(tenantMembers.tenantId, tid),
+            eq(tenantMembers.id, wallPosts.authorMemberId)
+          )
+        )
+        .where(and(eq(wallPosts.tenantId, tid), eq(wallPosts.isDeleted, false)))
+        .orderBy(desc(wallPosts.isPinned), desc(wallPosts.id))
+        .limit(Math.max(1, Math.min(500, limit)));
+      return rows;
+    },
+
+    async setWallPostPinned(postId: number, isPinned: boolean): Promise<boolean> {
+      const [res] = await db
+        .update(wallPosts)
+        .set({ isPinned })
+        .where(and(eq(wallPosts.tenantId, tid), eq(wallPosts.id, postId)));
+      return res.affectedRows > 0;
+    },
+
+    async deleteWallPostById(postId: number): Promise<boolean> {
+      const [res] = await db
+        .update(wallPosts)
+        .set({ isDeleted: true, isPinned: false })
+        .where(and(eq(wallPosts.tenantId, tid), eq(wallPosts.id, postId)));
+      return res.affectedRows > 0;
+    },
+
+    async clearAllActiveWallPosts(): Promise<number> {
+      const [res] = await db
+        .update(wallPosts)
+        .set({ isDeleted: true, isPinned: false })
+        .where(and(eq(wallPosts.tenantId, tid), eq(wallPosts.isDeleted, false)));
+      return res.affectedRows;
+    },
+
+    async listArchivedWallPosts(limit = 150) {
+      const rows = await db
+        .select({
+          archive: wallPostsTempArchive,
+          authorNick: tenantMembers.nickname,
+          authorDecoratedNick: tenantMembers.decoratedNick,
+        })
+        .from(wallPostsTempArchive)
+        .leftJoin(
+          tenantMembers,
+          and(
+            eq(tenantMembers.tenantId, tid),
+            eq(tenantMembers.id, wallPostsTempArchive.authorMemberId)
+          )
+        )
+        .where(eq(wallPostsTempArchive.tenantId, tid))
+        .orderBy(desc(wallPostsTempArchive.archivedAt), desc(wallPostsTempArchive.id))
+        .limit(Math.max(1, Math.min(300, limit)));
+      return rows;
+    },
+
+    async restoreArchivedWallPost(archiveId: number): Promise<boolean> {
+      const [arch] = await db
+        .select()
+        .from(wallPostsTempArchive)
+        .where(
+          and(
+            eq(wallPostsTempArchive.tenantId, tid),
+            eq(wallPostsTempArchive.id, archiveId)
+          )
+        )
+        .limit(1);
+      if (!arch) return false;
+
+      // Try to un-delete original row first; if it doesn't exist, re-insert cleanly
+      const [upd] = await db
+        .update(wallPosts)
+        .set({ isDeleted: false })
+        .where(
+          and(eq(wallPosts.tenantId, tid), eq(wallPosts.id, arch.originalPostId))
+        );
+
+      if (upd.affectedRows === 0) {
+        await db.insert(wallPosts).values({
+          tenantId: tid,
+          authorMemberId: arch.authorMemberId,
+          content: arch.content,
+          mediaId: arch.mediaId,
+          youtubeUrl: arch.youtubeUrl,
+          likesCount: arch.likesCount,
+          likedByJson: [],
+          commentsCount: arch.commentsCount,
+          isPinned: false,
+          isDeleted: false,
+          createdAt: arch.originalCreatedAt,
+        });
+      }
+
+      await db
+        .delete(wallPostsTempArchive)
+        .where(
+          and(
+            eq(wallPostsTempArchive.tenantId, tid),
+            eq(wallPostsTempArchive.id, archiveId)
+          )
+        );
+      return true;
+    },
+
+    async purgeWallArchive(): Promise<number> {
+      const [res] = await db
+        .delete(wallPostsTempArchive)
+        .where(eq(wallPostsTempArchive.tenantId, tid));
+      return res.affectedRows;
+    },
+
+    // ========================
+    // Watch & Listen Party Sessions (Room & Private)
+    // ========================
+    async getWatchSessionById(sessionId: number) {
+      const [row] = await db
+        .select()
+        .from(watchSessions)
+        .where(
+          and(
+            eq(watchSessions.tenantId, tid),
+            eq(watchSessions.id, sessionId)
+          )
+        )
+        .limit(1);
+      return row ?? null;
+    },
+
+    async listActiveWatchSessionsForViewer(roomId: number | null, memberId: number) {
+      const conds: SQL[] = [];
+      if (roomId && roomId > 0) {
+        conds.push(
+          and(
+            eq(watchSessions.scopeType, 'room'),
+            eq(watchSessions.roomId, roomId)
+          )!
+        );
+      }
+      conds.push(
+        and(
+          eq(watchSessions.scopeType, 'pm'),
+          or(
+            eq(watchSessions.hostMemberId, memberId),
+            eq(watchSessions.peerMemberId, memberId)
+          )!
+        )!
+      );
+
+      return withDbRetry(() =>
+        db
+          .select()
+          .from(watchSessions)
+          .where(
+            and(
+              eq(watchSessions.tenantId, tid),
+              eq(watchSessions.isActive, true),
+              conds.length === 1 ? conds[0] : or(...conds)!
+            )
+          )
+          .orderBy(desc(watchSessions.updatedAt))
+          .limit(6)
+      );
+    },
+
+    async startWatchSession(input: {
+      scopeType: 'room' | 'pm';
+      roomId?: number | null;
+      peerMemberId?: number | null;
+      hostMemberId: number;
+      hostNickSnapshot: string;
+      mode: 'url' | 'webrtc_tab';
+      embedType: 'youtube' | 'video' | 'embed' | 'live_tab';
+      mediaUrl?: string | null;
+      mediaTitle: string;
+    }) {
+      const now = new Date();
+      // Deactivate any previous active watch session in the same room or PM pair
+      if (input.scopeType === 'room' && input.roomId) {
+        await db
+          .update(watchSessions)
+          .set({ isActive: false, updatedAt: now })
+          .where(
+            and(
+              eq(watchSessions.tenantId, tid),
+              eq(watchSessions.scopeType, 'room'),
+              eq(watchSessions.roomId, input.roomId),
+              eq(watchSessions.isActive, true)
+            )
+          );
+      } else if (input.scopeType === 'pm' && input.peerMemberId) {
+        await db
+          .update(watchSessions)
+          .set({ isActive: false, updatedAt: now })
+          .where(
+            and(
+              eq(watchSessions.tenantId, tid),
+              eq(watchSessions.scopeType, 'pm'),
+              eq(watchSessions.isActive, true),
+              or(
+                and(
+                  eq(watchSessions.hostMemberId, input.hostMemberId),
+                  eq(watchSessions.peerMemberId, input.peerMemberId)
+                )!,
+                and(
+                  eq(watchSessions.hostMemberId, input.peerMemberId),
+                  eq(watchSessions.peerMemberId, input.hostMemberId)
+                )!
+              )!
+            )
+          );
+      }
+
+      const [res] = await db.insert(watchSessions).values({
+        tenantId: tid,
+        scopeType: input.scopeType,
+        roomId: input.scopeType === 'room' ? (input.roomId ?? null) : null,
+        peerMemberId: input.scopeType === 'pm' ? (input.peerMemberId ?? null) : null,
+        hostMemberId: input.hostMemberId,
+        hostNickSnapshot: input.hostNickSnapshot.slice(0, 120),
+        mode: input.mode,
+        embedType: input.embedType,
+        mediaUrl: input.mediaUrl ? input.mediaUrl.slice(0, 1000) : null,
+        mediaTitle: input.mediaTitle.trim().slice(0, 180) || 'جلسة مشاهدة مشتركة',
+        isPlaying: true,
+        playbackSec: 0,
+        playbackUpdatedAt: now,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      return this.getWatchSessionById(Number(res.insertId));
+    },
+
+    async updateWatchSessionPlayback(
+      sessionId: number,
+      patch: { isPlaying?: boolean; playbackSec?: number; mediaTitle?: string }
+    ) {
+      const now = new Date();
+      const setPayload: Partial<typeof watchSessions.$inferInsert> = {
+        playbackUpdatedAt: now,
+        updatedAt: now,
+      };
+      if (patch.isPlaying !== undefined) setPayload.isPlaying = patch.isPlaying;
+      if (patch.playbackSec !== undefined) {
+        setPayload.playbackSec = Math.max(0, Math.trunc(patch.playbackSec));
+      }
+      if (patch.mediaTitle !== undefined) {
+        setPayload.mediaTitle = patch.mediaTitle.trim().slice(0, 180) || 'جلسة مشاهدة مشتركة';
+      }
+
+      await db
+        .update(watchSessions)
+        .set(setPayload)
+        .where(
+          and(
+            eq(watchSessions.tenantId, tid),
+            eq(watchSessions.id, sessionId),
+            eq(watchSessions.isActive, true)
+          )
+        );
+      return this.getWatchSessionById(sessionId);
+    },
+
+    async stopWatchSession(sessionId: number): Promise<boolean> {
+      const now = new Date();
+      const [res] = await db
+        .update(watchSessions)
+        .set({ isActive: false, isPlaying: false, updatedAt: now })
+        .where(
+          and(
+            eq(watchSessions.tenantId, tid),
+            eq(watchSessions.id, sessionId)
+          )
+        );
+      return res.affectedRows > 0;
+    },
+
+    // ========================
+    // Points Economy, Daily Streak & Rewards Store
+    // ========================
+    async awardMemberPoints(memberId: number, deltaPoints: number): Promise<number | null> {
+      const delta = Math.trunc(deltaPoints);
+      if (!memberId || delta === 0) return null;
+      await db
+        .update(tenantMembers)
+        .set({
+          points: sql`GREATEST(0, ${tenantMembers.points} + ${delta})`,
+        })
+        .where(and(eq(tenantMembers.tenantId, tid), eq(tenantMembers.id, memberId)));
+      const [m] = await db
+        .select({ points: tenantMembers.points })
+        .from(tenantMembers)
+        .where(and(eq(tenantMembers.tenantId, tid), eq(tenantMembers.id, memberId)))
+        .limit(1);
+      return m ? Number(m.points ?? 0) : null;
+    },
+
+    async getOrCreateMemberStreak(memberId: number) {
+      const today = getServerDayKey(0);
+      const [existing] = await db
+        .select()
+        .from(memberStreaks)
+        .where(
+          and(
+            eq(memberStreaks.tenantId, tid),
+            eq(memberStreaks.memberId, memberId)
+          )
+        )
+        .limit(1);
+
+      const now = new Date();
+      if (!existing) {
+        await db
+          .insert(memberStreaks)
+          .values({
+            tenantId: tid,
+            memberId,
+            currentStreak: 0,
+            longestStreak: 0,
+            lastCheckinDate: null,
+            missionsDate: today,
+            dailyMessagesCount: 0,
+            dailyLikesGiven: 0,
+            dailyWallPosts: 0,
+            claimedMissionsJson: [],
+            updatedAt: now,
+          })
+          .catch(() => {});
+        const [created] = await db
+          .select()
+          .from(memberStreaks)
+          .where(
+            and(
+              eq(memberStreaks.tenantId, tid),
+              eq(memberStreaks.memberId, memberId)
+            )
+          )
+          .limit(1);
+        return created;
+      }
+
+      // Reset daily mission counters automatically when a new day starts
+      if (existing.missionsDate !== today) {
+        await db
+          .update(memberStreaks)
+          .set({
+            missionsDate: today,
+            dailyMessagesCount: 0,
+            dailyLikesGiven: 0,
+            dailyWallPosts: 0,
+            claimedMissionsJson: [],
+            updatedAt: now,
+          })
+          .where(and(eq(memberStreaks.tenantId, tid), eq(memberStreaks.id, existing.id)));
+        return {
+          ...existing,
+          missionsDate: today,
+          dailyMessagesCount: 0,
+          dailyLikesGiven: 0,
+          dailyWallPosts: 0,
+          claimedMissionsJson: [] as string[],
+          updatedAt: now,
+        };
+      }
+      return existing;
+    },
+
+    async recordDailyActivity(memberId: number, kind: 'message' | 'like' | 'wall'): Promise<void> {
+      try {
+        const streak = await this.getOrCreateMemberStreak(memberId);
+        if (!streak) return;
+        const now = new Date();
+        if (kind === 'message') {
+          await db
+            .update(memberStreaks)
+            .set({
+              dailyMessagesCount: sql`${memberStreaks.dailyMessagesCount} + 1`,
+              updatedAt: now,
+            })
+            .where(and(eq(memberStreaks.tenantId, tid), eq(memberStreaks.id, streak.id)));
+        } else if (kind === 'like') {
+          await db
+            .update(memberStreaks)
+            .set({
+              dailyLikesGiven: sql`${memberStreaks.dailyLikesGiven} + 1`,
+              updatedAt: now,
+            })
+            .where(and(eq(memberStreaks.tenantId, tid), eq(memberStreaks.id, streak.id)));
+        } else if (kind === 'wall') {
+          await db
+            .update(memberStreaks)
+            .set({
+              dailyWallPosts: sql`${memberStreaks.dailyWallPosts} + 1`,
+              updatedAt: now,
+            })
+            .where(and(eq(memberStreaks.tenantId, tid), eq(memberStreaks.id, streak.id)));
+        }
+      } catch {
+        // non-blocking telemetry
+      }
+    },
+
+    async buildMemberStreakSummary(memberId: number) {
+      const [settings, streak] = await Promise.all([
+        this.getSettings(),
+        this.getOrCreateMemberStreak(memberId),
+      ]);
+      const economy = normalizePointsEconomy(settings?.pointsEconomyJson);
+      const today = getServerDayKey(0);
+      const yesterday = getServerDayKey(-1);
+
+      const lastDate = streak?.lastCheckinDate ?? null;
+      const checkedInToday = lastDate === today;
+      const effectiveStreak =
+        lastDate === today || lastDate === yesterday ? Number(streak?.currentStreak ?? 0) : 0;
+      const claimed = new Set<string>(streak?.claimedMissionsJson ?? []);
+      const msgs = Number(streak?.dailyMessagesCount ?? 0);
+      const likes = Number(streak?.dailyLikesGiven ?? 0);
+      const posts = Number(streak?.dailyWallPosts ?? 0);
+
+      const missions: DailyMissionStatus[] = [
+        {
+          key: 'checkin',
+          labelAr: 'تسجيل الحضور اليومي',
+          progress: checkedInToday ? 1 : 0,
+          target: 1,
+          rewardPoints: economy.dailyCheckinPoints,
+          completed: checkedInToday,
+          claimed: checkedInToday,
+        },
+        {
+          key: 'messages_5',
+          labelAr: 'شارك بـ 5 رسائل في الدردشة اليوم',
+          progress: Math.min(5, msgs),
+          target: 5,
+          rewardPoints: economy.dailyMissionPoints,
+          completed: msgs >= 5,
+          claimed: claimed.has('messages_5'),
+        },
+        {
+          key: 'give_like',
+          labelAr: 'أرسل إعجاباً (لايك) لعضو اليوم',
+          progress: Math.min(1, likes),
+          target: 1,
+          rewardPoints: economy.dailyMissionPoints,
+          completed: likes >= 1,
+          claimed: claimed.has('give_like'),
+        },
+        {
+          key: 'wall_post',
+          labelAr: 'انشر مشاركة جديدة في الحائط اليوم',
+          progress: Math.min(1, posts),
+          target: 1,
+          rewardPoints: economy.dailyMissionPoints,
+          completed: posts >= 1,
+          claimed: claimed.has('wall_post'),
+        },
+      ];
+
+      return {
+        currentStreak: effectiveStreak,
+        longestStreak: Number(streak?.longestStreak ?? 0),
+        checkedInToday,
+        todayDate: today,
+        dailyMessagesCount: msgs,
+        dailyLikesGiven: likes,
+        dailyWallPosts: posts,
+        missions,
+        economy,
+      };
+    },
+
+    async performDailyCheckin(memberId: number) {
+      const settings = await this.getSettings();
+      const economy = normalizePointsEconomy(settings?.pointsEconomyJson);
+      if (!economy.streakEnabled) {
+        throw new DalError('FORBIDDEN', 403, 'نظام الحضور اليومي متوقف حالياً من الإدارة');
+      }
+
+      const streak = await this.getOrCreateMemberStreak(memberId);
+      const today = getServerDayKey(0);
+      const yesterday = getServerDayKey(-1);
+
+      if (streak.lastCheckinDate === today) {
+        throw new DalError('CONFLICT', 409, 'لقد سجّلت حضورك اليومي بالفعل اليوم! عُد غداً لمواصلة السلسلة.');
+      }
+
+      const nextStreak =
+        streak.lastCheckinDate === yesterday ? Number(streak.currentStreak ?? 0) + 1 : 1;
+      const nextLongest = Math.max(Number(streak.longestStreak ?? 0), nextStreak);
+      const hit7Milestone = nextStreak > 0 && nextStreak % 7 === 0;
+      const pointsEarned =
+        economy.dailyCheckinPoints + (hit7Milestone ? economy.streak7BonusPoints : 0);
+
+      await db
+        .update(memberStreaks)
+        .set({
+          currentStreak: nextStreak,
+          longestStreak: nextLongest,
+          lastCheckinDate: today,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(memberStreaks.tenantId, tid), eq(memberStreaks.id, streak.id)));
+
+      const newPointsBalance =
+        pointsEarned > 0 ? await this.awardMemberPoints(memberId, pointsEarned) : null;
+
+      return {
+        currentStreak: nextStreak,
+        longestStreak: nextLongest,
+        pointsEarned,
+        hit7Milestone,
+        newPointsBalance,
+      };
+    },
+
+    async claimDailyMission(memberId: number, missionKey: 'messages_5' | 'give_like' | 'wall_post') {
+      const summary = await this.buildMemberStreakSummary(memberId);
+      if (!summary.economy.streakEnabled) {
+        throw new DalError('FORBIDDEN', 403, 'نظام المهام اليومية متوقف حالياً من الإدارة');
+      }
+      const mission = summary.missions.find((m) => m.key === missionKey);
+      if (!mission) {
+        throw new DalError('NOT_FOUND', 404, 'المهمة غير موجودة');
+      }
+      if (!mission.completed) {
+        throw new DalError('CONFLICT', 409, 'لم تكمل متطلبات هذه المهمة بعد');
+      }
+      if (mission.claimed) {
+        throw new DalError('CONFLICT', 409, 'تم استلام مكافأة هذه المهمة بالفعل اليوم');
+      }
+
+      const streak = await this.getOrCreateMemberStreak(memberId);
+      const nextClaimed = Array.from(new Set([...(streak.claimedMissionsJson ?? []), missionKey]));
+      await db
+        .update(memberStreaks)
+        .set({
+          claimedMissionsJson: nextClaimed,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(memberStreaks.tenantId, tid), eq(memberStreaks.id, streak.id)));
+
+      const newPointsBalance =
+        mission.rewardPoints > 0
+          ? await this.awardMemberPoints(memberId, mission.rewardPoints)
+          : null;
+
+      return {
+        missionKey,
+        pointsEarned: mission.rewardPoints,
+        newPointsBalance,
+      };
+    },
+
+    async ensureDefaultStoreSeeded(): Promise<void> {
+      if (seededStoreTenants.has(tid)) return;
+      const [existing] = await db
+        .select({ cnt: sql<number>`COUNT(*)` })
+        .from(storeItems)
+        .where(eq(storeItems.tenantId, tid));
+      if (Number(existing?.cnt ?? 0) === 0) {
+        const now = new Date();
+        for (const item of DEFAULT_STORE_ITEMS) {
+          try {
+            await db.insert(storeItems).values({
+              tenantId: tid,
+              keyName: item.keyName,
+              nameAr: item.nameAr,
+              descriptionAr: item.descriptionAr,
+              iconEmoji: item.iconEmoji,
+              effectType: item.effectType,
+              effectValue: item.effectValue,
+              pricePoints: item.pricePoints,
+              durationHours: item.durationHours,
+              isActive: true,
+              sortOrder: item.sortOrder,
+              createdAt: now,
+            });
+          } catch {
+            // ignore concurrent seed
+          }
+        }
+      }
+      seededStoreTenants.add(tid);
+    },
+
+    async restoreDefaultStoreItems(): Promise<number> {
+      const now = new Date();
+      let inserted = 0;
+      for (const item of DEFAULT_STORE_ITEMS) {
+        try {
+          await db.insert(storeItems).values({
+            tenantId: tid,
+            keyName: item.keyName,
+            nameAr: item.nameAr,
+            descriptionAr: item.descriptionAr,
+            iconEmoji: item.iconEmoji,
+            effectType: item.effectType,
+            effectValue: item.effectValue,
+            pricePoints: item.pricePoints,
+            durationHours: item.durationHours,
+            isActive: true,
+            sortOrder: item.sortOrder,
+            createdAt: now,
+          });
+          inserted += 1;
+        } catch {
+          // already exists
+        }
+      }
+      seededStoreTenants.add(tid);
+      return inserted;
+    },
+
+    async listStoreItems(onlyActive = true) {
+      await this.ensureDefaultStoreSeeded();
+      const conds: SQL[] = [eq(storeItems.tenantId, tid)];
+      if (onlyActive) conds.push(eq(storeItems.isActive, true));
+      return db
+        .select()
+        .from(storeItems)
+        .where(and(...conds))
+        .orderBy(asc(storeItems.sortOrder), asc(storeItems.id));
+    },
+
+    async getStoreItemById(id: number) {
+      const [row] = await db
+        .select()
+        .from(storeItems)
+        .where(and(eq(storeItems.tenantId, tid), eq(storeItems.id, id)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async createStoreItem(input: {
+      keyName?: string;
+      nameAr: string;
+      descriptionAr?: string;
+      iconEmoji?: string;
+      effectType: StoreEffectType;
+      effectValue: string;
+      pricePoints: number;
+      durationHours: number;
+      isActive?: boolean;
+      sortOrder?: number;
+    }) {
+      const now = new Date();
+      const safeKey =
+        (input.keyName?.trim().replace(/[^a-zA-Z0-9_-]/g, '') ||
+          `custom_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`).slice(0, 64);
+      const [res] = await db.insert(storeItems).values({
+        tenantId: tid,
+        keyName: safeKey,
+        nameAr: input.nameAr.trim().slice(0, 100),
+        descriptionAr: (input.descriptionAr ?? '').trim().slice(0, 255),
+        iconEmoji: (input.iconEmoji ?? '✨').trim().slice(0, 16) || '✨',
+        effectType: input.effectType,
+        effectValue: input.effectValue.trim().slice(0, 64),
+        pricePoints: Math.max(0, Math.min(1_000_000, Math.trunc(input.pricePoints))),
+        durationHours: Math.max(0, Math.min(8760, Math.trunc(input.durationHours))),
+        isActive: input.isActive ?? true,
+        sortOrder: input.sortOrder ?? 50,
+        createdAt: now,
+      });
+      seededStoreTenants.add(tid);
+      return this.getStoreItemById(Number(res.insertId));
+    },
+
+    async updateStoreItem(
+      id: number,
+      patch: Partial<Omit<typeof storeItems.$inferInsert, 'id' | 'tenantId'>>
+    ) {
+      await db
+        .update(storeItems)
+        .set(patch)
+        .where(and(eq(storeItems.tenantId, tid), eq(storeItems.id, id)));
+      return this.getStoreItemById(id);
+    },
+
+    async deleteStoreItem(id: number): Promise<boolean> {
+      const [res] = await db
+        .delete(storeItems)
+        .where(and(eq(storeItems.tenantId, tid), eq(storeItems.id, id)));
+      return res.affectedRows > 0;
+    },
+
+    async listActiveMemberPurchases(memberId: number) {
+      const now = new Date();
+      return db
+        .select()
+        .from(memberPurchases)
+        .where(
+          and(
+            eq(memberPurchases.tenantId, tid),
+            eq(memberPurchases.memberId, memberId),
+            isNotNull(memberPurchases.expiresAt),
+            gt(memberPurchases.expiresAt, now)
+          )
+        )
+        .orderBy(desc(memberPurchases.id))
+        .limit(20);
+    },
+
+    async hasActivePurchaseEffect(memberId: number, effectType: StoreEffectType): Promise<boolean> {
+      const now = new Date();
+      const [row] = await db
+        .select({ id: memberPurchases.id })
+        .from(memberPurchases)
+        .where(
+          and(
+            eq(memberPurchases.tenantId, tid),
+            eq(memberPurchases.memberId, memberId),
+            eq(memberPurchases.effectType, effectType),
+            isNotNull(memberPurchases.expiresAt),
+            gt(memberPurchases.expiresAt, now)
+          )
+        )
+        .limit(1);
+      return Boolean(row);
+    },
+
+    async recordStorePurchase(input: {
+      memberId: number;
+      itemId: number;
+      itemNameSnapshot: string;
+      effectType: StoreEffectType;
+      effectValue: string;
+      pricePaid: number;
+      durationHours: number;
+    }) {
+      const now = new Date();
+      const expiresAt =
+        input.durationHours > 0
+          ? new Date(now.getTime() + input.durationHours * 3600_000)
+          : null;
+      const [res] = await db.insert(memberPurchases).values({
+        tenantId: tid,
+        memberId: input.memberId,
+        itemId: input.itemId,
+        itemNameSnapshot: input.itemNameSnapshot.slice(0, 100),
+        effectType: input.effectType,
+        effectValue: input.effectValue.slice(0, 64),
+        pricePaid: input.pricePaid,
+        expiresAt,
+        createdAt: now,
+      });
+      const [row] = await db
+        .select()
+        .from(memberPurchases)
+        .where(
+          and(
+            eq(memberPurchases.tenantId, tid),
+            eq(memberPurchases.id, Number(res.insertId))
+          )
+        )
+        .limit(1);
+      return row ?? null;
     },
   };
 }
