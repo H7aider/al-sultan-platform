@@ -217,8 +217,9 @@ function clampDragPosition(
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const safeW = Math.min(width, vw - 12);
+  const safeH = Math.min(height, Math.max(120, vh - 58));
   const maxX = Math.max(6, vw - safeW - 6);
-  const maxY = Math.max(48, vh - Math.min(height, 140) - 10);
+  const maxY = Math.max(48, vh - safeH - 10);
   return {
     x: Math.max(6, Math.min(maxX, Math.round(x))),
     y: Math.max(48, Math.min(maxY, Math.round(y))),
@@ -738,16 +739,25 @@ export function WatchPartyWidget({
     });
   }, [activeSessionIdRef, activeSessionHostIdRef, viewer.memberId]);
 
-  // Clamp draggable window safely on browser viewport resize or mode switch
+  // Auto-clamp draggable floating player cleanly inside viewport whenever resized, expanded, or a Studio drawer opens!
   useEffect(() => {
-    const onResize = () => {
-      const w = minimized ? MINIMIZED_WIDTH_PX : FLOATING_WIDTH_PX[floatingSize];
-      const h = minimized ? 52 : 340;
-      setDragPos((prev) => clampDragPosition(prev.x, prev.y, w, h));
+    if (cinemaMode || !activeSession) return;
+    const clampToRenderedBox = () => {
+      const rect = dragContainerRef.current?.getBoundingClientRect();
+      const w = rect?.width || (minimized ? MINIMIZED_WIDTH_PX : FLOATING_WIDTH_PX[floatingSize]);
+      const h = rect?.height || (minimized ? 52 : 420);
+      setDragPos((prev) => {
+        const next = clampDragPosition(prev.x, prev.y, w, h);
+        return next.x === prev.x && next.y === prev.y ? prev : next;
+      });
     };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [floatingSize, minimized]);
+    const rafId = window.requestAnimationFrame(clampToRenderedBox);
+    window.addEventListener('resize', clampToRenderedBox);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', clampToRenderedBox);
+    };
+  }, [activePanel, activeSession, cinemaMode, floatingSize, minimized]);
 
   // Keep Host LiveKit publisher informed of who holds the Co-Host Remote!
   useEffect(() => {
@@ -2658,7 +2668,7 @@ export function WatchPartyWidget({
     const inviteCandidates = onlineMembers.filter((m) => m.id !== viewer.memberId);
 
     return (
-      <div className="bg-slate-900/95 border-t border-white/10 px-3 py-2 space-y-2">
+      <div className="bg-slate-900/95 border-t border-white/10 px-3 py-2 space-y-2 max-h-[44vh] overflow-y-auto">
         {/* Row 1: Live Reactions + Volume + Auto-Duck + Subtitles + Hybrid Comments + Filters + PiP + Hide Reactions */}
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-1">
@@ -4210,7 +4220,7 @@ export function WatchPartyWidget({
               ? 'fixed inset-0 z-[75] flex flex-col bg-slate-950 text-white'
               : `fixed z-[65] shadow-2xl border border-amber-400/45 bg-slate-950/95 text-white overflow-hidden ${
                   isDragging ? '' : 'transition-[width,opacity] duration-150'
-                } ${minimized ? 'rounded-xl' : 'rounded-2xl'} ${
+                } ${minimized ? 'rounded-xl' : 'rounded-2xl max-h-[calc(100vh-56px)] flex flex-col'} ${
                   ghostOpacity && !minimized ? 'opacity-70 hover:opacity-100' : ''
                 }`
           }
