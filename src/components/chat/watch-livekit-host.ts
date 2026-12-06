@@ -184,7 +184,13 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
         }
       }
       await hiddenVid.play().catch(() => {});
-      await waitForDecodedVideoFrame(hiddenVid, 4500);
+      const decodedOk = await waitForDecodedVideoFrame(hiddenVid, 8000);
+      if (!decodedOk) {
+        hiddenVid.remove();
+        throw new Error(
+          'تعذر تحميل إطارات الفلم من المصدر — جرّب اختيار جودة أخرى أو استخدام تبويب «التقاط تبويب + قص الفيديو».'
+        );
+      }
       this.sourceVideo = hiddenVid;
     }
 

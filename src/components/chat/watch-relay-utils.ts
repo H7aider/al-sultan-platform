@@ -84,6 +84,84 @@ export function extractCinemanaIdFromUrl(rawUrl: string): string | null {
   }
 }
 
+const SHABAKATY_DIRECT_EDGE_HOSTS = [
+  'cndw2.shabakaty.cc',
+  'cndw1.shabakaty.cc',
+  'cndw3.shabakaty.cc',
+  'cndw4.shabakaty.cc',
+  'cdnw2.shabakaty.cc',
+  'cdnw1.shabakaty.cc',
+] as const;
+
+async function probeCorsVideoUrl(url: string, timeoutMs = 2800): Promise<boolean> {
+  const ac = new AbortController();
+  const timer = window.setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { mode: 'cors', signal: ac.signal });
+    const ok = res.ok;
+    ac.abort();
+    window.clearTimeout(timer);
+    return ok;
+  } catch {
+    window.clearTimeout(timer);
+    return false;
+  }
+}
+
+/**
+ * Cinemana's `cdn.shabakaty.cc` load balancer frequently returns HTTP 302 redirects
+ * WITHOUT an `Access-Control-Allow-Origin` header on the 302 hop itself, pointing to a
+ * direct edge node (e.g. `cndw2.shabakaty.cc`) that DOES serve `Access-Control-Allow-Origin: *`.
+ * This fast (<200ms, 0 KB body) browser-side probe finds the direct CORS-enabled edge hostname
+ * so `<video crossOrigin="anonymous">` and `<canvas>` decode crisp frames with ZERO CORS failures!
+ */
+async function resolveCorsFriendlyShabakatyHost(sampleUrl: string): Promise<string | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(sampleUrl);
+  } catch {
+    return null;
+  }
+  if (!parsed.hostname.toLowerCase().endsWith('.shabakaty.cc')) {
+    return null;
+  }
+  if (await probeCorsVideoUrl(sampleUrl, 2500)) {
+    return parsed.hostname;
+  }
+
+  return new Promise<string | null>((resolve) => {
+    let remaining = SHABAKATY_DIRECT_EDGE_HOSTS.length;
+    let settled = false;
+    for (const host of SHABAKATY_DIRECT_EDGE_HOSTS) {
+      const candidate = new URL(parsed.toString());
+      candidate.hostname = host;
+      void probeCorsVideoUrl(candidate.toString(), 2800).then((ok) => {
+        if (settled) return;
+        if (ok) {
+          settled = true;
+          resolve(host);
+          return;
+        }
+        remaining -= 1;
+        if (remaining <= 0) {
+          settled = true;
+          resolve(null);
+        }
+      });
+    }
+  });
+}
+
+function rewriteHostname(rawUrl: string, targetHost: string): string {
+  try {
+    const u = new URL(rawUrl);
+    u.hostname = targetHost;
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 /**
  * Runs directly inside the Host's browser (on the Host's ISP network, e.g. Earthlink Iraq)
  * to extract pure MP4 video streams + Arabic subtitles from Cinemana with ZERO webpage UI!
@@ -176,11 +254,22 @@ export async function extractCinemanaMovieFromBrowser(
     throw new Error('لم يتم العثور على ملفات فيديو جاهزة لهذا الفيلم على سيرفر سينمانا');
   }
 
+  // Resolve direct CORS-enabled Shabakaty edge hostname (bypasses cdn.shabakaty.cc 302 missing-ACAO hop!)
+  const probeSample =
+    qualities.find((q) => /480/i.test(q.resolution)) ?? qualities[0];
+  const directHost = await resolveCorsFriendlyShabakatyHost(probeSample.url);
+  const resolvedQualities = directHost
+    ? qualities.map((q) => ({
+        ...q,
+        url: rewriteHostname(q.url, directHost),
+      }))
+    : qualities;
+
   return {
     videoId: safeId,
     title,
     posterUrl,
-    qualities,
+    qualities: resolvedQualities,
     subtitles,
   };
 }

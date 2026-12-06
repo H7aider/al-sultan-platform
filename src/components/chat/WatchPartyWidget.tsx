@@ -1943,7 +1943,9 @@ export function WatchPartyWidget({
                   <h3 className="truncate text-sm font-extrabold">
                     {launchRequest.replaceSessionId
                       ? 'تغيير الفيديو عبر استوديو المعاينة'
-                      : 'استوديو البث المباشر — فيديو صافي عبر السيرفر المؤقت'}
+                      : livekitAvailable
+                        ? 'استوديو البث المباشر — بث LiveKit فائق السرعة'
+                        : 'استوديو البث المباشر — فيديو صافي عبر السيرفر المؤقت'}
                   </h3>
                   <p className="truncate text-[11px] text-slate-400">
                     {launchRequest.scopeType === 'pm'
@@ -2103,7 +2105,9 @@ export function WatchPartyWidget({
                           </span>
                         </div>
                         <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
-                          سيرفر مؤقت لكل الدول والشبكات 🌍
+                          {broadcastEngine === 'livekit' && livekitAvailable
+                            ? 'بث LiveKit فوري لكل الدول والهواتف ⚡'
+                            : 'سيرفر مؤقت لكل الدول والشبكات 🌍'}
                         </span>
                       </div>
 
