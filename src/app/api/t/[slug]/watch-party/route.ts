@@ -150,6 +150,10 @@ export async function POST(
                 : 'url';
       const rawTitle =
         typeof body.mediaTitle === 'string' ? body.mediaTitle.trim() : '';
+      const rawSummary =
+        typeof body.mediaSummary === 'string' ? body.mediaSummary.trim().slice(0, 240) : '';
+      const rawAccessCode =
+        typeof body.accessCode === 'string' ? body.accessCode.trim().slice(0, 32) : '';
 
       let targetRoomId: number | null = null;
       let targetPeerId: number | null = null;
@@ -305,6 +309,8 @@ export async function POST(
         embedType,
         mediaUrl: normalizedUrl,
         mediaTitle,
+        mediaSummary: rawSummary || null,
+        accessCode: rawAccessCode || null,
         relayMimeType,
         relayDelaySec,
         relayQuality,
@@ -367,6 +373,76 @@ export async function POST(
         { error: 'جلسة المشاهدة غير نشطة أو غير موجودة', code: 'NOT_FOUND' },
         { status: 404 }
       );
+    }
+
+    // Verify optional Watch Party Access Password
+    if (action === 'verify_code') {
+      const provided = typeof body.code === 'string' ? body.code.trim() : '';
+      const requiredCode = (existing.accessCode || '').trim();
+      if (!requiredCode || existing.hostMemberId === member.id || actorHasAdminWatch) {
+        return NextResponse.json({ ok: true, unlocked: true });
+      }
+      if (provided !== requiredCode) {
+        return NextResponse.json(
+          { error: 'رمز الدخول للسهرة غير صحيح', code: 'INVALID_ACCESS_CODE' },
+          { status: 403 }
+        );
+      }
+      return NextResponse.json({ ok: true, unlocked: true });
+    }
+
+    // 1-Click Friend Invite to Watch Party (sends direct PM with optional access code!)
+    if (action === 'invite_friend') {
+      const targetId = Number(body.targetMemberId || 0);
+      if (!Number.isSafeInteger(targetId) || targetId <= 0 || targetId === member.id) {
+        return NextResponse.json(
+          { error: 'العضو المختار غير صالح للدعوة', code: 'INVALID_TARGET' },
+          { status: 400 }
+        );
+      }
+      const target = await scope.getMemberById(targetId);
+      if (!target || !target.isActive) {
+        return NextResponse.json(
+          { error: 'العضو غير متواجد حالياً', code: 'TARGET_NOT_FOUND' },
+          { status: 404 }
+        );
+      }
+      const canShareCode =
+        existing.hostMemberId === member.id ||
+        existing.coHostMemberId === member.id ||
+        actorHasAdminWatch;
+      const codeHint =
+        canShareCode && existing.accessCode
+          ? ` 🔐 رمز الدخول: ${existing.accessCode}`
+          : '';
+      await scope.insertPrivateMessage({
+        fromMemberId: member.id,
+        toMemberId: target.id,
+        kind: 'text',
+        content: `🎬 دعاك ${member.decoratedNick || member.nickname} لحضور السهرة المباشرة الآن: «${existing.mediaTitle}»${codeHint}`,
+      });
+      return NextResponse.json({ ok: true, invitedNick: target.decoratedNick || target.nickname });
+    }
+
+    // Announce Premiere Countdown in Room Chat
+    if (action === 'announce_countdown') {
+      const isHost = existing.hostMemberId === member.id;
+      const isCoHost = existing.coHostMemberId === member.id;
+      if (!isHost && !isCoHost && !actorHasAdminWatch) {
+        return NextResponse.json({ error: 'غير مصرح', code: 'FORBIDDEN' }, { status: 403 });
+      }
+      const seconds = Math.max(5, Math.min(300, Math.trunc(Number(body.seconds || 30))));
+      if (existing.scopeType === 'room' && existing.roomId) {
+        await scope.insertMessage({
+          roomId: existing.roomId,
+          senderMemberId: member.id,
+          senderNickSnapshot: member.decoratedNick || member.nickname,
+          senderColorSnapshot: member.nickColor,
+          kind: 'system',
+          content: `⏱️ يبدأ عرض «${existing.mediaTitle}» خلال ${seconds} ثانية — جهّزوا الفشار وانضموا الآن! 🍿`,
+        });
+      }
+      return NextResponse.json({ ok: true });
     }
 
     // Feature #1: Live Floating Reactions (any room/PM participant!)
@@ -503,6 +579,10 @@ export async function POST(
             : undefined,
         mediaTitle:
           typeof body.mediaTitle === 'string' ? body.mediaTitle : undefined,
+        mediaSummary:
+          typeof body.mediaSummary === 'string' || body.mediaSummary === null
+            ? (body.mediaSummary as string | null)
+            : undefined,
         mediaUrl: nextMediaUrl,
         embedType: nextEmbedType,
       });

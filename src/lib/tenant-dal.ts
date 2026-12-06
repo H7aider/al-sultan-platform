@@ -2382,6 +2382,8 @@ export function createTenantScope(tenantId: number) {
         | 'livekit';
       mediaUrl?: string | null;
       mediaTitle: string;
+      mediaSummary?: string | null;
+      accessCode?: string | null;
       relayMimeType?: string | null;
       relayDelaySec?: number;
       relayQuality?: string;
@@ -2436,6 +2438,8 @@ export function createTenantScope(tenantId: number) {
         embedType: input.embedType,
         mediaUrl: input.mediaUrl ? input.mediaUrl.slice(0, 1000) : null,
         mediaTitle: input.mediaTitle.trim().slice(0, 180) || 'جلسة مشاهدة مشتركة',
+        mediaSummary: input.mediaSummary ? input.mediaSummary.trim().slice(0, 240) : null,
+        accessCode: input.accessCode ? input.accessCode.trim().slice(0, 32) : null,
         relayMimeType: input.relayMimeType ? input.relayMimeType.slice(0, 96) : null,
         relayDelaySec: Math.max(8, Math.min(30, Math.trunc(input.relayDelaySec ?? 20))),
         relayQuality: (input.relayQuality || '480p').slice(0, 16),
@@ -2458,6 +2462,7 @@ export function createTenantScope(tenantId: number) {
         isPlaying?: boolean;
         playbackSec?: number;
         mediaTitle?: string;
+        mediaSummary?: string | null;
         mediaUrl?: string | null;
         embedType?:
           | 'youtube'
@@ -2480,6 +2485,9 @@ export function createTenantScope(tenantId: number) {
       }
       if (patch.mediaTitle !== undefined) {
         setPayload.mediaTitle = patch.mediaTitle.trim().slice(0, 180) || 'جلسة مشاهدة مشتركة';
+      }
+      if (patch.mediaSummary !== undefined) {
+        setPayload.mediaSummary = patch.mediaSummary ? patch.mediaSummary.trim().slice(0, 240) : null;
       }
       if (patch.mediaUrl !== undefined) {
         setPayload.mediaUrl = patch.mediaUrl ? patch.mediaUrl.slice(0, 1000) : null;

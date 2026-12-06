@@ -808,6 +808,8 @@ export const watchSessions = mysqlTable(
       .default('youtube'),
     mediaUrl: varchar('media_url', { length: 1000 }),
     mediaTitle: varchar('media_title', { length: 180 }).notNull().default('جلسة مشاهدة مشتركة'),
+    mediaSummary: varchar('media_summary', { length: 240 }),
+    accessCode: varchar('access_code', { length: 32 }),
     relayMimeType: varchar('relay_mime_type', { length: 96 }),
     relayDelaySec: int('relay_delay_sec').notNull().default(20),
     relayQuality: varchar('relay_quality', { length: 16 }).notNull().default('480p'),

@@ -4,33 +4,46 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Hls from 'hls.js';
 import {
   BarChart3,
+  Bookmark,
   CheckCircle2,
+  Coffee,
   Crop,
   Eye,
   EyeOff,
   FastForward,
   FileVideo,
   Gamepad2,
+  GripHorizontal,
   Hand,
   Link2,
+  ListVideo,
   Loader2,
+  Lock,
   Maximize,
   Maximize2,
   MessageSquare,
+  Mic,
+  MicOff,
   Minimize2,
   MonitorPlay,
+  Palette,
   Pause,
   PictureInPicture2,
   Play,
   Radio,
   RefreshCw,
   Rewind,
+  Scale,
   Search,
   Send,
+  SkipForward,
   Sparkles,
   Square,
   Subtitles,
+  Trophy,
   Tv,
+  UserPlus,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -45,10 +58,39 @@ import {
 import { YouTubeSyncPlayer } from './YouTubeSyncPlayer';
 import { buildTenantFetchHeaders } from './fingerprint';
 import {
+  buildCssVideoFilter,
   QUICK_WATCH_POLL_PRESETS,
+  type WatchBookmark,
+  type WatchCountdownState,
+  type WatchIntermissionState,
   type WatchLivePoll,
+  type WatchNowNextInfo,
+  type WatchQueueItem,
+  type WatchRemoteControlAction,
   type WatchRemoteRequestEvent,
+  type WatchScoreboardState,
+  type WatchViewerPresence,
+  type WatchVisualFilters,
 } from './watch-livekit-protocol';
+import {
+  WatchCountdownOverlay,
+  WatchFloatingCommentsOverlay,
+  WatchIntermissionOverlay,
+  WatchJoinToastOverlay,
+  WatchNowNextTicker,
+  WatchPasswordGate,
+  WatchScoreboardOverlay,
+  WatchViewersRosterPopover,
+} from './WatchOverlays';
+import {
+  WatchBookmarksPanel,
+  WatchInviteFriendPanel,
+  WatchQueueAndTickerPanel,
+  WatchQuickCommentsDrawer,
+  WatchScoreboardEditorPanel,
+  WatchShowToolsPanel,
+  WatchVisualFiltersPanel,
+} from './WatchStudioPanels';
 import {
   CloudRelayBroadcaster,
   type CloudRelayStats,
@@ -71,6 +113,7 @@ import {
 import type {
   ChatMemberDTO,
   ChatMessageDTO,
+  RoomMicDTO,
   SerializableViewer,
   WatchSessionDTO,
   WebRtcSignalDTO,
@@ -99,6 +142,7 @@ interface WatchPartyWidgetProps {
   activeRoomId: number | null;
   onlineMembers: ChatMemberDTO[];
   roomMessages: ChatMessageDTO[];
+  activeRoomMics?: RoomMicDTO[];
   activeWatchSessions: WatchSessionDTO[];
   incomingSignals: WebRtcSignalDTO[];
   launchRequest: WatchLaunchRequest | null;
@@ -110,10 +154,76 @@ interface WatchPartyWidgetProps {
   onToast?: (msg: string, tone?: 'info' | 'warn' | 'error') => void;
 }
 
+type WatchPanelKey =
+  | 'comments'
+  | 'filters'
+  | 'poll'
+  | 'remote'
+  | 'scoreboard'
+  | 'bookmarks'
+  | 'queue'
+  | 'show_tools'
+  | 'invite'
+  | null;
+
+type WatchFloatingSize = 'sm' | 'md' | 'lg';
+
 const REACTION_EMOJIS = ['❤️', '🔥', '😂', '👏', '🍿', '😮'] as const;
 const HIDE_REACTIONS_STORAGE_KEY = 'alsultan_watch_hide_reactions';
+const WATCH_POS_STORAGE_KEY = 'alsultan_watch_pos_v1';
+const WATCH_SIZE_STORAGE_KEY = 'alsultan_watch_size_v1';
+const FLOATING_WIDTH_PX: Record<WatchFloatingSize, number> = {
+  sm: 320,
+  md: 430,
+  lg: 540,
+};
+const MINIMIZED_WIDTH_PX = 276;
+const DEFAULT_DRAG_POS = { x: 14, y: 112 };
+const DEFAULT_VISUAL_FILTERS: WatchVisualFilters = {
+  brightness: 100,
+  contrast: 100,
+  preset: 'default',
+};
+const DEFAULT_SCOREBOARD: WatchScoreboardState = {
+  active: false,
+  homeName: 'الفريق 1',
+  awayName: 'الفريق 2',
+  homeScore: 0,
+  awayScore: 0,
+  periodLabel: 'الشوط الأول',
+};
+const DEFAULT_INTERMISSION: WatchIntermissionState = {
+  active: false,
+  message: '',
+  resumeAtMs: null,
+};
+const DEFAULT_COUNTDOWN: WatchCountdownState = {
+  active: false,
+  title: '',
+  endsAtMs: 0,
+};
 const DELAY_OPTIONS = [12, 16, 20] as const;
 let localReactionSeqCounter = 0;
+let localQueueSeqCounter = 0;
+let localJoinToastSeqCounter = 0;
+
+function clampDragPosition(
+  x: number,
+  y: number,
+  width: number,
+  height: number
+): { x: number; y: number } {
+  if (typeof window === 'undefined') return { x, y };
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const safeW = Math.min(width, vw - 12);
+  const maxX = Math.max(6, vw - safeW - 6);
+  const maxY = Math.max(48, vh - Math.min(height, 140) - 10);
+  return {
+    x: Math.max(6, Math.min(maxX, Math.round(x))),
+    y: Math.max(48, Math.min(maxY, Math.round(y))),
+  };
+}
 
 function estimatePlaybackSec(session: WatchSessionDTO): number {
   const base = Math.max(0, Number(session.playbackSec ?? 0));
@@ -259,6 +369,7 @@ export function WatchPartyWidget({
   viewer,
   onlineMembers,
   roomMessages,
+  activeRoomMics,
   activeWatchSessions,
   launchRequest,
   focusSessionSignal,
@@ -273,6 +384,8 @@ export function WatchPartyWidget({
   const [studioExpanded, setStudioExpanded] = useState(false);
   const [rawInputUrl, setRawInputUrl] = useState('');
   const [mediaTitle, setMediaTitle] = useState('');
+  const [mediaSummaryInput, setMediaSummaryInput] = useState('');
+  const [partyAccessCodeInput, setPartyAccessCodeInput] = useState('');
   const [inspecting, setInspecting] = useState(false);
   const [candidates, setCandidates] = useState<InspectedCandidate[]>([]);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
@@ -340,11 +453,25 @@ export function WatchPartyWidget({
   const [playerVolume, setPlayerVolume] = useState(0.9);
   const [ytSyncEpoch, setYtSyncEpoch] = useState(0);
   const [busyControl, setBusyControl] = useState(false);
-  const [remotePickerOpen, setRemotePickerOpen] = useState(false);
+  const [activePanel, setActivePanel] = useState<WatchPanelKey>(null);
   const [quickChatDraft, setQuickChatDraft] = useState('');
   const [sendingQuickChat, setSendingQuickChat] = useState(false);
 
-  // Independent Viewer Subtitle & Floating Comments & Interactive Live Poll + Remote Request State
+  // Free Drag-and-Drop + Resizable Floating Width + Ghost Opacity State (SSR-safe hydration!)
+  const [floatingSize, setFloatingSize] = useState<WatchFloatingSize>('md');
+  const [ghostOpacity, setGhostOpacity] = useState(false);
+  const [dragPos, setDragPos] = useState<{ x: number; y: number }>(DEFAULT_DRAG_POS);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragContainerRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  // Independent Viewer Subtitle & Fixed Hybrid Floating Comments State
   const [viewerSubtitlesAvailable, setViewerSubtitlesAvailable] = useState(false);
   const [viewerSubtitleEnabled, setViewerSubtitleEnabled] = useState(true);
   const [viewerSubtitleSize, setViewerSubtitleSize] = useState<'sm' | 'md' | 'lg'>('md');
@@ -354,10 +481,11 @@ export function WatchPartyWidget({
   >([]);
   const seenCommentIdsRef = useRef<Set<number>>(new Set());
   const commentsSeededSessionRef = useRef<number | null>(null);
+  const commentTimersRef = useRef<Map<number, number>>(new Map());
 
+  // Cinema Studio Pro: Live Poll, Remote, Commentary Mic, Auto-Duck, Show States & Privacy Lock
   const [livePoll, setLivePoll] = useState<WatchLivePoll | null>(null);
   const [livePollVotes, setLivePollVotes] = useState<Record<string, number>>({});
-  const [pollLauncherOpen, setPollLauncherOpen] = useState(false);
   const [customPollQuestion, setCustomPollQuestion] = useState('');
   const [customPollOptA, setCustomPollOptA] = useState('');
   const [customPollOptB, setCustomPollOptB] = useState('');
@@ -365,6 +493,31 @@ export function WatchPartyWidget({
     null
   );
   const [remoteRequestCooldown, setRemoteRequestCooldown] = useState(false);
+  const [commentaryActive, setCommentaryActive] = useState(false);
+  const [commentarySpeaking, setCommentarySpeaking] = useState(false);
+  const [commentaryBusy, setCommentaryBusy] = useState(false);
+  const [autoDuckWithMics, setAutoDuckWithMics] = useState(true);
+  const [intermissionState, setIntermissionState] =
+    useState<WatchIntermissionState>(DEFAULT_INTERMISSION);
+  const [countdownState, setCountdownState] =
+    useState<WatchCountdownState>(DEFAULT_COUNTDOWN);
+  const [scoreboardState, setScoreboardState] =
+    useState<WatchScoreboardState>(DEFAULT_SCOREBOARD);
+  const [bookmarks, setBookmarks] = useState<WatchBookmark[]>([]);
+  const [nowNextInfo, setNowNextInfo] = useState<WatchNowNextInfo>({
+    nowTitle: '',
+    summary: '',
+    queue: [],
+  });
+  const [viewersRoster, setViewersRoster] = useState<WatchViewerPresence[]>([]);
+  const [rosterOpen, setRosterOpen] = useState(false);
+  const [joinToasts, setJoinToasts] = useState<Array<{ id: string; nick: string }>>([]);
+  const [visualFilters, setVisualFilters] = useState<WatchVisualFilters>(
+    DEFAULT_VISUAL_FILTERS
+  );
+  const [unlockedSessionIds, setUnlockedSessionIds] = useState<number[]>([]);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordBusy, setPasswordBusy] = useState(false);
   const viewerLiveKitActionsRef = useRef<LiveKitViewerActions | null>(null);
   const [hideReactions, setHideReactions] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -429,6 +582,177 @@ export function WatchPartyWidget({
     activeSession && activeSession.coHostMemberId === viewer.memberId
   );
   const canControlActiveSession = isHostOrAdmin || isCoHostRemote;
+
+  // Smart Mic-vs-Movie Auto-Ducking (smoothly lowers movie to 35% whenever ANY room mic speaks!)
+  const anyRoomMicSpeaking = useMemo(
+    () =>
+      (activeRoomMics ?? []).some(
+        (m) => m.holderMemberId !== null && !m.isMutedByMod && Boolean(m.isSpeaking)
+      ),
+    [activeRoomMics]
+  );
+  const effectiveDuckActive = autoDuckWithMics && anyRoomMicSpeaking;
+  const effectiveMovieVolume = effectiveDuckActive ? playerVolume * 0.35 : playerVolume;
+
+  const isSessionLockedForViewer = Boolean(
+    activeSession &&
+      activeSession.hasAccessCode &&
+      !isHostOrAdmin &&
+      !unlockedSessionIds.includes(activeSession.id)
+  );
+
+  const cssVideoFilter = useMemo(
+    () => buildCssVideoFilter(visualFilters),
+    [visualFilters]
+  );
+
+  const togglePanel = useCallback((panel: Exclude<WatchPanelKey, null>) => {
+    setActivePanel((prev) => (prev === panel ? null : panel));
+  }, []);
+
+  const handleSelectFloatingSize = useCallback((size: WatchFloatingSize) => {
+    setFloatingSize(size);
+    try {
+      window.localStorage.setItem(WATCH_SIZE_STORAGE_KEY, size);
+    } catch {
+      // ignore
+    }
+    setDragPos((prev) =>
+      clampDragPosition(prev.x, prev.y, FLOATING_WIDTH_PX[size], 340)
+    );
+  }, []);
+
+  const handleDragPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (cinemaMode) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, input, select, textarea, a, label')) return;
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      dragStateRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: dragPos.x,
+        origY: dragPos.y,
+      };
+      setIsDragging(true);
+    },
+    [cinemaMode, dragPos.x, dragPos.y]
+  );
+
+  const handleDragPointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    const rect = dragContainerRef.current?.getBoundingClientRect();
+    const w = rect?.width || (minimized ? MINIMIZED_WIDTH_PX : FLOATING_WIDTH_PX[floatingSize]);
+    const h = rect?.height || (minimized ? 52 : 340);
+    const next = clampDragPosition(
+      st.origX + (e.clientX - st.startX),
+      st.origY + (e.clientY - st.startY),
+      w,
+      h
+    );
+    setDragPos(next);
+  }, [floatingSize, minimized]);
+
+  const handleDragPointerUp = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    dragStateRef.current = null;
+    setIsDragging(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    setDragPos((curr) => {
+      try {
+        window.localStorage.setItem(WATCH_POS_STORAGE_KEY, JSON.stringify(curr));
+      } catch {
+        // ignore
+      }
+      return curr;
+    });
+  }, []);
+
+  // Hydrate saved floating position & width from localStorage cleanly after mount (zero SSR hydration mismatch!)
+  useEffect(() => {
+    Promise.resolve().then(() => {
+      try {
+        const savedSize = window.localStorage.getItem(WATCH_SIZE_STORAGE_KEY);
+        const validSize: WatchFloatingSize =
+          savedSize === 'sm' || savedSize === 'md' || savedSize === 'lg'
+            ? savedSize
+            : 'md';
+        setFloatingSize(validSize);
+
+        const rawPos = window.localStorage.getItem(WATCH_POS_STORAGE_KEY);
+        if (rawPos) {
+          const parsed = JSON.parse(rawPos) as { x?: number; y?: number };
+          if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
+            setDragPos(
+              clampDragPosition(parsed.x, parsed.y, FLOATING_WIDTH_PX[validSize], 320)
+            );
+            return;
+          }
+        }
+        setDragPos(
+          clampDragPosition(
+            DEFAULT_DRAG_POS.x,
+            DEFAULT_DRAG_POS.y,
+            FLOATING_WIDTH_PX[validSize],
+            320
+          )
+        );
+      } catch {
+        // ignore storage errors
+      }
+    });
+  }, []);
+
+  // Reset transient live show overlays cleanly whenever switching to a different watch session
+  const activeSessionIdRef = activeSession?.id ?? null;
+  const activeSessionHostIdRef = activeSession?.hostMemberId ?? null;
+  useEffect(() => {
+    if (activeSessionIdRef !== null && activeSessionHostIdRef === viewer.memberId) {
+      return;
+    }
+    Promise.resolve().then(() => {
+      setLivePoll(null);
+      setLivePollVotes({});
+      setIntermissionState(DEFAULT_INTERMISSION);
+      setCountdownState(DEFAULT_COUNTDOWN);
+      setScoreboardState(DEFAULT_SCOREBOARD);
+      setBookmarks([]);
+      setNowNextInfo({ nowTitle: '', summary: '', queue: [] });
+      setViewersRoster([]);
+      setRosterOpen(false);
+      setPasswordError(null);
+      setCommentaryActive(false);
+      setCommentarySpeaking(false);
+    });
+  }, [activeSessionIdRef, activeSessionHostIdRef, viewer.memberId]);
+
+  // Clamp draggable window safely on browser viewport resize or mode switch
+  useEffect(() => {
+    const onResize = () => {
+      const w = minimized ? MINIMIZED_WIDTH_PX : FLOATING_WIDTH_PX[floatingSize];
+      const h = minimized ? 52 : 340;
+      setDragPos((prev) => clampDragPosition(prev.x, prev.y, w, h));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [floatingSize, minimized]);
+
+  // Keep Host LiveKit publisher informed of who holds the Co-Host Remote!
+  useEffect(() => {
+    livekitPublisherRef.current?.setCoHostMemberId(activeSession?.coHostMemberId ?? null);
+  }, [activeSession?.coHostMemberId]);
 
   const supportsDisplayMedia =
     typeof navigator !== 'undefined' &&
@@ -519,24 +843,23 @@ export function WatchPartyWidget({
     hostRelayStats?.paused,
   ]);
 
-  // Sync host local monitor mute & personal volume cleanly without affecting viewers!
+  // Sync host local monitor mute & personal volume (with smart room-mic auto-ducking!) cleanly without affecting viewers!
   useEffect(() => {
     broadcasterRef.current?.setLocalMonitorMuted(muted);
-    livekitPublisherRef.current?.setLocalMonitorVolume(playerVolume);
+    livekitPublisherRef.current?.setLocalMonitorVolume(effectiveMovieVolume);
     if (html5VideoRef.current) {
       html5VideoRef.current.muted = muted;
-      html5VideoRef.current.volume = Math.max(0, Math.min(1, playerVolume));
+      html5VideoRef.current.volume = Math.max(0, Math.min(1, effectiveMovieVolume));
     }
-  }, [muted, playerVolume]);
+  }, [muted, effectiveMovieVolume]);
 
-  // Gentle Auto-Fading Floating Live Chat Comments Overlay (shows new room comments softly then fades out!)
+  // Fixed Hybrid Auto-Fading Floating Live Chat Comments (independent per-message timer so new comments NEVER cancel earlier fades!)
   useEffect(() => {
     const sid = activeSession?.id ?? null;
     if (!sid || activeSession?.scopeType !== 'room') {
       commentsSeededSessionRef.current = null;
       return;
     }
-    // Seed existing message IDs on first open so ONLY new messages arriving during the movie float in!
     if (commentsSeededSessionRef.current !== sid) {
       commentsSeededSessionRef.current = sid;
       seenCommentIdsRef.current.clear();
@@ -553,20 +876,34 @@ export function WatchPartyWidget({
         id: m.id,
         nick: m.senderNickSnapshot,
         color: m.senderColorSnapshot || '#fbbf24',
-        text: m.content.trim().slice(0, 110),
+        text: m.content.trim().slice(0, 120),
       });
     }
     if (fresh.length === 0 || !showFloatingComments) return;
 
     Promise.resolve().then(() => {
-      setFloatingComments((prev) => [...prev, ...fresh].slice(-3));
+      setFloatingComments((prev) => [...prev, ...fresh].slice(-4));
     });
-    const ids = new Set(fresh.map((f) => f.id));
-    const t = window.setTimeout(() => {
-      setFloatingComments((prev) => prev.filter((item) => !ids.has(item.id)));
-    }, 5500);
-    return () => window.clearTimeout(t);
+
+    for (const item of fresh) {
+      const existing = commentTimersRef.current.get(item.id);
+      if (existing !== undefined) window.clearTimeout(existing);
+      const tid = window.setTimeout(() => {
+        commentTimersRef.current.delete(item.id);
+        setFloatingComments((prev) => prev.filter((c) => c.id !== item.id));
+      }, 5500);
+      commentTimersRef.current.set(item.id, tid);
+    }
   }, [activeSession?.id, activeSession?.scopeType, roomMessages, showFloatingComments]);
+
+  // Clear all independent floating comment timers ONLY on unmount
+  useEffect(() => {
+    const timersMap = commentTimersRef.current;
+    return () => {
+      timersMap.forEach((tid) => window.clearTimeout(tid));
+      timersMap.clear();
+    };
+  }, []);
 
   const handleRegisterViewerActions = useCallback(
     (actions: LiveKitViewerActions | null) => {
@@ -585,6 +922,59 @@ export function WatchPartyWidget({
 
   const handleSubtitlesAvailableChange = useCallback((available: boolean) => {
     setViewerSubtitlesAvailable(available);
+  }, []);
+
+  const handleViewerJoinedToast = useCallback((nick: string) => {
+    const clean = (nick || '').trim();
+    if (!clean) return;
+    localJoinToastSeqCounter += 1;
+    const id = `join-${localJoinToastSeqCounter}`;
+    setJoinToasts((prev) => [...prev, { id, nick: clean }].slice(-3));
+    window.setTimeout(() => {
+      setJoinToasts((prev) => prev.filter((x) => x.id !== id));
+    }, 2700);
+  }, []);
+
+  const handleCommentaryStateChange = useCallback(
+    (active: boolean, speaking: boolean) => {
+      setCommentaryActive(active);
+      setCommentarySpeaking(speaking);
+    },
+    []
+  );
+
+  const handleToggleCommentaryMic = useCallback(async () => {
+    const pub = livekitPublisherRef.current;
+    if (!pub || commentaryBusy) return;
+    setCommentaryBusy(true);
+    try {
+      const next = await pub.toggleCommentaryMic(!commentaryActive);
+      setCommentaryActive(next);
+      onToast?.(
+        next
+          ? '🎙️ مايك المذيع مفعّل — سينخفض صوت الفلم تلقائياً عند كلامك!'
+          : '🎙️ تم إغلاق مايك التعليق وعودة صوت الفلم بالكامل',
+        'info'
+      );
+    } catch (err) {
+      onToast?.(
+        err instanceof Error ? err.message : 'تعذر تشغيل المايكروفون — تأكد من إذن المايك في المتصفح',
+        'error'
+      );
+    } finally {
+      setCommentaryBusy(false);
+    }
+  }, [commentaryActive, commentaryBusy, onToast]);
+
+  const handleToggleFloatingBubbles = useCallback(() => {
+    setShowFloatingComments((prev) => {
+      if (prev) {
+        commentTimersRef.current.forEach((tid) => window.clearTimeout(tid));
+        commentTimersRef.current.clear();
+        setFloatingComments([]);
+      }
+      return !prev;
+    });
   }, []);
 
   const stopTabPreview = useCallback(() => {
@@ -619,6 +1009,16 @@ export function WatchPartyWidget({
     setLivePoll(null);
     setLivePollVotes({});
     setIncomingRemoteReq(null);
+    setCommentaryActive(false);
+    setCommentarySpeaking(false);
+    setIntermissionState(DEFAULT_INTERMISSION);
+    setCountdownState(DEFAULT_COUNTDOWN);
+    setScoreboardState(DEFAULT_SCOREBOARD);
+    setBookmarks([]);
+    setNowNextInfo({ nowTitle: '', summary: '', queue: [] });
+    setViewersRoster([]);
+    setRosterOpen(false);
+    setActivePanel(null);
   }, []);
 
   useEffect(() => {
@@ -659,6 +1059,8 @@ export function WatchPartyWidget({
     setSuggestTabCaptureNotice(null);
     setLaunchError(null);
     setStudioExpanded(false);
+    setMediaSummaryInput('');
+    setPartyAccessCodeInput('');
     onCloseLaunch();
   }, [localFileObjectUrl, onCloseLaunch, stopTabPreview]);
 
@@ -899,6 +1301,8 @@ export function WatchPartyWidget({
           relayDelaySec,
           relayQuality,
           mediaTitle: opts.title,
+          mediaSummary: mediaSummaryInput.trim() || undefined,
+          accessCode: partyAccessCodeInput.trim() || undefined,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -913,6 +1317,11 @@ export function WatchPartyWidget({
       stopHostBroadcaster();
 
       const sessionId = data.session.id;
+      const initialNowNext: WatchNowNextInfo = {
+        nowTitle: opts.title,
+        summary: mediaSummaryInput.trim(),
+        queue: [],
+      };
       const commonOpts = {
         slug,
         sessionId,
@@ -938,7 +1347,8 @@ export function WatchPartyWidget({
       const livekitPub = useLiveKit
         ? new LiveKitWatchPublisher({
             ...commonOpts,
-            localVolume: playerVolume,
+            localVolume: effectiveMovieVolume,
+            initialNowNext,
             onSubtitleChange: (txt) => setHostSubtitleText(txt),
             onPollUpdate: (poll, votes) => {
               setLivePoll(poll);
@@ -948,6 +1358,29 @@ export function WatchPartyWidget({
               setIncomingRemoteReq(req);
               onToast?.(`✋ طلب ${req.nick} استلام ريموت التحكم في البث`, 'info');
             },
+            onRemoteCommandApplied: (senderNick, act) => {
+              const label =
+                act.cmd === 'toggle_play'
+                  ? 'تبديل التشغيل/الإيقاف'
+                  : act.cmd === 'seek_by'
+                    ? `تقديم/ترجيع ${act.deltaSec > 0 ? `+${act.deltaSec}` : act.deltaSec}ث`
+                    : act.cmd === 'add_bookmark'
+                      ? `حفظ لحظة «${act.label}»`
+                      : act.cmd === 'intermission'
+                        ? 'تحديث الاستراحة'
+                        : act.cmd === 'scoreboard'
+                          ? 'تحديث نتيجة المباراة'
+                          : 'تحكم بالريموت';
+              onToast?.(`🎮 ${senderNick}: ${label}`, 'info');
+            },
+            onIntermissionChange: (st) => setIntermissionState(st),
+            onCountdownChange: (st) => setCountdownState(st),
+            onScoreboardChange: (st) => setScoreboardState(st),
+            onBookmarksChange: (items) => setBookmarks(items),
+            onNowNextChange: (info) => setNowNextInfo(info),
+            onCommentaryStateChange: handleCommentaryStateChange,
+            onViewersChange: (list) => setViewersRoster(list),
+            onViewerJoined: handleViewerJoinedToast,
           })
         : null;
 
@@ -983,6 +1416,7 @@ export function WatchPartyWidget({
       setHasActiveHostRelay(true);
       setHasDirectHostVideo(Boolean(directEl));
       setActiveRelayHasSubtitles(Boolean(opts.subtitles && opts.subtitles.length > 0));
+      setNowNextInfo(initialNowNext);
       setHostRelayStreamTick((t) => t + 1);
 
       if (opts.displayStream) {
@@ -1089,6 +1523,8 @@ export function WatchPartyWidget({
             embedType: selectedCandidate.embedType,
             mediaUrl: selectedCandidate.url,
             mediaTitle: mediaTitle.trim() || undefined,
+            mediaSummary: mediaSummaryInput.trim() || undefined,
+            accessCode: partyAccessCodeInput.trim() || undefined,
           };
 
       const res = await fetch(`/api/t/${encodeURIComponent(slug)}/watch-party`, {
@@ -1245,13 +1681,253 @@ export function WatchPartyWidget({
         cleanOpts,
         viewer.decoratedNick || viewer.nickname
       );
-      setPollLauncherOpen(false);
+      setActivePanel(null);
       setCustomPollQuestion('');
       setCustomPollOptA('');
       setCustomPollOptB('');
       onToast?.('📊 تم إطلاق التصويت الحي على شاشة البث!', 'info');
     },
     [onToast, viewer.decoratedNick, viewer.nickname]
+  );
+
+  // Unified Control Action Dispatcher (works seamlessly for BOTH Host AND Co-Host holding Remote over LiveKit!)
+  const dispatchLiveControl = useCallback(
+    async (action: WatchRemoteControlAction) => {
+      if (!activeSession) return;
+      const pub = livekitPublisherRef.current;
+      if (pub) {
+        switch (action.cmd) {
+          case 'toggle_play':
+            pub.togglePlayPause();
+            break;
+          case 'play':
+            pub.setPlaying(true);
+            break;
+          case 'pause':
+            pub.setPlaying(false);
+            break;
+          case 'seek_by':
+            pub.seekBy(action.deltaSec);
+            break;
+          case 'seek_to':
+          case 'jump_bookmark':
+            pub.seekTo(action.timeSec);
+            break;
+          case 'intermission':
+            await pub.setIntermission(action.state);
+            break;
+          case 'scoreboard':
+            await pub.setScoreboard(action.state);
+            break;
+          case 'add_bookmark':
+            await pub.addBookmark(action.label, viewer.decoratedNick || viewer.nickname);
+            break;
+        }
+        return;
+      }
+
+      if (activeSession.embedType === 'livekit' && isCoHostRemote && viewerLiveKitActionsRef.current) {
+        await viewerLiveKitActionsRef.current.sendRemoteCommand(action);
+        return;
+      }
+
+      if (broadcasterRef.current) {
+        if (action.cmd === 'toggle_play') broadcasterRef.current.togglePlayPause();
+        else if (action.cmd === 'seek_by') broadcasterRef.current.seekBy(action.deltaSec);
+      }
+    },
+    [activeSession, isCoHostRemote, viewer.decoratedNick, viewer.nickname]
+  );
+
+  const handleTriggerIntermission = useCallback(
+    (minutes: number, msg: string) => {
+      const nextState: WatchIntermissionState =
+        minutes <= 0
+          ? DEFAULT_INTERMISSION
+          : {
+              active: true,
+              message: msg.trim() || '☕ استراحة مؤقتة — نعود بعد قليل',
+              resumeAtMs: Date.now() + minutes * 60_000,
+            };
+      void dispatchLiveControl({ cmd: 'intermission', state: nextState });
+      if (minutes > 0) setActivePanel(null);
+    },
+    [dispatchLiveControl]
+  );
+
+  const handleStartPremiereCountdown = useCallback(
+    async (seconds: number) => {
+      const pub = livekitPublisherRef.current;
+      if (!pub || !activeSession) return;
+      await pub.startPremiereCountdown(seconds, activeSession.mediaTitle);
+      setActivePanel(null);
+      if (activeSession.scopeType === 'room') {
+        void fetch(`/api/t/${encodeURIComponent(slug)}/watch-party`, {
+          method: 'POST',
+          headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            action: 'announce_countdown',
+            sessionId: activeSession.id,
+            seconds,
+          }),
+        }).catch(() => {});
+      }
+      onToast?.(`⏱️ بدأ عدّاد السهرة التنازلي (${seconds} ثانية) وتم تنبيه الغرفة!`, 'info');
+    },
+    [activeSession, onToast, slug]
+  );
+
+  const handleUpdateScoreboard = useCallback(
+    (next: WatchScoreboardState) => {
+      setScoreboardState(next);
+      void dispatchLiveControl({ cmd: 'scoreboard', state: next });
+    },
+    [dispatchLiveControl]
+  );
+
+  const handleAddBookmark = useCallback(
+    (label: string) => {
+      void dispatchLiveControl({ cmd: 'add_bookmark', label });
+      onToast?.(`🔖 تم حفظ اللحظة: ${label}`, 'info');
+    },
+    [dispatchLiveControl, onToast]
+  );
+
+  const handleJumpBookmark = useCallback(
+    (timeSec: number) => {
+      void dispatchLiveControl({ cmd: 'jump_bookmark', timeSec });
+      onToast?.(`⏩ تم القفز إلى الدقيقة ${formatClock(timeSec)}`, 'info');
+    },
+    [dispatchLiveControl, onToast]
+  );
+
+  const handleRemoveBookmark = useCallback((id: string) => {
+    void livekitPublisherRef.current?.removeBookmark(id);
+  }, []);
+
+  const handleSaveNowSummary = useCallback(
+    (summary: string) => {
+      if (!activeSession) return;
+      const next: WatchNowNextInfo = {
+        nowTitle: nowNextInfo.nowTitle || activeSession.mediaTitle,
+        summary,
+        queue: nowNextInfo.queue,
+      };
+      setNowNextInfo(next);
+      void livekitPublisherRef.current?.setNowNext(next);
+      onToast?.('📝 تم تحديث شريط النبذة للمتأخرين!', 'info');
+    },
+    [activeSession, nowNextInfo.nowTitle, nowNextInfo.queue, onToast]
+  );
+
+  const handleAddQueueItem = useCallback(
+    (title: string, url: string) => {
+      localQueueSeqCounter += 1;
+      const item: WatchQueueItem = {
+        id: `q-${localQueueSeqCounter}`,
+        title,
+        url,
+        addedBy: viewer.decoratedNick || viewer.nickname,
+      };
+      if (livekitPublisherRef.current) {
+        void livekitPublisherRef.current.addQueueItem(item);
+      } else {
+        setNowNextInfo((prev) => ({ ...prev, queue: [...prev.queue, item].slice(0, 12) }));
+      }
+      onToast?.(`🎬 تمت إضافة «${title}» إلى قائمة التالي!`, 'info');
+    },
+    [onToast, viewer.decoratedNick, viewer.nickname]
+  );
+
+  const handleRemoveQueueItem = useCallback((id: string) => {
+    if (livekitPublisherRef.current) {
+      void livekitPublisherRef.current.removeQueueItem(id);
+    } else {
+      setNowNextInfo((prev) => ({
+        ...prev,
+        queue: prev.queue.filter((q) => q.id !== id),
+      }));
+    }
+  }, []);
+
+  const handlePlayQueueItem = useCallback(
+    (item: { id: string; title: string; url: string }) => {
+      handleRemoveQueueItem(item.id);
+      setRawInputUrl(item.url);
+      setMediaTitle(item.title);
+      setActivePanel(null);
+      if (activeSession && onOpenSwapVideo && activeSession.mode === 'url') {
+        onOpenSwapVideo(activeSession);
+        return;
+      }
+      onToast?.(`🎬 تم تجهيز «${item.title}» في استوديو البث لتشغيله التالي!`, 'info');
+    },
+    [activeSession, handleRemoveQueueItem, onOpenSwapVideo, onToast]
+  );
+
+  const handleVerifyAccessCode = useCallback(
+    async (code: string) => {
+      if (!activeSession || passwordBusy) return;
+      setPasswordError(null);
+      setPasswordBusy(true);
+      try {
+        const res = await fetch(`/api/t/${encodeURIComponent(slug)}/watch-party`, {
+          method: 'POST',
+          headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            action: 'verify_code',
+            sessionId: activeSession.id,
+            code,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          setPasswordError(data.error || 'رمز السهرة غير صحيح');
+          return;
+        }
+        setUnlockedSessionIds((prev) =>
+          prev.includes(activeSession.id) ? prev : [...prev, activeSession.id]
+        );
+        onToast?.('🔓 تم فتح السهرة الخاصة — مشاهدة ممتعة!', 'info');
+      } finally {
+        setPasswordBusy(false);
+      }
+    },
+    [activeSession, onToast, passwordBusy, slug]
+  );
+
+  const handleInviteFriend = useCallback(
+    async (targetMemberId: number) => {
+      if (!activeSession || busyControl) return;
+      setBusyControl(true);
+      try {
+        const res = await fetch(`/api/t/${encodeURIComponent(slug)}/watch-party`, {
+          method: 'POST',
+          headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            action: 'invite_friend',
+            sessionId: activeSession.id,
+            targetMemberId,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          targetNick?: string;
+        };
+        if (!res.ok) {
+          onToast?.(data.error || 'تعذر إرسال الدعوة', 'error');
+          return;
+        }
+        setActivePanel(null);
+        onToast?.(
+          `📩 تم إرسال دعوة البث إلى ${data.targetNick || 'صديقك'} عبر الرسائل الخاصة!`,
+          'info'
+        );
+      } finally {
+        setBusyControl(false);
+      }
+    },
+    [activeSession, busyControl, onToast, slug]
   );
 
   const handleVoteLivePoll = useCallback(
@@ -1356,7 +2032,7 @@ export function WatchPartyWidget({
         onToast?.(data.error || 'تعذر نقل الريموت', 'error');
         return;
       }
-      setRemotePickerOpen(false);
+      setActivePanel(null);
       onToast?.(
         targetMemberId
           ? '🎮 تم تسليم ريموت التحكم في البث بنجاح!'
@@ -1503,6 +2179,33 @@ export function WatchPartyWidget({
     );
   };
 
+  // Optional Studio Metadata Fields: Short Summary for Latecomers + Private Party Password Lock
+  const renderStudioMetaFields = () => (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <input
+        type="text"
+        maxLength={240}
+        data-testid="watch-studio-summary-input"
+        value={mediaSummaryInput}
+        onChange={(e) => setMediaSummaryInput(e.target.value)}
+        placeholder="📝 نبذة سريعة لمن يدخل لاحقاً (اختياري)..."
+        className="w-full rounded-xl border border-white/15 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+      />
+      <div className="relative">
+        <Lock className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-amber-300" />
+        <input
+          type="text"
+          maxLength={32}
+          data-testid="watch-access-code-input"
+          value={partyAccessCodeInput}
+          onChange={(e) => setPartyAccessCodeInput(e.target.value)}
+          placeholder="رمز سري لسهرة خاصة (اتركه فارغاً للبث العام)"
+          className="w-full rounded-xl border border-white/15 bg-slate-900 pr-8 pl-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+        />
+      </div>
+    </div>
+  );
+
   // Shared video stage renderer (single unified mount across Floating, Ultra-Compact Minimized Strip & Full Cinema!)
   const renderMediaStage = (inCinema: boolean, isMiniStrip = false) => {
     if (!activeSession) return null;
@@ -1520,339 +2223,443 @@ export function WatchPartyWidget({
               : 'w-full aspect-video'
         }`}
       >
-        {/* 1. LiveKit SFU (Zero-Canvas GPU Direct) OR Temporary Cloud Relay Broadcast */}
-        {(activeSession.embedType === 'livekit' ||
-          activeSession.embedType === 'cloud_relay') && (
-          activeSession.hostMemberId === viewer.memberId ? (
-            hasActiveHostRelay ? (
-              <div
-                data-testid={
-                  activeSession.embedType === 'livekit'
-                    ? 'livekit-host-monitor'
-                    : 'cloud-relay-host-monitor'
-                }
-                className="relative flex h-full w-full items-center justify-center bg-black"
-              >
-                {hasDirectHostVideo ? (
-                  <div
-                    ref={hostDirectVideoSlotRef}
-                    className="h-full w-full"
-                  />
-                ) : (
-                  <video
-                    ref={hostPreviewVideoRef}
-                    muted
-                    autoPlay
-                    playsInline
-                    className="h-full w-full object-contain"
-                  />
-                )}
-                {!isMiniStrip && (
-                  <>
-                    <div className="pointer-events-none absolute top-2 right-2 z-10 flex flex-wrap items-center gap-1.5">
-                      {activeSession.embedType === 'livekit' ? (
-                        <>
-                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600/95 px-2 py-0.5 text-[10px] font-extrabold text-white shadow">
-                            <Zap className="h-2.5 w-2.5 animate-pulse" />
-                            <span>
-                              بث LiveKit GPU • {activeSession.relayQuality || relayQuality}
-                            </span>
-                          </span>
-                          {hostRelayStats && (
-                            <span className="rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-bold text-amber-200 shadow">
-                              مشاهدون: {hostRelayStats.viewerCount ?? 0}
-                            </span>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          <span className="inline-flex items-center gap-1 rounded-md bg-rose-600/95 px-2 py-0.5 text-[10px] font-extrabold text-white shadow">
-                            <Radio className="h-2.5 w-2.5 animate-pulse" />
-                            <span>
-                              بث سحابي مؤقت • {activeSession.relayQuality || relayQuality}
-                            </span>
-                          </span>
-                          {hostRelayStats && hostRelayStats.seqUploaded >= 0 && (
-                            <span className="rounded-md bg-emerald-600/90 px-2 py-0.5 text-[10px] font-bold text-white shadow">
-                              مقطع #{hostRelayStats.seqUploaded + 1} ({hostRelayStats.lastChunkKb} KB)
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </div>
-                    {/* Crisp Vector RTL Arabic Subtitles on Host's Own Direct Video Monitor! */}
-                    {subtitlesEnabled && hostSubtitleText && (
-                      <div
-                        dir="rtl"
-                        className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-15 max-w-[92%] whitespace-pre-line rounded-xl bg-black/75 px-3 py-1 text-center text-xs sm:text-sm font-extrabold text-white shadow-lg"
-                        style={{ textShadow: '0 2px 6px rgba(0,0,0,0.95)' }}
-                      >
-                        {hostSubtitleText}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            ) : (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-2 text-center text-xs text-slate-300">
-                {!isMiniStrip && (
-                  <>
-                    <p>توقف البث المباشر من جهازك.</p>
-                    <button
-                      type="button"
-                      onClick={() => void handleStopSession(activeSession)}
-                      className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white"
-                    >
-                      إنهاء الجلسة
-                    </button>
-                  </>
-                )}
-              </div>
-            )
-          ) : activeSession.embedType === 'livekit' ? (
-            <LiveKitViewerPlayer
-              slug={slug}
-              session={activeSession}
-              muted={muted}
-              volume={playerVolume}
-              viewerMemberId={viewer.memberId}
-              viewerNick={viewer.decoratedNick || viewer.nickname}
-              subtitleEnabled={viewerSubtitleEnabled && !isMiniStrip}
-              subtitleSize={viewerSubtitleSize}
-              onUnmuteRequest={() => setMuted(false)}
-              onSubtitlesAvailableChange={handleSubtitlesAvailableChange}
-              onPollUpdate={handlePollUpdate}
-              onRegisterActions={handleRegisterViewerActions}
-            />
+        {/* Private Party Password Lock Gate (prevents connecting or viewing frames until code verified!) */}
+        {isSessionLockedForViewer ? (
+          isMiniStrip ? (
+            <div className="flex h-full w-full items-center justify-center bg-slate-950 text-amber-400">
+              <Lock className="h-4 w-4" />
+            </div>
           ) : (
-            <CloudRelayViewerPlayer
-              slug={slug}
-              session={activeSession}
-              muted={muted}
-              onUnmuteRequest={() => setMuted(false)}
+            <WatchPasswordGate
+              mediaTitle={activeSession.mediaTitle}
+              hostNick={activeSession.hostNickSnapshot}
+              error={passwordError}
+              busy={passwordBusy}
+              onSubmitCode={(code) => void handleVerifyAccessCode(code)}
             />
           )
-        )}
-
-        {/* 2. Zero-Reload Synchronized YouTube Player (postMessage API — NEVER reloads every second!) */}
-        {activeSession.embedType === 'youtube' && activeSession.mediaUrl && (
-          <YouTubeSyncPlayer
-            sessionId={activeSession.id}
-            mediaUrl={activeSession.mediaUrl}
-            mediaTitle={activeSession.mediaTitle}
-            isHost={activeSession.hostMemberId === viewer.memberId}
-            isPlaying={activeSession.isPlaying}
-            playbackSec={activeSession.playbackSec}
-            playbackUpdatedAt={activeSession.playbackUpdatedAt}
-            muted={muted}
-            volume={playerVolume}
-            syncEpoch={ytSyncEpoch}
-            onUnmuteRequest={() => setMuted(false)}
-          />
-        )}
-
-        {/* 3. Direct Public Video / HLS */}
-        {activeSession.embedType === 'video' && activeSession.mediaUrl && (
-          <div data-testid="direct-video-player" className="relative h-full w-full">
-            <HlsVideoPlayer
-              src={activeSession.mediaUrl}
-              videoRef={html5VideoRef}
-              autoPlay={activeSession.isPlaying}
-              muted={muted}
-              onUnmuteRequest={() => setMuted(false)}
-              className="h-full w-full object-contain"
-              onPlay={(e) => {
-                if (!canControlActiveSession) return;
-                const now = Date.now();
-                if (now - lastHostSyncAtRef.current < 1500) return;
-                lastHostSyncAtRef.current = now;
-                void syncPlaybackState(activeSession.id, {
-                  isPlaying: true,
-                  playbackSec: Math.floor(e.currentTarget.currentTime),
-                });
-              }}
-              onPause={(e) => {
-                if (!canControlActiveSession) return;
-                const now = Date.now();
-                if (now - lastHostSyncAtRef.current < 1500) return;
-                lastHostSyncAtRef.current = now;
-                void syncPlaybackState(activeSession.id, {
-                  isPlaying: false,
-                  playbackSec: Math.floor(e.currentTarget.currentTime),
-                });
-              }}
-              onSeeked={(e) => {
-                if (!canControlActiveSession) return;
-                const now = Date.now();
-                if (now - lastHostSyncAtRef.current < 1200) return;
-                lastHostSyncAtRef.current = now;
-                void syncPlaybackState(activeSession.id, {
-                  isPlaying: !e.currentTarget.paused,
-                  playbackSec: Math.floor(e.currentTarget.currentTime),
-                });
-              }}
-            />
-          </div>
-        )}
-
-        {/* 4. Isolated Known Video Player Embed (Vimeo/Dailymotion) */}
-        {activeSession.embedType === 'embed' && activeSession.mediaUrl && (
-          <iframe
-            src={activeSession.mediaUrl}
-            title={activeSession.mediaTitle}
-            className="h-full w-full"
-            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-            allowFullScreen
-          />
-        )}
-
-        {/* Gentle Auto-Fading Floating Live Chat Comments Overlay (top-left, fades gently out!) */}
-        {!isMiniStrip && showFloatingComments && floatingComments.length > 0 && (
-          <div
-            data-testid="watch-floating-comments"
-            className="pointer-events-none absolute top-9 left-2.5 z-20 flex max-w-[78%] flex-col items-start gap-1.5"
-          >
-            {floatingComments.map((c) => (
-              <div
-                key={c.id}
-                className="rounded-xl border border-white/10 bg-black/60 px-2.5 py-1 text-[11px] leading-snug text-white shadow-lg backdrop-blur-md transition-opacity duration-500"
-              >
-                <span className="font-extrabold ml-1" style={{ color: c.color }}>
-                  {c.nick}:
-                </span>
-                <span className="text-slate-100">{c.text}</span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Interactive Feature #1: Live Watch Poll Overlay Card (real-time votes over LiveKit!) */}
-        {!isMiniStrip && livePoll && (
-          <div
-            data-testid="watch-live-poll-card"
-            className="absolute bottom-3 right-2.5 z-25 w-[min(92%,260px)] rounded-2xl border border-amber-400/45 bg-slate-950/88 p-2.5 text-white shadow-2xl backdrop-blur-md space-y-2"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-[11px] font-extrabold text-amber-300 leading-snug">
-                  {livePoll.question}
-                </p>
-                <p className="text-[9px] text-slate-400">
-                  تصويت حي • {totalPollVotes} صوت
-                </p>
-              </div>
-              {activeSession.hostMemberId === viewer.memberId && (
-                <button
-                  type="button"
-                  onClick={() => void livekitPublisherRef.current?.closeLivePoll()}
-                  className="rounded bg-white/10 p-0.5 text-slate-300 hover:bg-white/20"
-                  title="إغلاق التصويت"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-            <div className="space-y-1.5">
-              {livePoll.options.map((opt, idx) => {
-                const count = pollVoteValues.filter((v) => v === idx).length;
-                const pct =
-                  totalPollVotes > 0 ? Math.round((count / totalPollVotes) * 100) : 0;
-                const picked = myPollChoice === idx;
-                return (
-                  <button
-                    key={`${livePoll.id}-${idx}`}
-                    type="button"
-                    data-testid={`watch-poll-option-${idx}`}
-                    onClick={() => void handleVoteLivePoll(idx)}
-                    className={`relative w-full overflow-hidden rounded-lg border px-2.5 py-1.5 text-right text-[11px] font-bold transition ${
-                      picked
-                        ? 'border-emerald-400 bg-emerald-500/20 text-white'
-                        : 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/15'
-                    }`}
+        ) : (
+          <>
+            {/* 1. LiveKit SFU (Zero-Canvas GPU Direct) OR Temporary Cloud Relay Broadcast */}
+            {(activeSession.embedType === 'livekit' ||
+              activeSession.embedType === 'cloud_relay') && (
+              activeSession.hostMemberId === viewer.memberId ? (
+                hasActiveHostRelay ? (
+                  <div
+                    data-testid={
+                      activeSession.embedType === 'livekit'
+                        ? 'livekit-host-monitor'
+                        : 'cloud-relay-host-monitor'
+                    }
+                    className="relative flex h-full w-full items-center justify-center bg-black"
                   >
-                    <div
-                      className="pointer-events-none absolute inset-y-0 right-0 bg-amber-400/25 transition-all duration-300"
-                      style={{ width: `${pct}%` }}
-                    />
-                    <div className="relative flex items-center justify-between gap-2">
-                      <span className="truncate">{opt}</span>
-                      <span className="shrink-0 font-mono text-[10px] text-amber-200">
-                        {pct}% ({count})
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
+                    {hasDirectHostVideo ? (
+                      <div
+                        ref={hostDirectVideoSlotRef}
+                        style={{ filter: cssVideoFilter }}
+                        className="h-full w-full"
+                      />
+                    ) : (
+                      <video
+                        ref={hostPreviewVideoRef}
+                        muted
+                        autoPlay
+                        playsInline
+                        style={{ filter: cssVideoFilter }}
+                        className="h-full w-full object-contain"
+                      />
+                    )}
+                    {!isMiniStrip && (
+                      <>
+                        <div className="absolute top-2 right-2 z-10 flex flex-wrap items-center gap-1.5">
+                          {activeSession.embedType === 'livekit' ? (
+                            <>
+                              <span className="pointer-events-none inline-flex items-center gap-1 rounded-md bg-emerald-600/95 px-2 py-0.5 text-[10px] font-extrabold text-white shadow">
+                                <Zap className="h-2.5 w-2.5 animate-pulse" />
+                                <span>
+                                  بث LiveKit GPU • {activeSession.relayQuality || relayQuality}
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                data-testid="watch-viewers-roster-btn"
+                                onClick={() => setRosterOpen((v) => !v)}
+                                className="inline-flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-bold text-amber-200 shadow hover:bg-black/95 transition"
+                                title="عرض قائمة من يشاهد معنا الآن"
+                              >
+                                <Users className="h-2.5 w-2.5" />
+                                <span>
+                                  مشاهدون:{' '}
+                                  {Math.max(
+                                    hostRelayStats?.viewerCount ?? 0,
+                                    Math.max(0, viewersRoster.length - 1)
+                                  )}
+                                </span>
+                              </button>
+                              {commentaryActive && (
+                                <span
+                                  data-testid="watch-commentary-live-pill"
+                                  className={`pointer-events-none inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-extrabold shadow ${
+                                    commentarySpeaking
+                                      ? 'bg-amber-500 text-slate-950 animate-pulse'
+                                      : 'bg-emerald-500/80 text-slate-950'
+                                  }`}
+                                >
+                                  <Mic className="h-2.5 w-2.5" />
+                                  <span>{commentarySpeaking ? 'المذيع يتحدث...' : 'مايك المذيع'}</span>
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <span className="pointer-events-none inline-flex items-center gap-1 rounded-md bg-rose-600/95 px-2 py-0.5 text-[10px] font-extrabold text-white shadow">
+                                <Radio className="h-2.5 w-2.5 animate-pulse" />
+                                <span>
+                                  بث سحابي مؤقت • {activeSession.relayQuality || relayQuality}
+                                </span>
+                              </span>
+                              {hostRelayStats && hostRelayStats.seqUploaded >= 0 && (
+                                <span className="pointer-events-none rounded-md bg-emerald-600/90 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+                                  مقطع #{hostRelayStats.seqUploaded + 1} ({hostRelayStats.lastChunkKb} KB)
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </div>
+                        {/* Crisp Vector RTL Arabic Subtitles on Host's Own Direct Video Monitor! */}
+                        {subtitlesEnabled && hostSubtitleText && (
+                          <div
+                            dir="rtl"
+                            className="pointer-events-none absolute bottom-7 left-1/2 -translate-x-1/2 z-15 max-w-[92%] whitespace-pre-line rounded-xl bg-black/75 px-3 py-1 text-center text-xs sm:text-sm font-extrabold text-white shadow-lg"
+                            style={{ textShadow: '0 2px 6px rgba(0,0,0,0.95)' }}
+                          >
+                            {hostSubtitleText}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-2 text-center text-xs text-slate-300">
+                    {!isMiniStrip && (
+                      <>
+                        <p>توقف البث المباشر من جهازك.</p>
+                        <button
+                          type="button"
+                          onClick={() => void handleStopSession(activeSession)}
+                          className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white"
+                        >
+                          إنهاء الجلسة
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )
+              ) : activeSession.embedType === 'livekit' ? (
+                <LiveKitViewerPlayer
+                  slug={slug}
+                  session={activeSession}
+                  muted={muted}
+                  volume={playerVolume}
+                  duckedByRoomMic={effectiveDuckActive}
+                  visualFilters={visualFilters}
+                  isMiniStrip={isMiniStrip}
+                  viewerMemberId={viewer.memberId}
+                  viewerNick={viewer.decoratedNick || viewer.nickname}
+                  subtitleEnabled={viewerSubtitleEnabled && !isMiniStrip}
+                  subtitleSize={viewerSubtitleSize}
+                  onUnmuteRequest={() => setMuted(false)}
+                  onToggleViewersRoster={() => setRosterOpen((v) => !v)}
+                  onSubtitlesAvailableChange={handleSubtitlesAvailableChange}
+                  onPollUpdate={handlePollUpdate}
+                  onIntermissionChange={setIntermissionState}
+                  onCountdownChange={setCountdownState}
+                  onScoreboardChange={setScoreboardState}
+                  onBookmarksChange={setBookmarks}
+                  onNowNextChange={setNowNextInfo}
+                  onCommentaryStateChange={handleCommentaryStateChange}
+                  onViewersChange={setViewersRoster}
+                  onViewerJoined={handleViewerJoinedToast}
+                  onRegisterActions={handleRegisterViewerActions}
+                />
+              ) : (
+                <CloudRelayViewerPlayer
+                  slug={slug}
+                  session={activeSession}
+                  muted={muted}
+                  onUnmuteRequest={() => setMuted(false)}
+                />
+              )
+            )}
 
-        {/* Incoming Remote Request Banner for Host (1-click Accept!) */}
-        {!isMiniStrip &&
-          incomingRemoteReq &&
-          isHostOrAdmin &&
-          activeSession.scopeType === 'room' && (
-            <div
-              data-testid="watch-remote-request-banner"
-              className="absolute bottom-3 left-2.5 z-25 flex items-center gap-2 rounded-xl border border-indigo-400/50 bg-indigo-950/92 px-3 py-2 text-[11px] text-white shadow-xl backdrop-blur-md"
-            >
-              <span>✋ طلب {incomingRemoteReq.nick} الريموت</span>
-              <button
-                type="button"
-                onClick={() => {
-                  const req = incomingRemoteReq;
-                  setIncomingRemoteReq(null);
-                  void handlePassRemote(activeSession.id, req.memberId);
-                }}
-                className="rounded-lg bg-emerald-500 px-2 py-0.5 text-[10px] font-extrabold text-slate-950 hover:bg-emerald-400"
-              >
-                تسليم
-              </button>
-              <button
-                type="button"
-                onClick={() => setIncomingRemoteReq(null)}
-                className="text-slate-300 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-
-        {/* Live Floating Emoji Rain Overlay (hideable per viewer!) */}
-        {!isMiniStrip && !hideReactions && floatingBurst.length > 0 && (
-          <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
-            {floatingBurst.map((item) => (
-              <div
-                key={item.id}
-                style={{ left: `${item.leftPct}%` }}
-                className="animate-watch-float absolute bottom-3 flex flex-col items-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]"
-              >
-                <span className="text-2xl sm:text-3xl leading-none">{item.emoji}</span>
-                <span className="mt-0.5 rounded-full bg-black/65 px-1.5 py-0.5 text-[9px] font-bold text-amber-200 whitespace-nowrap">
-                  {item.nick.slice(0, 14)}
-                </span>
+            {/* 2. Zero-Reload Synchronized YouTube Player (postMessage API — NEVER reloads every second!) */}
+            {activeSession.embedType === 'youtube' && activeSession.mediaUrl && (
+              <div className="h-full w-full" style={{ filter: cssVideoFilter }}>
+                <YouTubeSyncPlayer
+                  sessionId={activeSession.id}
+                  mediaUrl={activeSession.mediaUrl}
+                  mediaTitle={activeSession.mediaTitle}
+                  isHost={activeSession.hostMemberId === viewer.memberId}
+                  isPlaying={activeSession.isPlaying}
+                  playbackSec={activeSession.playbackSec}
+                  playbackUpdatedAt={activeSession.playbackUpdatedAt}
+                  muted={muted}
+                  volume={effectiveMovieVolume}
+                  syncEpoch={ytSyncEpoch}
+                  onUnmuteRequest={() => setMuted(false)}
+                />
               </div>
-            ))}
-          </div>
+            )}
+
+            {/* 3. Direct Public Video / HLS */}
+            {activeSession.embedType === 'video' && activeSession.mediaUrl && (
+              <div
+                data-testid="direct-video-player"
+                className="relative h-full w-full"
+                style={{ filter: cssVideoFilter }}
+              >
+                <HlsVideoPlayer
+                  src={activeSession.mediaUrl}
+                  videoRef={html5VideoRef}
+                  autoPlay={activeSession.isPlaying}
+                  muted={muted}
+                  onUnmuteRequest={() => setMuted(false)}
+                  className="h-full w-full object-contain"
+                  onPlay={(e) => {
+                    if (!canControlActiveSession) return;
+                    const now = Date.now();
+                    if (now - lastHostSyncAtRef.current < 1500) return;
+                    lastHostSyncAtRef.current = now;
+                    void syncPlaybackState(activeSession.id, {
+                      isPlaying: true,
+                      playbackSec: Math.floor(e.currentTarget.currentTime),
+                    });
+                  }}
+                  onPause={(e) => {
+                    if (!canControlActiveSession) return;
+                    const now = Date.now();
+                    if (now - lastHostSyncAtRef.current < 1500) return;
+                    lastHostSyncAtRef.current = now;
+                    void syncPlaybackState(activeSession.id, {
+                      isPlaying: false,
+                      playbackSec: Math.floor(e.currentTarget.currentTime),
+                    });
+                  }}
+                  onSeeked={(e) => {
+                    if (!canControlActiveSession) return;
+                    const now = Date.now();
+                    if (now - lastHostSyncAtRef.current < 1200) return;
+                    lastHostSyncAtRef.current = now;
+                    void syncPlaybackState(activeSession.id, {
+                      isPlaying: !e.currentTarget.paused,
+                      playbackSec: Math.floor(e.currentTarget.currentTime),
+                    });
+                  }}
+                />
+              </div>
+            )}
+
+            {/* 4. Isolated Known Video Player Embed (Vimeo/Dailymotion) */}
+            {activeSession.embedType === 'embed' && activeSession.mediaUrl && (
+              <iframe
+                src={activeSession.mediaUrl}
+                title={activeSession.mediaTitle}
+                style={{ filter: cssVideoFilter }}
+                className="h-full w-full"
+                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                allowFullScreen
+              />
+            )}
+
+            {/* Live Sports Match Scoreboard Overlay */}
+            {!isMiniStrip && <WatchScoreboardOverlay scoreboard={scoreboardState} />}
+
+            {/* Fixed Auto-Fading Floating Live Chat Comments Overlay */}
+            {!isMiniStrip && showFloatingComments && (
+              <WatchFloatingCommentsOverlay comments={floatingComments} />
+            )}
+
+            {/* Now Playing Summary & Up-Next Queue Ticker */}
+            {!isMiniStrip && (
+              <WatchNowNextTicker
+                info={nowNextInfo}
+                fallbackSummary={activeSession.mediaSummary}
+              />
+            )}
+
+            {/* Live Viewer Join Pill Toast */}
+            {!isMiniStrip && <WatchJoinToastOverlay joinToasts={joinToasts} />}
+
+            {/* Live Viewers Roster Popover */}
+            {!isMiniStrip && (
+              <WatchViewersRosterPopover
+                open={rosterOpen}
+                viewers={viewersRoster}
+                coHostMemberId={activeSession.coHostMemberId}
+                onClose={() => setRosterOpen(false)}
+              />
+            )}
+
+            {/* Intermission Curtain Overlay (works on ALL modes including Tab Capture!) */}
+            {!isMiniStrip && (
+              <WatchIntermissionOverlay
+                state={intermissionState}
+                canControl={canControlActiveSession}
+                onResume={() => handleTriggerIntermission(0, '')}
+              />
+            )}
+
+            {/* Premiere Countdown Curtain Overlay */}
+            {!isMiniStrip && (
+              <WatchCountdownOverlay
+                state={countdownState}
+                canControl={isHostOrAdmin}
+                onSkipNow={() => void livekitPublisherRef.current?.finishPremiereCountdown()}
+              />
+            )}
+
+            {/* Interactive Live Watch Poll Overlay Card */}
+            {!isMiniStrip && livePoll && (
+              <div
+                data-testid="watch-live-poll-card"
+                className="absolute bottom-7 right-2.5 z-25 w-[min(92%,260px)] rounded-2xl border border-amber-400/45 bg-slate-950/88 p-2.5 text-white shadow-2xl backdrop-blur-md space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-extrabold text-amber-300 leading-snug">
+                      {livePoll.question}
+                    </p>
+                    <p className="text-[9px] text-slate-400">
+                      تصويت حي • {totalPollVotes} صوت
+                    </p>
+                  </div>
+                  {activeSession.hostMemberId === viewer.memberId && (
+                    <button
+                      type="button"
+                      onClick={() => void livekitPublisherRef.current?.closeLivePoll()}
+                      className="rounded bg-white/10 p-0.5 text-slate-300 hover:bg-white/20"
+                      title="إغلاق التصويت"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  {livePoll.options.map((opt, idx) => {
+                    const count = pollVoteValues.filter((v) => v === idx).length;
+                    const pct =
+                      totalPollVotes > 0 ? Math.round((count / totalPollVotes) * 100) : 0;
+                    const picked = myPollChoice === idx;
+                    return (
+                      <button
+                        key={`${livePoll.id}-${idx}`}
+                        type="button"
+                        data-testid={`watch-poll-option-${idx}`}
+                        onClick={() => void handleVoteLivePoll(idx)}
+                        className={`relative w-full overflow-hidden rounded-lg border px-2.5 py-1.5 text-right text-[11px] font-bold transition ${
+                          picked
+                            ? 'border-emerald-400 bg-emerald-500/20 text-white'
+                            : 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/15'
+                        }`}
+                      >
+                        <div
+                          className="pointer-events-none absolute inset-y-0 right-0 bg-amber-400/25 transition-all duration-300"
+                          style={{ width: `${pct}%` }}
+                        />
+                        <div className="relative flex items-center justify-between gap-2">
+                          <span className="truncate">{opt}</span>
+                          <span className="shrink-0 font-mono text-[10px] text-amber-200">
+                            {pct}% ({count})
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Incoming Remote Request Banner for Host (1-click Accept!) */}
+            {!isMiniStrip &&
+              incomingRemoteReq &&
+              isHostOrAdmin &&
+              activeSession.scopeType === 'room' && (
+                <div
+                  data-testid="watch-remote-request-banner"
+                  className="absolute bottom-7 left-2.5 z-25 flex items-center gap-2 rounded-xl border border-indigo-400/50 bg-indigo-950/92 px-3 py-2 text-[11px] text-white shadow-xl backdrop-blur-md"
+                >
+                  <span>✋ طلب {incomingRemoteReq.nick} الريموت</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const req = incomingRemoteReq;
+                      setIncomingRemoteReq(null);
+                      void handlePassRemote(activeSession.id, req.memberId);
+                    }}
+                    className="rounded-lg bg-emerald-500 px-2 py-0.5 text-[10px] font-extrabold text-slate-950 hover:bg-emerald-400"
+                  >
+                    تسليم
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIncomingRemoteReq(null)}
+                    className="text-slate-300 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
+            {/* Live Floating Emoji Rain Overlay (hideable per viewer!) */}
+            {!isMiniStrip && !hideReactions && floatingBurst.length > 0 && (
+              <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+                {floatingBurst.map((item) => (
+                  <div
+                    key={item.id}
+                    style={{ left: `${item.leftPct}%` }}
+                    className="animate-watch-float absolute bottom-3 flex flex-col items-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]"
+                  >
+                    <span className="text-2xl sm:text-3xl leading-none">{item.emoji}</span>
+                    <span className="mt-0.5 rounded-full bg-black/65 px-1.5 py-0.5 text-[9px] font-bold text-amber-200 whitespace-nowrap">
+                      {item.nick.slice(0, 14)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
     );
   };
 
-  // Shared reaction + remote + playback bar
+  // Shared Cinema Studio Pro reaction + controls + drawers footer
   const renderControlsFooter = () => {
     if (!activeSession) return null;
+    if (isSessionLockedForViewer) {
+      return (
+        <div className="bg-slate-900/95 border-t border-white/10 px-3 py-2 text-center text-[11px] font-bold text-amber-200">
+          🔒 أدخل رمز السهرة أعلاه للمشاهدة والتفاعل مع الجميع
+        </div>
+      );
+    }
+
     const isHostCloudRelay =
       (activeSession.embedType === 'cloud_relay' ||
         activeSession.embedType === 'livekit') &&
       activeSession.hostMemberId === viewer.memberId &&
       hasActiveHostRelay;
+    const isLiveKitCoHostControlled =
+      activeSession.embedType === 'livekit' && isCoHostRemote;
+    const canControlLiveKitShow = isHostCloudRelay || isLiveKitCoHostControlled;
     const isSyncedDirectMode =
       activeSession.mode === 'url' || activeSession.mode === 'local_file';
 
+    const inviteCandidates = onlineMembers.filter((m) => m.id !== viewer.memberId);
+
     return (
       <div className="bg-slate-900/95 border-t border-white/10 px-3 py-2 space-y-2">
-        {/* Live Reactions Row + Viewer Hide/Show Reactions Toggle */}
+        {/* Row 1: Live Reactions + Volume + Auto-Duck + Subtitles + Hybrid Comments + Filters + PiP + Hide Reactions */}
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-1">
             {REACTION_EMOJIS.map((emoji) => (
@@ -1869,7 +2676,7 @@ export function WatchPartyWidget({
           </div>
 
           <div className="flex flex-wrap items-center gap-1">
-            {/* Personal Viewer Volume Slider (0..100%) — balance movie vs Voice Mics! */}
+            {/* Personal Viewer Volume Slider (0..100%) */}
             <label
               className="hidden sm:inline-flex items-center gap-1 rounded-lg bg-white/5 px-2 py-1"
               title="التحكم بمستوى صوت الفلم الشخصي"
@@ -1887,9 +2694,29 @@ export function WatchPartyWidget({
                   if (val > 0 && muted) setMuted(false);
                   if (val === 0 && !muted) setMuted(true);
                 }}
-                className="w-14 accent-amber-400 cursor-pointer"
+                className="w-12 accent-amber-400 cursor-pointer"
               />
             </label>
+
+            {/* Smart Room-Mic Auto-Duck Toggle */}
+            {activeSession.scopeType === 'room' && (
+              <button
+                type="button"
+                data-testid="watch-auto-duck-btn"
+                onClick={() => setAutoDuckWithMics((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold transition ${
+                  effectiveDuckActive
+                    ? 'bg-emerald-500 text-slate-950 animate-pulse'
+                    : autoDuckWithMics
+                      ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                      : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
+                }`}
+                title="خفض صوت الفلم تلقائياً عند تحدث أي شخص على المايكات"
+              >
+                <Scale className="h-3 w-3" />
+                <span className="hidden sm:inline">توازن المايك</span>
+              </button>
+            )}
 
             {/* Independent Viewer Arabic Subtitle Toggle + Size Cycler */}
             {activeSession.embedType === 'livekit' &&
@@ -1932,28 +2759,43 @@ export function WatchPartyWidget({
                 </div>
               )}
 
-            {/* Floating Live Comments Toggle */}
+            {/* Fixed Hybrid Broadcast Comments Drawer Button (opens Quick Comments + Send Input + Bubble Toggle!) */}
             {activeSession.scopeType === 'room' && (
               <button
                 type="button"
-                data-testid="watch-toggle-comments-btn"
-                onClick={() => {
-                  setShowFloatingComments((v) => {
-                    if (v) setFloatingComments([]);
-                    return !v;
-                  });
-                }}
-                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold transition ${
-                  showFloatingComments
-                    ? 'bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
-                    : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
+                data-testid="watch-comments-drawer-btn"
+                onClick={() => togglePanel('comments')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-extrabold transition ${
+                  activePanel === 'comments'
+                    ? 'bg-sky-500 text-slate-950'
+                    : showFloatingComments
+                      ? 'bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                      : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
                 }`}
-                title="إظهار/إخفاء التعليقات الطافية فوق الفيديو"
+                title="فتح لوحة التعليقات السريعة فوق البث وإرسال تعليق"
               >
                 <MessageSquare className="h-3 w-3" />
-                <span className="hidden sm:inline">تعليقات</span>
+                <span>تعليقات</span>
               </button>
             )}
+
+            {/* Personal Visual Filters & Opacity Panel Toggle */}
+            <button
+              type="button"
+              data-testid="watch-filters-btn"
+              onClick={() => togglePanel('filters')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold transition ${
+                activePanel === 'filters'
+                  ? 'bg-purple-500 text-white'
+                  : visualFilters.preset !== 'default' || ghostOpacity
+                    ? 'bg-purple-500/25 text-purple-200 hover:bg-purple-500/35'
+                    : 'bg-white/10 text-slate-200 hover:bg-white/20'
+              }`}
+              title="فلاتر السطوع والوضع الليلي وشفافية النافذة"
+            >
+              <Palette className="h-3 w-3" />
+              <span className="hidden sm:inline">فلاتر</span>
+            </button>
 
             {/* Picture-in-Picture (PiP) Toggle for Viewers */}
             {activeSession.embedType === 'livekit' &&
@@ -1979,25 +2821,23 @@ export function WatchPartyWidget({
                   ? 'bg-slate-800 text-slate-400 hover:bg-slate-700'
                   : 'bg-white/10 text-amber-200 hover:bg-white/20'
               }`}
+              title="إظهار أو إخفاء التفاعلات الطائرة"
             >
               {hideReactions ? (
-                <>
-                  <EyeOff className="h-3 w-3" />
-                  <span>التفاعلات مخفية</span>
-                </>
+                <EyeOff className="h-3 w-3" />
               ) : (
-                <>
-                  <Eye className="h-3 w-3" />
-                  <span>إخفاء التفاعلات</span>
-                </>
+                <Eye className="h-3 w-3" />
               )}
+              <span className="hidden sm:inline">
+                {hideReactions ? 'مخفية' : 'تفاعلات'}
+              </span>
             </button>
           </div>
         </div>
 
-        {/* Playback + Remote Holder Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Row 2: Playback + Smart Multi-Jump (-30/-10/⏯/+10/+30/+90 Skip Intro) + Studio Pro Features */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
             {isHostCloudRelay && hostRelayStats ? (
               <span className="font-mono text-amber-300">
                 {hostRelayStats.paused ? '⏸' : '▶'}{' '}
@@ -2013,11 +2853,11 @@ export function WatchPartyWidget({
               </span>
             ) : activeSession.embedType === 'livekit' ? (
               <span className="text-[10px] font-bold text-emerald-300">
-                ⚡ بث فائق السرعة LiveKit (مباشر بدون تأخير)
+                ⚡ LiveKit مباشر
               </span>
             ) : (
               <span className="text-[10px] font-bold text-emerald-300">
-                📡 بث سحابي صافي (تأخير ~{activeSession.relayDelaySec}ث)
+                📡 بث سحابي (~{activeSession.relayDelaySec}ث)
               </span>
             )}
 
@@ -2040,10 +2880,10 @@ export function WatchPartyWidget({
           </div>
 
           <div className="flex flex-wrap items-center gap-1">
-            {/* Host Controls for Cloud Relay Movie Playback */}
-            {isHostCloudRelay && (
+            {/* Smart Multi-Jump & Play/Pause Controls for BOTH Host AND Co-Host on LiveKit / Cloud Relay! */}
+            {canControlLiveKitShow && (
               <>
-                {activeRelayHasSubtitles && (
+                {isHostCloudRelay && activeRelayHasSubtitles && (
                   <button
                     type="button"
                     onClick={() => {
@@ -2053,33 +2893,42 @@ export function WatchPartyWidget({
                         return next;
                       });
                     }}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-bold ${
+                    className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-bold ${
                       subtitlesEnabled
                         ? 'bg-emerald-500/25 text-emerald-200'
                         : 'bg-white/10 text-slate-400'
                     }`}
-                    title="تشغيل/إيقاف الترجمة العربية المدمجة"
+                    title="تشغيل/إيقاف الترجمة العربية"
                   >
                     <Subtitles className="h-3 w-3" />
-                    <span>ترجمة</span>
                   </button>
                 )}
                 <button
                   type="button"
-                  onClick={() => broadcasterRef.current?.seekBy(-15)}
-                  className="rounded-md bg-white/10 p-1.5 hover:bg-white/20"
-                  title="رجوع 15 ثانية"
+                  data-testid="watch-seek-back-30"
+                  onClick={() => void dispatchLiveControl({ cmd: 'seek_by', deltaSec: -30 })}
+                  className="rounded-md bg-white/10 px-1.5 py-1 text-[10px] font-mono font-bold hover:bg-white/20"
+                  title="رجوع 30 ثانية"
                 >
-                  <Rewind className="h-3.5 w-3.5" />
+                  -30
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    broadcasterRef.current?.togglePlayPause();
-                  }}
-                  className="rounded-md bg-amber-500 px-2.5 py-1 font-extrabold text-slate-950 hover:bg-amber-400"
+                  data-testid="watch-seek-back-10"
+                  onClick={() => void dispatchLiveControl({ cmd: 'seek_by', deltaSec: -10 })}
+                  className="rounded-md bg-white/10 px-1.5 py-1 text-[10px] font-mono font-bold hover:bg-white/20"
+                  title="رجوع 10 ثوانٍ"
                 >
-                  {hostRelayStats?.paused ? (
+                  -10
+                </button>
+                <button
+                  type="button"
+                  data-testid="watch-play-pause-btn"
+                  onClick={() => void dispatchLiveControl({ cmd: 'toggle_play' })}
+                  className="rounded-md bg-amber-500 px-2 py-1 font-extrabold text-slate-950 hover:bg-amber-400"
+                  title="تشغيل / إيقاف مؤقت"
+                >
+                  {isHostCloudRelay && hostRelayStats?.paused ? (
                     <Play className="h-3.5 w-3.5" />
                   ) : (
                     <Pause className="h-3.5 w-3.5" />
@@ -2087,30 +2936,159 @@ export function WatchPartyWidget({
                 </button>
                 <button
                   type="button"
-                  onClick={() => broadcasterRef.current?.seekBy(15)}
-                  className="rounded-md bg-white/10 p-1.5 hover:bg-white/20"
-                  title="تقديم 15 ثانية"
+                  data-testid="watch-seek-fwd-10"
+                  onClick={() => void dispatchLiveControl({ cmd: 'seek_by', deltaSec: 10 })}
+                  className="rounded-md bg-white/10 px-1.5 py-1 text-[10px] font-mono font-bold hover:bg-white/20"
+                  title="تقديم 10 ثوانٍ"
                 >
-                  <FastForward className="h-3.5 w-3.5" />
+                  +10
+                </button>
+                <button
+                  type="button"
+                  data-testid="watch-seek-fwd-30"
+                  onClick={() => void dispatchLiveControl({ cmd: 'seek_by', deltaSec: 30 })}
+                  className="rounded-md bg-white/10 px-1.5 py-1 text-[10px] font-mono font-bold hover:bg-white/20"
+                  title="تقديم 30 ثانية"
+                >
+                  +30
+                </button>
+                <button
+                  type="button"
+                  data-testid="watch-skip-intro-btn"
+                  onClick={() => void dispatchLiveControl({ cmd: 'seek_by', deltaSec: 90 })}
+                  className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/20 border border-amber-400/35 px-1.5 py-1 text-[10px] font-extrabold text-amber-200 hover:bg-amber-500/35"
+                  title="تخطي المقدمة (+90 ثانية)"
+                >
+                  <SkipForward className="h-3 w-3" />
+                  <span>+90ث</span>
                 </button>
               </>
             )}
+
+            {/* Host Commentary Mic (Voice-Over with Automatic Movie Ducking!) */}
+            {isHostCloudRelay && activeSession.embedType === 'livekit' && (
+              <button
+                type="button"
+                disabled={commentaryBusy}
+                data-testid="watch-commentary-mic-btn"
+                onClick={() => void handleToggleCommentaryMic()}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-extrabold transition ${
+                  commentaryActive
+                    ? commentarySpeaking
+                      ? 'bg-amber-500 text-slate-950 animate-pulse'
+                      : 'bg-emerald-500 text-slate-950'
+                    : 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                }`}
+                title="تفعيل مايك التعليق الصوتي للمضيف مع خفض صوت الفلم تلقائياً"
+              >
+                {commentaryActive ? <Mic className="h-3 w-3" /> : <MicOff className="h-3 w-3" />}
+                <span>{commentaryActive ? 'مذيع حي' : 'مذيع'}</span>
+              </button>
+            )}
+
+            {/* Live Show Tools (Intermission Curtain + Premiere Countdown) */}
+            {activeSession.embedType === 'livekit' && canControlLiveKitShow && (
+              <button
+                type="button"
+                data-testid="watch-show-tools-btn"
+                onClick={() => togglePanel('show_tools')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-extrabold transition ${
+                  activePanel === 'show_tools' || intermissionState.active || countdownState.active
+                    ? 'bg-indigo-500 text-white'
+                    : 'bg-white/10 text-indigo-200 hover:bg-white/20'
+                }`}
+                title="ستارة الاستراحة وعدّاد بدء السهرة التنازلي"
+              >
+                <Coffee className="h-3 w-3" />
+                <span>استراحة</span>
+              </button>
+            )}
+
+            {/* Live Sports Match Scoreboard Editor */}
+            {activeSession.embedType === 'livekit' && canControlLiveKitShow && (
+              <button
+                type="button"
+                data-testid="watch-scoreboard-btn"
+                onClick={() => togglePanel('scoreboard')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-extrabold transition ${
+                  activePanel === 'scoreboard' || scoreboardState.active
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-white/10 text-amber-200 hover:bg-white/20'
+                }`}
+                title="شريط نتيجة ومؤقت مباراة رياضي مباشر"
+              >
+                <Trophy className="h-3 w-3" />
+                <span>نتيجة</span>
+              </button>
+            )}
+
+            {/* Scene & Goal Bookmarks (Viewers can view; Host & Co-Host can save/jump!) */}
+            {activeSession.embedType === 'livekit' && (
+              <button
+                type="button"
+                data-testid="watch-bookmarks-btn"
+                onClick={() => togglePanel('bookmarks')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-extrabold transition ${
+                  activePanel === 'bookmarks'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-white/10 text-emerald-200 hover:bg-white/20'
+                }`}
+                title="علامات اللحظات والأهداف"
+              >
+                <Bookmark className="h-3 w-3" />
+                <span>لحظات{bookmarks.length > 0 ? ` (${bookmarks.length})` : ''}</span>
+              </button>
+            )}
+
+            {/* Up-Next Watch Queue + Now Playing Summary Ticker */}
+            <button
+              type="button"
+              data-testid="watch-queue-btn"
+              onClick={() => togglePanel('queue')}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-extrabold transition ${
+                activePanel === 'queue'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-white/10 text-slate-200 hover:bg-white/20'
+              }`}
+              title="قائمة انتظار التالي ونبذة الفلم للمتأخرين"
+            >
+              <ListVideo className="h-3 w-3" />
+              <span>التالي{nowNextInfo.queue.length > 0 ? ` (${nowNextInfo.queue.length})` : ''}</span>
+            </button>
 
             {/* Live Watch Poll Launcher Button (for Host on LiveKit) */}
             {isHostCloudRelay && activeSession.embedType === 'livekit' && (
               <button
                 type="button"
                 data-testid="watch-poll-launcher-btn"
-                onClick={() => setPollLauncherOpen((v) => !v)}
+                onClick={() => togglePanel('poll')}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-extrabold transition ${
-                  pollLauncherOpen
+                  activePanel === 'poll'
                     ? 'bg-amber-500 text-slate-950'
                     : 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
                 }`}
                 title="إطلاق تصويت سريع تفاعلي فوق البث"
               >
-                <BarChart3 className="h-3.5 w-3.5" />
+                <BarChart3 className="h-3 w-3" />
                 <span>تصويت</span>
+              </button>
+            )}
+
+            {/* 1-Click Friend Invite Button */}
+            {activeSession.scopeType === 'room' && (
+              <button
+                type="button"
+                data-testid="watch-invite-btn"
+                onClick={() => togglePanel('invite')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-extrabold transition ${
+                  activePanel === 'invite'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                }`}
+                title="دعوة صديق عبر الرسائل الخاصة بضغطة واحدة"
+              >
+                <UserPlus className="h-3 w-3" />
+                <span>دعوة</span>
               </button>
             )}
 
@@ -2132,20 +3110,20 @@ export function WatchPartyWidget({
                 </button>
               )}
 
-            {/* Pass Remote Button (Feature #2) */}
+            {/* Pass Remote Button */}
             {isHostOrAdmin && activeSession.scopeType === 'room' && (
               <button
                 type="button"
                 data-testid="watch-pass-remote-btn"
-                onClick={() => setRemotePickerOpen((v) => !v)}
+                onClick={() => togglePanel('remote')}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-extrabold transition ${
-                  remotePickerOpen
+                  activePanel === 'remote'
                     ? 'bg-indigo-500 text-white'
                     : 'bg-indigo-500/20 text-indigo-200 hover:bg-indigo-500/30'
                 }`}
               >
-                <Gamepad2 className="h-3.5 w-3.5" />
-                <span>إعطاء الريموت</span>
+                <Gamepad2 className="h-3 w-3" />
+                <span>الريموت</span>
               </button>
             )}
 
@@ -2157,11 +3135,11 @@ export function WatchPartyWidget({
                 className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-white/20"
               >
                 <Sparkles className="h-3 w-3" />
-                <span>تغيير الفلم</span>
+                <span>تغيير</span>
               </button>
             )}
 
-            {/* URL / Local Uploaded Video Sync Controls */}
+            {/* URL / Direct Video Smart Multi-Jump Controls */}
             {isSyncedDirectMode &&
               (canControlActiveSession ? (
                 <>
@@ -2170,12 +3148,12 @@ export function WatchPartyWidget({
                     disabled={busyControl}
                     onClick={() =>
                       void syncPlaybackState(activeSession.id, {
-                        playbackSec: Math.max(0, estimatePlaybackSec(activeSession) - 15),
+                        playbackSec: Math.max(0, estimatePlaybackSec(activeSession) - 10),
                         isPlaying: activeSession.isPlaying,
                       })
                     }
                     className="rounded-md bg-white/10 p-1.5 hover:bg-white/20 disabled:opacity-40"
-                    title="رجوع 15 ثانية"
+                    title="رجوع 10 ثوانٍ"
                   >
                     <Rewind className="h-3.5 w-3.5" />
                   </button>
@@ -2201,14 +3179,29 @@ export function WatchPartyWidget({
                     disabled={busyControl}
                     onClick={() =>
                       void syncPlaybackState(activeSession.id, {
-                        playbackSec: estimatePlaybackSec(activeSession) + 15,
+                        playbackSec: estimatePlaybackSec(activeSession) + 10,
                         isPlaying: activeSession.isPlaying,
                       })
                     }
                     className="rounded-md bg-white/10 p-1.5 hover:bg-white/20 disabled:opacity-40"
-                    title="تقديم 15 ثانية"
+                    title="تقديم 10 ثوانٍ"
                   >
                     <FastForward className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyControl}
+                    onClick={() =>
+                      void syncPlaybackState(activeSession.id, {
+                        playbackSec: estimatePlaybackSec(activeSession) + 90,
+                        isPlaying: activeSession.isPlaying,
+                      })
+                    }
+                    className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/20 border border-amber-400/35 px-1.5 py-1 text-[10px] font-extrabold text-amber-200 hover:bg-amber-500/35 disabled:opacity-40"
+                    title="تخطي المقدمة (+90 ثانية)"
+                  >
+                    <SkipForward className="h-3 w-3" />
+                    <span>+90ث</span>
                   </button>
                 </>
               ) : (
@@ -2224,8 +3217,91 @@ export function WatchPartyWidget({
           </div>
         </div>
 
-        {/* Inline Live Poll Launcher (Host Quick Presets or Custom Poll) */}
-        {pollLauncherOpen && isHostCloudRelay && activeSession.embedType === 'livekit' && (
+        {/* === UNIFIED SINGLE-DRAWER ACCORDION PANELS === */}
+
+        {/* 1. Fixed Hybrid Quick Broadcast Comments Drawer */}
+        {activePanel === 'comments' &&
+          activeSession.scopeType === 'room' &&
+          onSendQuickRoomMessage && (
+            <WatchQuickCommentsDrawer
+              messages={roomMessages}
+              showFloatingBubbles={showFloatingComments}
+              onToggleFloatingBubbles={handleToggleFloatingBubbles}
+              onSendComment={onSendQuickRoomMessage}
+              onClose={() => setActivePanel(null)}
+            />
+          )}
+
+        {/* 2. Personal Visual Cinema Filters & Ghost Transparency Panel */}
+        {activePanel === 'filters' && (
+          <WatchVisualFiltersPanel
+            filters={visualFilters}
+            ghostOpacity={ghostOpacity}
+            onChangeFilters={setVisualFilters}
+            onToggleGhostOpacity={() => setGhostOpacity((v) => !v)}
+            onClose={() => setActivePanel(null)}
+          />
+        )}
+
+        {/* 3. Live Sports Match Scoreboard Editor */}
+        {activePanel === 'scoreboard' && canControlLiveKitShow && (
+          <WatchScoreboardEditorPanel
+            scoreboard={scoreboardState}
+            onUpdate={handleUpdateScoreboard}
+            onClose={() => setActivePanel(null)}
+          />
+        )}
+
+        {/* 4. Scene & Goal Bookmarks Panel */}
+        {activePanel === 'bookmarks' && (
+          <WatchBookmarksPanel
+            bookmarks={bookmarks}
+            canControl={canControlLiveKitShow}
+            onAddBookmark={handleAddBookmark}
+            onJumpBookmark={handleJumpBookmark}
+            onRemoveBookmark={isHostCloudRelay ? handleRemoveBookmark : undefined}
+            onClose={() => setActivePanel(null)}
+          />
+        )}
+
+        {/* 5. Up-Next Watch Queue & Now Playing Summary Ticker */}
+        {activePanel === 'queue' && (
+          <WatchQueueAndTickerPanel
+            info={{
+              ...nowNextInfo,
+              summary: nowNextInfo.summary || activeSession.mediaSummary || '',
+            }}
+            canControl={isHostOrAdmin}
+            onSaveSummary={handleSaveNowSummary}
+            onAddQueueItem={handleAddQueueItem}
+            onRemoveQueueItem={handleRemoveQueueItem}
+            onPlayQueueItem={handlePlayQueueItem}
+            onClose={() => setActivePanel(null)}
+          />
+        )}
+
+        {/* 6. Show Tools Panel (Intermission Curtain + Premiere Countdown) */}
+        {activePanel === 'show_tools' && canControlLiveKitShow && (
+          <WatchShowToolsPanel
+            intermission={intermissionState}
+            onTriggerIntermission={handleTriggerIntermission}
+            onStartCountdown={(sec) => void handleStartPremiereCountdown(sec)}
+            onClose={() => setActivePanel(null)}
+          />
+        )}
+
+        {/* 7. 1-Click Friend Invite Panel */}
+        {activePanel === 'invite' && activeSession.scopeType === 'room' && (
+          <WatchInviteFriendPanel
+            candidates={inviteCandidates}
+            busy={busyControl}
+            onInvite={(memberId) => void handleInviteFriend(memberId)}
+            onClose={() => setActivePanel(null)}
+          />
+        )}
+
+        {/* 8. Inline Live Poll Launcher */}
+        {activePanel === 'poll' && isHostCloudRelay && activeSession.embedType === 'livekit' && (
           <div
             data-testid="watch-poll-creator"
             className="rounded-xl border border-amber-400/35 bg-slate-950/92 p-2.5 space-y-2"
@@ -2236,7 +3312,7 @@ export function WatchPartyWidget({
               </span>
               <button
                 type="button"
-                onClick={() => setPollLauncherOpen(false)}
+                onClick={() => setActivePanel(null)}
                 className="text-slate-400 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
@@ -2300,16 +3376,16 @@ export function WatchPartyWidget({
           </div>
         )}
 
-        {/* Inline Pass Remote Member Picker */}
-        {remotePickerOpen && isHostOrAdmin && (
+        {/* 9. Inline Pass Remote Member Picker */}
+        {activePanel === 'remote' && isHostOrAdmin && (
           <div className="rounded-xl border border-indigo-400/35 bg-slate-950/90 p-2.5 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-extrabold text-indigo-300">
-                اختر شريكاً في الغرفة لإعطائه ريموت التحكم:
+                اختر شريكاً في الغرفة لإعطائه ريموت التحكم الكامل:
               </span>
               <button
                 type="button"
-                onClick={() => setRemotePickerOpen(false)}
+                onClick={() => setActivePanel(null)}
                 className="text-slate-400 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
@@ -2325,6 +3401,7 @@ export function WatchPartyWidget({
                   <button
                     key={m.id}
                     type="button"
+                    data-testid={`watch-remote-member-${m.id}`}
                     disabled={busyControl}
                     onClick={() => void handlePassRemote(activeSession.id, m.id)}
                     className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
@@ -2627,6 +3704,7 @@ export function WatchPartyWidget({
 
                       {/* Quality & Buffer Delay Bar (360p/480p/720p + 12/16/20s) */}
                       {renderRelayConfigBar()}
+                      {renderStudioMetaFields()}
 
                       {/* Title + Share Button */}
                       <div className="flex flex-col sm:flex-row gap-2.5">
@@ -2748,6 +3826,8 @@ export function WatchPartyWidget({
                           {useCloudRelayForDirectUrl && renderRelayConfigBar()}
                         </div>
                       )}
+
+                      {!launchRequest.replaceSessionId && renderStudioMetaFields()}
 
                       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
                         <input
@@ -2973,6 +4053,7 @@ export function WatchPartyWidget({
                       </div>
 
                       {renderRelayConfigBar()}
+                      {renderStudioMetaFields()}
 
                       <div className="flex flex-col sm:flex-row gap-2.5">
                         <input
@@ -3061,6 +4142,7 @@ export function WatchPartyWidget({
                       </div>
 
                       {renderRelayConfigBar()}
+                      {renderStudioMetaFields()}
 
                       <div className="flex flex-col sm:flex-row gap-2.5">
                         <input
@@ -3101,10 +4183,11 @@ export function WatchPartyWidget({
         </div>
       )}
 
-      {/* === 2. UNIFIED FLOATING / ULTRA-COMPACT MINIMIZED CORNER STRIP / FULL CINEMA PLAYER === */}
-      {/* Single mount guarantees ZERO interruption & ZERO Chrome occlusion throttling when minimizing or entering Cinema! */}
+      {/* === 2. UNIFIED FREELY-DRAGGABLE & RESIZABLE FLOATING / MINIMIZED STRIP / FULL CINEMA PLAYER === */}
+      {/* Single mount guarantees ZERO interruption & ZERO Chrome occlusion throttling when minimizing, dragging, or entering Cinema! */}
       {activeSession && (
         <div
+          ref={dragContainerRef}
           data-testid={
             cinemaMode
               ? 'watch-cinema-overlay'
@@ -3112,26 +4195,47 @@ export function WatchPartyWidget({
                 ? 'watch-party-minimized'
                 : 'watch-party-player'
           }
+          style={
+            cinemaMode
+              ? undefined
+              : {
+                  left: `${dragPos.x}px`,
+                  top: `${dragPos.y}px`,
+                  width: `${minimized ? MINIMIZED_WIDTH_PX : FLOATING_WIDTH_PX[floatingSize]}px`,
+                  maxWidth: 'calc(100vw - 12px)',
+                }
+          }
           className={
             cinemaMode
               ? 'fixed inset-0 z-[75] flex flex-col bg-slate-950 text-white'
-              : `fixed z-[65] transition-all shadow-2xl border border-amber-400/45 bg-slate-950/95 text-white overflow-hidden ${
-                  minimized
-                    ? 'bottom-[68px] left-2.5 w-[256px] rounded-xl'
-                    : 'bottom-[68px] left-3 w-[min(95vw,440px)] rounded-2xl'
+              : `fixed z-[65] shadow-2xl border border-amber-400/45 bg-slate-950/95 text-white overflow-hidden ${
+                  isDragging ? '' : 'transition-[width,opacity] duration-150'
+                } ${minimized ? 'rounded-xl' : 'rounded-2xl'} ${
+                  ghostOpacity && !minimized ? 'opacity-70 hover:opacity-100' : ''
                 }`
           }
         >
-          {/* Unified Header Bar (hidden when ultra-compact minimized strip is active, replaced by compact inline row below!) */}
+          {/* Unified Draggable Header Bar (Touch & Mouse drag handle when Floating!) */}
           {!minimized && (
             <div
+              data-testid={cinemaMode ? undefined : 'watch-drag-handle'}
+              onPointerDown={cinemaMode ? undefined : handleDragPointerDown}
+              onPointerMove={cinemaMode ? undefined : handleDragPointerMove}
+              onPointerUp={cinemaMode ? undefined : handleDragPointerUp}
+              onPointerCancel={cinemaMode ? undefined : handleDragPointerUp}
               className={
                 cinemaMode
                   ? 'shrink-0 flex items-center justify-between gap-2 border-b border-white/10 bg-[#0d1016] px-4 py-2.5'
-                  : 'flex items-center justify-between gap-2 bg-gradient-to-l from-slate-900 via-[#161922] to-slate-900 px-3 py-2 border-b border-white/10'
+                  : 'flex items-center justify-between gap-2 bg-gradient-to-l from-slate-900 via-[#161922] to-slate-900 px-3 py-2 border-b border-white/10 touch-none select-none cursor-grab active:cursor-grabbing'
               }
             >
               <div className="flex items-center gap-2 min-w-0">
+                {!cinemaMode && (
+                  <GripHorizontal
+                    className="h-4 w-4 shrink-0 text-slate-400"
+                    aria-hidden="true"
+                  />
+                )}
                 <span
                   className={`flex shrink-0 items-center justify-center rounded-lg ${
                     cinemaMode
@@ -3149,13 +4253,18 @@ export function WatchPartyWidget({
                 </span>
                 <div className="min-w-0">
                   <p
-                    className={`truncate font-extrabold text-white ${
+                    className={`flex items-center gap-1 truncate font-extrabold text-white ${
                       cinemaMode ? 'text-sm' : 'text-xs'
                     }`}
                   >
-                    {cinemaMode
-                      ? `🎬 وضع السينما — ${activeSession.mediaTitle}`
-                      : activeSession.mediaTitle}
+                    {activeSession.hasAccessCode && (
+                      <Lock className="h-3 w-3 shrink-0 text-amber-400" />
+                    )}
+                    <span className="truncate">
+                      {cinemaMode
+                        ? `🎬 وضع السينما — ${activeSession.mediaTitle}`
+                        : activeSession.mediaTitle}
+                    </span>
                   </p>
                   <p className="truncate text-[10px] text-amber-300/90">
                     {activeSession.scopeType === 'pm' ? '🎬 جلسة خاصة' : '🎬 سينما الغرفة'} •{' '}
@@ -3168,6 +4277,34 @@ export function WatchPartyWidget({
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
+                {/* Floating Width Resizer (S / M / L) */}
+                {!cinemaMode && (
+                  <div className="hidden sm:inline-flex items-center rounded-lg bg-white/10 p-0.5 text-[9px] font-black">
+                    {(['sm', 'md', 'lg'] as const).map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        data-testid={`watch-size-${sz}`}
+                        onClick={() => handleSelectFloatingSize(sz)}
+                        className={`rounded px-1.5 py-0.5 uppercase transition ${
+                          floatingSize === sz
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                        title={
+                          sz === 'sm'
+                            ? 'حجم صغير (320px)'
+                            : sz === 'md'
+                              ? 'حجم متوسط (430px)'
+                              : 'حجم كبير (540px)'
+                        }
+                      >
+                        {sz}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {cinemaMode ? (
                   <button
                     type="button"
@@ -3265,13 +4402,18 @@ export function WatchPartyWidget({
             </div>
           )}
 
-          {/* Unified Body: NEVER uses display:none! When minimized, collapses into an ultra-compact 48px corner strip with live micro-video so 30 FPS hardware video NEVER throttles while chatting! */}
+          {/* Unified Body: NEVER uses display:none! When minimized, collapses into an ultra-compact 50px FREELY-DRAGGABLE strip so 24-30 FPS hardware video NEVER throttles while chatting! */}
           <div
+            data-testid={minimized && !cinemaMode ? 'watch-minimized-drag-handle' : undefined}
+            onPointerDown={minimized && !cinemaMode ? handleDragPointerDown : undefined}
+            onPointerMove={minimized && !cinemaMode ? handleDragPointerMove : undefined}
+            onPointerUp={minimized && !cinemaMode ? handleDragPointerUp : undefined}
+            onPointerCancel={minimized && !cinemaMode ? handleDragPointerUp : undefined}
             className={
               cinemaMode
                 ? 'flex-1 min-h-0 flex flex-col lg:flex-row'
                 : minimized
-                  ? 'flex items-center gap-2 px-2 py-1.5 bg-gradient-to-l from-slate-900 via-[#161922] to-slate-900'
+                  ? 'flex items-center gap-2 px-2 py-1.5 bg-gradient-to-l from-slate-900 via-[#161922] to-slate-900 touch-none select-none cursor-grab active:cursor-grabbing'
                   : 'block'
             }
           >
@@ -3284,6 +4426,12 @@ export function WatchPartyWidget({
                     : 'block'
               }
             >
+              {minimized && !cinemaMode && (
+                <GripHorizontal
+                  className="h-4 w-4 shrink-0 text-slate-400"
+                  aria-hidden="true"
+                />
+              )}
               {renderMediaStage(cinemaMode, minimized && !cinemaMode)}
               {minimized && !cinemaMode ? (
                 <>

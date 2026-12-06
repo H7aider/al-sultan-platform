@@ -338,6 +338,8 @@ export interface WatchSessionDTO {
   embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file' | 'cloud_relay' | 'livekit';
   mediaUrl: string | null;
   mediaTitle: string;
+  mediaSummary: string | null;
+  hasAccessCode: boolean;
   relayMimeType: string | null;
   relayDelaySec: number;
   relayQuality: string;

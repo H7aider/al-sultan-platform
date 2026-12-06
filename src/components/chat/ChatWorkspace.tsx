@@ -2198,6 +2198,7 @@ export function ChatWorkspace({
         activeRoomId={activeRoomId}
         onlineMembers={onlineMembers}
         roomMessages={messages}
+        activeRoomMics={mics}
         activeWatchSessions={activeWatchSessions}
         incomingSignals={signals}
         launchRequest={watchLaunchRequest}

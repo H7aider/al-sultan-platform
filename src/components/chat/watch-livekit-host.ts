@@ -11,13 +11,21 @@ import {
   decodeWatchDataMessage,
   encodeWatchDataMessage,
   LIVEKIT_WATCH_TOPIC,
+  parseMemberIdFromLiveKitIdentity,
+  type WatchBookmark,
+  type WatchCountdownState,
   type WatchDataMessage,
+  type WatchIntermissionState,
   type WatchLivePoll,
+  type WatchNowNextInfo,
+  type WatchQueueItem,
+  type WatchRemoteControlAction,
   type WatchRemoteRequestEvent,
+  type WatchScoreboardState,
+  type WatchViewerPresence,
 } from './watch-livekit-protocol';
 import type { CloudRelayStats, HostBroadcastController } from './watch-relay-host';
 import {
-  captureBroadcastAudioTracks,
   drawRelayCanvasFrame,
   findActiveSubtitleText,
   mountGpuSafeDecoderVideo,
@@ -42,10 +50,20 @@ export interface StartLiveKitBroadcastOptions {
   displayStream?: MediaStream | null;
   localMuted?: boolean;
   localVolume?: number;
+  initialNowNext?: WatchNowNextInfo;
   onStats?: (stats: CloudRelayStats) => void;
   onSubtitleChange?: (text: string | null) => void;
   onPollUpdate?: (poll: WatchLivePoll | null, votes: Record<string, number>) => void;
   onRemoteRequest?: (req: WatchRemoteRequestEvent) => void;
+  onRemoteCommandApplied?: (senderNick: string, action: WatchRemoteControlAction) => void;
+  onIntermissionChange?: (state: WatchIntermissionState) => void;
+  onCountdownChange?: (state: WatchCountdownState) => void;
+  onScoreboardChange?: (state: WatchScoreboardState) => void;
+  onBookmarksChange?: (items: WatchBookmark[]) => void;
+  onNowNextChange?: (info: WatchNowNextInfo) => void;
+  onCommentaryStateChange?: (active: boolean, speaking: boolean) => void;
+  onViewersChange?: (viewers: WatchViewerPresence[]) => void;
+  onViewerJoined?: (nick: string) => void;
   onError?: (msg: string) => void;
 }
 
@@ -60,18 +78,14 @@ function isFullFrameCrop(crop: NormalizedCropRect): boolean {
 }
 
 /**
- * Host-side Zero-Stutter Hardware Direct LiveKit Cloud SFU Broadcaster.
+ * Host-side Zero-Stutter Direct GPU LiveKit Cloud SFU Broadcaster Pro.
  *
- * Key smoothness breakthroughs:
- * 1. Direct GPU hardware capture via `video.captureStream()` for Cinemana & Local Device Movies
- *    (ZERO `<canvas>` re-draw CPU/GPU copy! Native 24–30 FPS cinema cadence!).
- * 2. The REAL `<video>` element mounts VISIBLY inside the Host's player monitor (and stays visible
- *    as a tiny micro-preview when minimized) so Chrome NEVER occlusion-throttles frames to 1-2 FPS!
- * 3. `simulcast: false` + `degradationPreference: 'maintain-framerate'` + `contentHint: 'motion'`
- *    + shared `stream: 'watch-cinema'` for perfect lip-sync and 65% less encoder overhead!
- * 4. Crisp RTL Arabic subtitles & interactive Live Watch Polls + Remote Requests travel over
- *    LiveKit DataChannel (`alsultan-watch-v1`) so Viewers render razor-sharp vector subtitles
- *    and can toggle/resize them independently!
+ * Capabilities:
+ * - Zero-canvas hardware capture (`video.captureStream()`) at locked native cinema FPS (`simulcast: false`, `maintain-framerate`).
+ * - Real-time Web Audio Commentary Mic with smooth automatic movie ducking (`100% -> 26% -> 100%`).
+ * - Instant Co-Host Remote Command execution (`< 50ms`) over LiveKit DataChannel.
+ * - Full live show state synchronization (RTL Arabic Subtitles, Polls, Intermission Curtain,
+ *   Premiere Countdown, Match Scoreboard, Scene Bookmarks, Now & Next Queue, Live Viewers Roster & Join Toasts).
  */
 export class LiveKitWatchPublisher implements HostBroadcastController {
   private readonly slug: string;
@@ -85,10 +99,21 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
   private crop: NormalizedCropRect;
   private subtitles: SubtitleCue[];
   private subtitlesEnabled: boolean;
+  private coHostMemberId: number | null = null;
+
   private onStats?: (stats: CloudRelayStats) => void;
   private onSubtitleChange?: (text: string | null) => void;
   private onPollUpdate?: (poll: WatchLivePoll | null, votes: Record<string, number>) => void;
   private onRemoteRequest?: (req: WatchRemoteRequestEvent) => void;
+  private onRemoteCommandApplied?: (senderNick: string, action: WatchRemoteControlAction) => void;
+  private onIntermissionChange?: (state: WatchIntermissionState) => void;
+  private onCountdownChange?: (state: WatchCountdownState) => void;
+  private onScoreboardChange?: (state: WatchScoreboardState) => void;
+  private onBookmarksChange?: (items: WatchBookmark[]) => void;
+  private onNowNextChange?: (info: WatchNowNextInfo) => void;
+  private onCommentaryStateChange?: (active: boolean, speaking: boolean) => void;
+  private onViewersChange?: (viewers: WatchViewerPresence[]) => void;
+  private onViewerJoined?: (nick: string) => void;
   private onError?: (msg: string) => void;
 
   private room: Room | null = null;
@@ -96,8 +121,21 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
   private ctx: CanvasRenderingContext2D | null = null;
   private sourceVideo: HTMLVideoElement | null = null;
   private displayStream: MediaStream | null = null;
+
+  // Web Audio broadcast mixing graph (enables seamless Commentary Mic + Auto-Ducking!)
   private audioCtx: AudioContext | null = null;
+  private broadcastDest: MediaStreamAudioDestinationNode | null = null;
+  private movieBroadcastGain: GainNode | null = null;
   private localGainNode: GainNode | null = null;
+  private commentaryStream: MediaStream | null = null;
+  private commentarySourceNode: MediaStreamAudioSourceNode | null = null;
+  private commentaryGainNode: GainNode | null = null;
+  private commentaryAnalyser: AnalyserNode | null = null;
+  private commentaryVadTimer: number | null = null;
+  private commentaryActive = false;
+  private commentarySpeaking = false;
+  private lastCommentaryVoiceAt = 0;
+
   private localMuted = false;
   private localVolume = 1.0;
   private combinedStream: MediaStream | null = null;
@@ -108,9 +146,32 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
   private subTimer: number | null = null;
   private statsTimer: number | null = null;
   private lastSentSubText: string | null = '__INIT__';
+
+  // Live Show States (auto-replayed to late joiners!)
   private activePoll: WatchLivePoll | null = null;
   private pollVotes: Record<string, number> = {};
   private pollExpireTimer: number | null = null;
+  private intermissionState: WatchIntermissionState = {
+    active: false,
+    message: 'استراحة مؤقتة — نعود بعد قليل',
+    resumeAtMs: null,
+  };
+  private countdownState: WatchCountdownState = {
+    active: false,
+    title: '',
+    endsAtMs: 0,
+  };
+  private countdownTimer: number | null = null;
+  private scoreboardState: WatchScoreboardState = {
+    active: false,
+    homeName: 'الفريق الأول',
+    awayName: 'الفريق الثاني',
+    homeScore: 0,
+    awayScore: 0,
+    periodLabel: 'الشوط الأول',
+  };
+  private bookmarks: WatchBookmark[] = [];
+  private nowNextInfo: WatchNowNextInfo;
   private stopped = false;
 
   constructor(opts: StartLiveKitBroadcastOptions) {
@@ -127,19 +188,33 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     this.displayStream = opts.displayStream ?? null;
     this.localMuted = Boolean(opts.localMuted);
     this.localVolume = Math.max(0, Math.min(1, opts.localVolume ?? 1));
+    this.nowNextInfo = opts.initialNowNext ?? { nowTitle: '', summary: '', queue: [] };
     this.onStats = opts.onStats;
     this.onSubtitleChange = opts.onSubtitleChange;
     this.onPollUpdate = opts.onPollUpdate;
     this.onRemoteRequest = opts.onRemoteRequest;
+    this.onRemoteCommandApplied = opts.onRemoteCommandApplied;
+    this.onIntermissionChange = opts.onIntermissionChange;
+    this.onCountdownChange = opts.onCountdownChange;
+    this.onScoreboardChange = opts.onScoreboardChange;
+    this.onBookmarksChange = opts.onBookmarksChange;
+    this.onNowNextChange = opts.onNowNextChange;
+    this.onCommentaryStateChange = opts.onCommentaryStateChange;
+    this.onViewersChange = opts.onViewersChange;
+    this.onViewerJoined = opts.onViewerJoined;
     this.onError = opts.onError;
   }
 
-  /**
-   * Returns the live hardware-decoding `<video>` element (for Cinemana / Local File)
-   * so WatchPartyWidget mounts it VISIBLY inside the Host monitor slot (zero occlusion!).
-   */
   getDirectVideoElement(): HTMLVideoElement | null {
     return this.displayStream ? null : this.sourceVideo;
+  }
+
+  getCurrentTimeSec(): number {
+    return this.sourceVideo?.currentTime || 0;
+  }
+
+  setCoHostMemberId(memberId: number | null) {
+    this.coHostMemberId = memberId;
   }
 
   setCrop(next: NormalizedCropRect) {
@@ -179,19 +254,158 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     return false;
   }
 
+  setPlaying(shouldPlay: boolean) {
+    const v = this.sourceVideo;
+    if (!v || this.displayStream) return;
+    if (shouldPlay && v.paused) {
+      v.play().catch(() => {});
+    } else if (!shouldPlay && !v.paused) {
+      v.pause();
+    }
+    this.emitStats();
+  }
+
   seekBy(deltaSec: number) {
     const v = this.sourceVideo;
     if (!v || this.displayStream) return;
     const target = Math.max(0, (v.currentTime || 0) + deltaSec);
+    this.seekTo(target);
+  }
+
+  seekTo(targetSec: number) {
+    const v = this.sourceVideo;
+    if (!v || this.displayStream) return;
+    const clamped = Math.max(0, targetSec);
     if (Number.isFinite(v.duration) && v.duration > 0) {
-      v.currentTime = Math.min(v.duration - 1, target);
+      v.currentTime = Math.min(Math.max(0, v.duration - 1), clamped);
     } else {
-      v.currentTime = target;
+      v.currentTime = clamped;
     }
     this.syncSubtitleTick(true);
     this.emitStats();
   }
 
+  // === Host Commentary Mic with Smooth Real-Time Auto-Ducking ===
+  async toggleCommentaryMic(enable: boolean): Promise<boolean> {
+    if (enable === this.commentaryActive) return this.commentaryActive;
+
+    if (!enable) {
+      this.stopCommentaryMic();
+      return false;
+    }
+
+    if (!this.audioCtx || !this.broadcastDest) {
+      throw new Error('محرك الصوت غير جاهز لتفعيل مايك التعليق');
+    }
+
+    if (this.audioCtx.state === 'suspended') {
+      await this.audioCtx.resume().catch(() => {});
+    }
+
+    const micStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    });
+
+    const micSource = this.audioCtx.createMediaStreamSource(micStream);
+    const micGain = this.audioCtx.createGain();
+    micGain.gain.value = 1.25;
+    const analyser = this.audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+
+    micSource.connect(analyser);
+    micSource.connect(micGain);
+    micGain.connect(this.broadcastDest);
+
+    this.commentaryStream = micStream;
+    this.commentarySourceNode = micSource;
+    this.commentaryGainNode = micGain;
+    this.commentaryAnalyser = analyser;
+    this.commentaryActive = true;
+    this.commentarySpeaking = false;
+    this.lastCommentaryVoiceAt = 0;
+
+    const dataBuf = new Float32Array(analyser.fftSize);
+    this.commentaryVadTimer = window.setInterval(() => {
+      if (this.stopped || !this.commentaryAnalyser || !this.audioCtx) return;
+      this.commentaryAnalyser.getFloatTimeDomainData(dataBuf);
+      let sum = 0;
+      for (let i = 0; i < dataBuf.length; i += 1) {
+        sum += dataBuf[i] * dataBuf[i];
+      }
+      const rms = Math.sqrt(sum / dataBuf.length);
+      const nowMs = Date.now();
+      const t = this.audioCtx.currentTime;
+
+      if (rms > 0.022) {
+        this.lastCommentaryVoiceAt = nowMs;
+        if (!this.commentarySpeaking) {
+          this.commentarySpeaking = true;
+          this.movieBroadcastGain?.gain.setTargetAtTime(0.26, t, 0.07);
+          this.onCommentaryStateChange?.(true, true);
+          void this.sendData({ type: 'commentary_state', active: true, speaking: true });
+        }
+      } else if (this.commentarySpeaking && nowMs - this.lastCommentaryVoiceAt > 580) {
+        this.commentarySpeaking = false;
+        this.movieBroadcastGain?.gain.setTargetAtTime(1.0, t, 0.22);
+        this.onCommentaryStateChange?.(true, false);
+        void this.sendData({ type: 'commentary_state', active: true, speaking: false });
+      }
+    }, 65);
+
+    this.onCommentaryStateChange?.(true, false);
+    void this.sendData({ type: 'commentary_state', active: true, speaking: false });
+    return true;
+  }
+
+  private stopCommentaryMic() {
+    if (this.commentaryVadTimer !== null) {
+      window.clearInterval(this.commentaryVadTimer);
+      this.commentaryVadTimer = null;
+    }
+    try {
+      this.commentarySourceNode?.disconnect();
+      this.commentaryGainNode?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.commentarySourceNode = null;
+    this.commentaryGainNode = null;
+    this.commentaryAnalyser = null;
+
+    if (this.commentaryStream) {
+      for (const t of this.commentaryStream.getTracks()) {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      }
+      this.commentaryStream = null;
+    }
+
+    if (this.audioCtx && this.movieBroadcastGain) {
+      try {
+        this.movieBroadcastGain.gain.setTargetAtTime(1.0, this.audioCtx.currentTime, 0.12);
+      } catch {
+        this.movieBroadcastGain.gain.value = 1.0;
+      }
+    }
+
+    const wasActive = this.commentaryActive;
+    this.commentaryActive = false;
+    this.commentarySpeaking = false;
+    if (wasActive) {
+      this.onCommentaryStateChange?.(false, false);
+      void this.sendData({ type: 'commentary_state', active: false, speaking: false });
+    }
+  }
+
+  // === Live Show Controls (Polls, Intermission, Countdown, Scoreboard, Bookmarks, Queue) ===
   async launchQuickPoll(
     question: string,
     options: string[],
@@ -250,6 +464,93 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     await this.sendData({ type: 'poll_close', pollId: closedId });
   }
 
+  async setIntermission(state: WatchIntermissionState): Promise<void> {
+    this.intermissionState = state;
+    if (state.active) {
+      this.setPlaying(false);
+    } else {
+      this.setPlaying(true);
+    }
+    this.onIntermissionChange?.(state);
+    await this.sendData({ type: 'intermission', state });
+  }
+
+  async startPremiereCountdown(seconds: number, title: string): Promise<void> {
+    const safeSec = Math.max(5, Math.min(300, Math.trunc(seconds)));
+    const endsAtMs = Date.now() + safeSec * 1000;
+    const state: WatchCountdownState = { active: true, title, endsAtMs };
+    this.countdownState = state;
+    this.setPlaying(false);
+    if (this.countdownTimer !== null) {
+      window.clearTimeout(this.countdownTimer);
+    }
+    this.countdownTimer = window.setTimeout(() => {
+      void this.finishPremiereCountdown();
+    }, safeSec * 1000);
+
+    this.onCountdownChange?.(state);
+    await this.sendData({ type: 'countdown', state });
+  }
+
+  async finishPremiereCountdown(): Promise<void> {
+    if (this.countdownTimer !== null) {
+      window.clearTimeout(this.countdownTimer);
+      this.countdownTimer = null;
+    }
+    const off: WatchCountdownState = { active: false, title: '', endsAtMs: 0 };
+    this.countdownState = off;
+    this.setPlaying(true);
+    this.onCountdownChange?.(off);
+    await this.sendData({ type: 'countdown', state: off });
+  }
+
+  async setScoreboard(state: WatchScoreboardState): Promise<void> {
+    this.scoreboardState = state;
+    this.onScoreboardChange?.(state);
+    await this.sendData({ type: 'scoreboard', state });
+  }
+
+  async addBookmark(label: string, createdBy: string): Promise<void> {
+    const sec = Math.max(0, Math.floor(this.getCurrentTimeSec()));
+    const item: WatchBookmark = {
+      id: `bm-${Date.now()}`,
+      timeSec: sec,
+      label: label.trim().slice(0, 60) || `لحظة مميزة`,
+      createdBy,
+    };
+    this.bookmarks = [...this.bookmarks, item].slice(-20);
+    this.onBookmarksChange?.(this.bookmarks);
+    await this.sendData({ type: 'bookmarks', items: this.bookmarks });
+  }
+
+  async removeBookmark(id: string): Promise<void> {
+    this.bookmarks = this.bookmarks.filter((b) => b.id !== id);
+    this.onBookmarksChange?.(this.bookmarks);
+    await this.sendData({ type: 'bookmarks', items: this.bookmarks });
+  }
+
+  async setNowNext(info: WatchNowNextInfo): Promise<void> {
+    this.nowNextInfo = info;
+    this.onNowNextChange?.(info);
+    await this.sendData({ type: 'now_next', info });
+  }
+
+  async addQueueItem(item: WatchQueueItem): Promise<void> {
+    const nextInfo: WatchNowNextInfo = {
+      ...this.nowNextInfo,
+      queue: [...this.nowNextInfo.queue, item].slice(0, 12),
+    };
+    await this.setNowNext(nextInfo);
+  }
+
+  async removeQueueItem(id: string): Promise<void> {
+    const nextInfo: WatchNowNextInfo = {
+      ...this.nowNextInfo,
+      queue: this.nowNextInfo.queue.filter((q) => q.id !== id),
+    };
+    await this.setNowNext(nextInfo);
+  }
+
   private async sendData(msg: WatchDataMessage) {
     const room = this.room;
     if (!room || room.state !== ConnectionState.Connected) return;
@@ -261,6 +562,100 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     } catch {
       // ignore transient publish errors
     }
+  }
+
+  private emitViewersRoster() {
+    const room = this.room;
+    if (!room) return;
+    const list: WatchViewerPresence[] = [
+      {
+        identity: room.localParticipant.identity,
+        memberId: parseMemberIdFromLiveKitIdentity(room.localParticipant.identity),
+        nick: room.localParticipant.name || 'المضيف',
+        isHost: true,
+      },
+    ];
+    room.remoteParticipants.forEach((p) => {
+      list.push({
+        identity: p.identity,
+        memberId: parseMemberIdFromLiveKitIdentity(p.identity),
+        nick: p.name || 'مشاهد',
+        isHost: false,
+      });
+    });
+    this.onViewersChange?.(list);
+  }
+
+  private replayActiveShowStatesToJoiners() {
+    this.syncSubtitleTick(true);
+    if (this.activePoll) {
+      void this.sendData({
+        type: 'poll_start',
+        poll: this.activePoll,
+        votes: { ...this.pollVotes },
+      });
+    }
+    if (this.intermissionState.active) {
+      void this.sendData({ type: 'intermission', state: this.intermissionState });
+    }
+    if (this.countdownState.active) {
+      void this.sendData({ type: 'countdown', state: this.countdownState });
+    }
+    if (this.scoreboardState.active) {
+      void this.sendData({ type: 'scoreboard', state: this.scoreboardState });
+    }
+    if (this.bookmarks.length > 0) {
+      void this.sendData({ type: 'bookmarks', items: this.bookmarks });
+    }
+    if (this.nowNextInfo.summary || this.nowNextInfo.queue.length > 0) {
+      void this.sendData({ type: 'now_next', info: this.nowNextInfo });
+    }
+    if (this.commentaryActive) {
+      void this.sendData({
+        type: 'commentary_state',
+        active: true,
+        speaking: this.commentarySpeaking,
+      });
+    }
+  }
+
+  private handleIncomingRemoteCommand(
+    senderMemberId: number,
+    senderNick: string,
+    action: WatchRemoteControlAction
+  ) {
+    if (!this.coHostMemberId || senderMemberId !== this.coHostMemberId) return;
+
+    switch (action.cmd) {
+      case 'toggle_play':
+        this.togglePlayPause();
+        break;
+      case 'play':
+        this.setPlaying(true);
+        break;
+      case 'pause':
+        this.setPlaying(false);
+        break;
+      case 'seek_by':
+        this.seekBy(action.deltaSec);
+        break;
+      case 'seek_to':
+        this.seekTo(action.timeSec);
+        break;
+      case 'intermission':
+        void this.setIntermission(action.state);
+        break;
+      case 'scoreboard':
+        void this.setScoreboard(action.state);
+        break;
+      case 'add_bookmark':
+        void this.addBookmark(action.label, senderNick);
+        break;
+      case 'jump_bookmark':
+        this.seekTo(action.timeSec);
+        break;
+    }
+    this.onRemoteCommandApplied?.(senderNick, action);
   }
 
   private syncSubtitleTick(force = false) {
@@ -279,6 +674,56 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
       text: nextText,
       hasSubtitles: hasSubtitles && this.subtitlesEnabled,
     });
+  }
+
+  private async setupBroadcastAudioMixer(opts: {
+    sourceVideo?: HTMLVideoElement | null;
+    displayStream?: MediaStream | null;
+  }): Promise<MediaStreamTrack[]> {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+
+    if (!AudioCtx) {
+      return opts.displayStream ? [...opts.displayStream.getAudioTracks()] : [];
+    }
+
+    try {
+      const audioCtx = new AudioCtx();
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume().catch(() => {});
+      }
+      const broadcastDest = audioCtx.createMediaStreamDestination();
+      const movieBroadcastGain = audioCtx.createGain();
+      movieBroadcastGain.gain.value = 1.0;
+
+      if (opts.displayStream) {
+        const tabAudioTracks = opts.displayStream.getAudioTracks();
+        if (tabAudioTracks.length > 0) {
+          const tabAudioStream = new MediaStream(tabAudioTracks);
+          const tabSource = audioCtx.createMediaStreamSource(tabAudioStream);
+          tabSource.connect(movieBroadcastGain);
+          movieBroadcastGain.connect(broadcastDest);
+        }
+      } else if (opts.sourceVideo) {
+        const srcNode = audioCtx.createMediaElementSource(opts.sourceVideo);
+        const localGain = audioCtx.createGain();
+        localGain.gain.value = this.localMuted ? 0 : this.localVolume;
+        srcNode.connect(movieBroadcastGain);
+        movieBroadcastGain.connect(broadcastDest);
+        srcNode.connect(localGain);
+        localGain.connect(audioCtx.destination);
+        this.localGainNode = localGain;
+      }
+
+      this.audioCtx = audioCtx;
+      this.broadcastDest = broadcastDest;
+      this.movieBroadcastGain = movieBroadcastGain;
+      return [...broadcastDest.stream.getAudioTracks()];
+    } catch {
+      return opts.displayStream ? [...opts.displayStream.getAudioTracks()] : [];
+    }
   }
 
   async start(localMuted = false): Promise<MediaStream> {
@@ -308,10 +753,9 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     let audioTracks: MediaStreamTrack[] = [];
 
     if (this.displayStream) {
-      // Tab Capture path:
-      // - If full-frame (no crop), publish the native displayStream video track directly (ZERO Canvas!)
-      // - If cropped, frame-sync with requestVideoFrameCallback for silky-smooth cropped motion!
-      audioTracks = [...this.displayStream.getAudioTracks()];
+      audioTracks = await this.setupBroadcastAudioMixer({
+        displayStream: this.displayStream,
+      });
       if (isFullFrameCrop(this.crop)) {
         const directTrack = this.displayStream.getVideoTracks()[0] ?? null;
         if (!directTrack) {
@@ -327,9 +771,6 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
         videoTrack = this.setupFrameSyncedCanvasCapture(hiddenVid, preset.width, preset.height);
       }
     } else if (this.videoUrl) {
-      // Cinemana / Direct Video / Local File path:
-      // Create the real <video> element (WatchPartyWidget mounts it VISIBLY inside the Host monitor!).
-      // Start temporarily mounted in body until WatchPartyWidget attaches it into the monitor slot.
       const movieVid = document.createElement('video');
       movieVid.playsInline = true;
       movieVid.autoplay = true;
@@ -340,7 +781,6 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
         movieVid.crossOrigin = this.crossOrigin;
       }
       movieVid.className = 'h-full w-full object-contain bg-black';
-      // Temporary off-corner visible mount until Host Monitor claims it (<50ms)
       Object.assign(movieVid.style, {
         position: 'fixed',
         left: '0px',
@@ -386,7 +826,6 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
       }
       this.sourceVideo = movieVid;
 
-      // DIRECT HARDWARE GPU CAPTURE (ZERO Canvas! Native 24-30 FPS smooth cinema video!)
       const capEl = movieVid as HTMLVideoElement & {
         captureStream?: (fps?: number) => MediaStream;
         mozCaptureStream?: (fps?: number) => MediaStream;
@@ -406,7 +845,7 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
             videoTrack = vTrack;
           }
         } catch {
-          // Fallback to frame-synced canvas below if browser blocks captureStream
+          // Fallback to frame-synced canvas
         }
       }
 
@@ -414,18 +853,7 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
         videoTrack = this.setupFrameSyncedCanvasCapture(movieVid, preset.width, preset.height);
       }
 
-      // Split audio via AudioContext so Host can mute/adjust local volume independently of Viewers!
-      const audioRes = await captureBroadcastAudioTracks({
-        sourceVideo: movieVid,
-        displayStream: null,
-        localMuted: this.localMuted,
-      });
-      this.audioCtx = audioRes.audioCtx;
-      this.localGainNode = audioRes.localGainNode;
-      if (this.localGainNode) {
-        this.localGainNode.gain.value = this.localMuted ? 0 : this.localVolume;
-      }
-      audioTracks = audioRes.audioTracks;
+      audioTracks = await this.setupBroadcastAudioMixer({ sourceVideo: movieVid });
     }
 
     if (!videoTrack) {
@@ -455,19 +883,16 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     });
     this.room = room;
 
-    room.on(RoomEvent.ParticipantConnected, () => {
+    room.on(RoomEvent.ParticipantConnected, (participant) => {
       this.emitStats();
-      // Immediately send current subtitle state & active poll to late joiners!
-      this.syncSubtitleTick(true);
-      if (this.activePoll) {
-        void this.sendData({
-          type: 'poll_start',
-          poll: this.activePoll,
-          votes: { ...this.pollVotes },
-        });
-      }
+      this.emitViewersRoster();
+      this.onViewerJoined?.(participant.name || 'عضو');
+      this.replayActiveShowStatesToJoiners();
     });
-    room.on(RoomEvent.ParticipantDisconnected, () => this.emitStats());
+    room.on(RoomEvent.ParticipantDisconnected, () => {
+      this.emitStats();
+      this.emitViewersRoster();
+    });
     room.on(RoomEvent.DataReceived, (payload, _participant, _kind, topic) => {
       if (topic && topic !== LIVEKIT_WATCH_TOPIC) return;
       const msg = decodeWatchDataMessage(payload);
@@ -481,6 +906,8 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
           nick: msg.nick,
           requestedAtMs: Date.now(),
         });
+      } else if (msg.type === 'remote_cmd') {
+        this.handleIncomingRemoteCommand(msg.senderMemberId, msg.senderNick, msg.action);
       }
     });
     room.on(RoomEvent.ConnectionStateChanged, (state) => {
@@ -497,9 +924,10 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
       return previewStream;
     }
 
+    this.emitViewersRoster();
+
     const targetBitrate = LIVEKIT_TARGET_BITRATE[this.quality] ?? 1_350_000;
 
-    // Publish SINGLE smooth H.264 stream (`simulcast: false`, `maintain-framerate`, same `stream` for lip-sync!)
     await room.localParticipant.publishTrack(videoTrack, {
       name: 'watch-video',
       source: Track.Source.Camera,
@@ -527,7 +955,6 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
       });
     }
 
-    // Start crisp DataChannel subtitle sync loop (100ms lightweight check, sends ONLY on text change!)
     if (!this.displayStream && this.subtitles.length > 0) {
       this.syncSubtitleTick(true);
       this.subTimer = window.setInterval(() => {
@@ -543,10 +970,6 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     return previewStream;
   }
 
-  /**
-   * Frame-synchronized canvas fallback (used ONLY when cropping Tab Capture OR on Safari Host).
-   * Uses `requestVideoFrameCallback` so every real decoded frame triggers exactly 1 draw!
-   */
   private setupFrameSyncedCanvasCapture(
     video: HTMLVideoElement,
     width: number,
@@ -570,7 +993,6 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
 
     const rvfcVideo = video as HTMLVideoElement & {
       requestVideoFrameCallback?: (cb: () => void) => number;
-      cancelVideoFrameCallback?: (handle: number) => void;
     };
 
     if (typeof rvfcVideo.requestVideoFrameCallback === 'function') {
@@ -620,10 +1042,15 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
   stop() {
     if (this.stopped) return;
     this.stopped = true;
+    this.stopCommentaryMic();
 
     if (this.pollExpireTimer !== null) {
       window.clearTimeout(this.pollExpireTimer);
       this.pollExpireTimer = null;
+    }
+    if (this.countdownTimer !== null) {
+      window.clearTimeout(this.countdownTimer);
+      this.countdownTimer = null;
     }
     if (this.subTimer !== null) {
       window.clearInterval(this.subTimer);
@@ -714,6 +1141,8 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     if (this.audioCtx) {
       this.audioCtx.close().catch(() => {});
       this.audioCtx = null;
+      this.broadcastDest = null;
+      this.movieBroadcastGain = null;
       this.localGainNode = null;
     }
 

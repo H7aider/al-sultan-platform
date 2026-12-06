@@ -694,6 +694,8 @@ const ALTER_DDLS: string[] = [
   'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `relay_delay_sec` INT NOT NULL DEFAULT 20',
   "ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `relay_quality` VARCHAR(16) NOT NULL DEFAULT '480p'",
   'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `relay_latest_seq` INT NOT NULL DEFAULT -1',
+  'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `media_summary` VARCHAR(240) NULL',
+  'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `access_code` VARCHAR(32) NULL',
 ];
 
 async function migrate(): Promise<void> {

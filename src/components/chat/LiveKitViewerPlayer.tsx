@@ -8,56 +8,93 @@ import {
   Track,
   type RemoteTrack,
 } from 'livekit-client';
-import { Loader2, RefreshCw, Users, Volume2, Zap } from 'lucide-react';
+import { Loader2, Mic, RefreshCw, Users, Volume2, Zap } from 'lucide-react';
 import { buildTenantFetchHeaders } from './fingerprint';
 import {
+  buildCssVideoFilter,
   decodeWatchDataMessage,
   encodeWatchDataMessage,
   LIVEKIT_WATCH_TOPIC,
+  parseMemberIdFromLiveKitIdentity,
+  type WatchBookmark,
+  type WatchCountdownState,
+  type WatchIntermissionState,
   type WatchLivePoll,
+  type WatchNowNextInfo,
+  type WatchRemoteControlAction,
+  type WatchScoreboardState,
+  type WatchViewerPresence,
+  type WatchVisualFilters,
 } from './watch-livekit-protocol';
 import type { WatchSessionDTO } from './types';
 
 export interface LiveKitViewerActions {
   voteInPoll: (optionIndex: number) => Promise<void>;
   requestRemote: () => Promise<void>;
+  sendRemoteCommand: (action: WatchRemoteControlAction) => Promise<void>;
   togglePictureInPicture: () => Promise<void>;
   reconnect: () => void;
 }
 
 /**
- * Pure Video + Audio LiveKit Cloud SFU Viewer Player.
+ * Pure Video + Audio LiveKit Cloud SFU Viewer Player Pro.
  *
- * - Receives Host's direct hardware H.264 stream (`maintain-framerate`) with ZERO adaptiveStream pausing!
- * - Renders razor-sharp vector RTL Arabic subtitles received over LiveKit DataChannel with
- *   independent per-viewer toggle & font size (`sm` / `md` / `lg`)!
- * - Supports real-time Live Watch Polls, Viewer Volume Slider (0..100%), Request Remote, and PiP!
+ * - Receives Host's direct GPU H.264 stream with ZERO occlusion / adaptiveStream stalls.
+ * - Personal CSS Visual Filters (brightness, contrast, night/vivid cinema presets).
+ * - Smart Mic-vs-Movie Auto-Ducking (`duckedByRoomMic` smoothly scales volume to 35%).
+ * - Live DataChannel sync for RTL Arabic subtitles, Live Polls, Intermission Curtain,
+ *   Premiere Countdown, Match Scoreboard, Bookmarks, Now & Next Queue, Host Commentary Badge,
+ *   Live Viewers Roster, Live Join Toasts, and Full Co-Host Remote Commands!
  */
 export function LiveKitViewerPlayer({
   slug,
   session,
   muted,
   volume,
+  duckedByRoomMic,
+  visualFilters,
+  isMiniStrip,
   viewerMemberId,
   viewerNick,
   subtitleEnabled,
   subtitleSize,
   onUnmuteRequest,
+  onToggleViewersRoster,
   onSubtitlesAvailableChange,
   onPollUpdate,
+  onIntermissionChange,
+  onCountdownChange,
+  onScoreboardChange,
+  onBookmarksChange,
+  onNowNextChange,
+  onCommentaryStateChange,
+  onViewersChange,
+  onViewerJoined,
   onRegisterActions,
 }: {
   slug: string;
   session: WatchSessionDTO;
   muted: boolean;
   volume: number;
+  duckedByRoomMic: boolean;
+  visualFilters: WatchVisualFilters;
+  isMiniStrip?: boolean;
   viewerMemberId: number;
   viewerNick: string;
   subtitleEnabled: boolean;
   subtitleSize: 'sm' | 'md' | 'lg';
   onUnmuteRequest?: () => void;
+  onToggleViewersRoster?: () => void;
   onSubtitlesAvailableChange?: (available: boolean) => void;
   onPollUpdate?: (poll: WatchLivePoll | null, votes: Record<string, number>) => void;
+  onIntermissionChange?: (state: WatchIntermissionState) => void;
+  onCountdownChange?: (state: WatchCountdownState) => void;
+  onScoreboardChange?: (state: WatchScoreboardState) => void;
+  onBookmarksChange?: (items: WatchBookmark[]) => void;
+  onNowNextChange?: (info: WatchNowNextInfo) => void;
+  onCommentaryStateChange?: (active: boolean, speaking: boolean) => void;
+  onViewersChange?: (viewers: WatchViewerPresence[]) => void;
+  onViewerJoined?: (nick: string) => void;
   onRegisterActions?: (actions: LiveKitViewerActions | null) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -76,15 +113,21 @@ export function LiveKitViewerPlayer({
   const [viewerCount, setViewerCount] = useState<number>(1);
   const [autoplayNeedsTap, setAutoplayNeedsTap] = useState(false);
   const [subtitleText, setSubtitleText] = useState<string | null>(null);
+  const [hostCommentarySpeaking, setHostCommentarySpeaking] = useState(false);
   const [reconnectTick, setReconnectTick] = useState(0);
 
-  // Sync mute & personal volume slider cleanly to audio element
+  const effectiveVolume = Math.max(
+    0,
+    Math.min(1, volume * (duckedByRoomMic ? 0.35 : 1.0))
+  );
+
+  // Sync mute, personal volume slider, AND Smart Mic-vs-Movie Auto-Ducking smoothly!
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.muted = muted;
-      audioRef.current.volume = Math.max(0, Math.min(1, volume));
+      audioRef.current.volume = effectiveVolume;
     }
-  }, [muted, volume]);
+  }, [muted, effectiveVolume]);
 
   const detachTracks = useCallback(() => {
     if (attachedVideoTrackRef.current && videoRef.current) {
@@ -119,7 +162,7 @@ export function LiveKitViewerPlayer({
         }
         track.attach(el);
         attachedVideoTrackRef.current = track;
-        el.muted = true; // Dedicated <audio> plays synchronized stereo sound with independent volume
+        el.muted = true;
         el.play().catch(() => {});
         setPhase('playing');
       } else if (track.kind === Track.Kind.Audio) {
@@ -135,7 +178,7 @@ export function LiveKitViewerPlayer({
         track.attach(el);
         attachedAudioTrackRef.current = track;
         el.muted = muted;
-        el.volume = Math.max(0, Math.min(1, volume));
+        el.volume = effectiveVolume;
         el.play()
           .then(() => {
             setAutoplayNeedsTap(false);
@@ -145,10 +188,10 @@ export function LiveKitViewerPlayer({
           });
       }
     },
-    [muted, volume]
+    [effectiveVolume, muted]
   );
 
-  // Register interactive Viewer actions for parent toolbar
+  // Register interactive Viewer & Co-Host actions for parent controls
   useEffect(() => {
     if (!onRegisterActions) return;
     const voterId = `m-${viewerMemberId}`;
@@ -190,6 +233,23 @@ export function LiveKitViewerPlayer({
           // ignore
         }
       },
+      sendRemoteCommand: async (action: WatchRemoteControlAction) => {
+        const room = roomRef.current;
+        if (!room || room.state !== ConnectionState.Connected) return;
+        try {
+          await room.localParticipant.publishData(
+            encodeWatchDataMessage({
+              type: 'remote_cmd',
+              senderMemberId: viewerMemberId,
+              senderNick: viewerNick,
+              action,
+            }),
+            { reliable: true, topic: LIVEKIT_WATCH_TOPIC }
+          );
+        } catch {
+          // ignore
+        }
+      },
       togglePictureInPicture: async () => {
         const el = videoRef.current;
         if (!el || typeof document === 'undefined') return;
@@ -222,9 +282,26 @@ export function LiveKitViewerPlayer({
     });
     roomRef.current = room;
 
-    const updateParticipants = () => {
+    const emitRoster = () => {
       if (!alive) return;
-      setViewerCount(Math.max(1, room.remoteParticipants.size));
+      const list: WatchViewerPresence[] = [
+        {
+          identity: room.localParticipant.identity,
+          memberId: parseMemberIdFromLiveKitIdentity(room.localParticipant.identity),
+          nick: room.localParticipant.name || viewerNick,
+          isHost: false,
+        },
+      ];
+      room.remoteParticipants.forEach((p) => {
+        list.push({
+          identity: p.identity,
+          memberId: parseMemberIdFromLiveKitIdentity(p.identity),
+          nick: p.name || 'عضو',
+          isHost: p.identity.endsWith('-host'),
+        });
+      });
+      setViewerCount(list.length);
+      onViewersChange?.(list);
     };
 
     room.on(RoomEvent.TrackSubscribed, (track) => {
@@ -300,6 +377,19 @@ export function LiveKitViewerPlayer({
           pollExpireTimerRef.current = null;
         }
         onPollUpdate?.(null, {});
+      } else if (msg.type === 'intermission') {
+        onIntermissionChange?.(msg.state);
+      } else if (msg.type === 'countdown') {
+        onCountdownChange?.(msg.state);
+      } else if (msg.type === 'scoreboard') {
+        onScoreboardChange?.(msg.state);
+      } else if (msg.type === 'bookmarks') {
+        onBookmarksChange?.(msg.items);
+      } else if (msg.type === 'now_next') {
+        onNowNextChange?.(msg.info);
+      } else if (msg.type === 'commentary_state') {
+        setHostCommentarySpeaking(msg.active && msg.speaking);
+        onCommentaryStateChange?.(msg.active, msg.speaking);
       }
     });
 
@@ -310,8 +400,12 @@ export function LiveKitViewerPlayer({
       }
     });
 
-    room.on(RoomEvent.ParticipantConnected, updateParticipants);
-    room.on(RoomEvent.ParticipantDisconnected, updateParticipants);
+    room.on(RoomEvent.ParticipantConnected, (participant) => {
+      if (!alive) return;
+      emitRoster();
+      onViewerJoined?.(participant.name || 'عضو');
+    });
+    room.on(RoomEvent.ParticipantDisconnected, emitRoster);
 
     room.on(RoomEvent.ConnectionStateChanged, (state) => {
       if (!alive) return;
@@ -350,7 +444,7 @@ export function LiveKitViewerPlayer({
           return;
         }
 
-        updateParticipants();
+        emitRoster();
         let foundVideo = false;
         room.remoteParticipants.forEach((participant) => {
           participant.trackPublications.forEach((pub) => {
@@ -392,11 +486,20 @@ export function LiveKitViewerPlayer({
   }, [
     attachRemoteTrack,
     detachTracks,
+    onBookmarksChange,
+    onCommentaryStateChange,
+    onCountdownChange,
+    onIntermissionChange,
+    onNowNextChange,
     onPollUpdate,
+    onScoreboardChange,
     onSubtitlesAvailableChange,
+    onViewerJoined,
+    onViewersChange,
     reconnectTick,
     session.id,
     slug,
+    viewerNick,
   ]);
 
   const subtitleFontClass =
@@ -405,6 +508,8 @@ export function LiveKitViewerPlayer({
       : subtitleSize === 'sm'
         ? 'text-[11px] sm:text-xs px-2.5 py-0.5'
         : 'text-xs sm:text-base px-3.5 py-1';
+
+  const cssFilter = buildCssVideoFilter(visualFilters);
 
   return (
     <div
@@ -415,28 +520,49 @@ export function LiveKitViewerPlayer({
         ref={videoRef}
         playsInline
         autoPlay
-        controls
+        controls={!isMiniStrip}
         muted
-        className="h-full w-full object-contain"
+        style={{ filter: cssFilter === 'none' ? undefined : cssFilter }}
+        className="h-full w-full object-contain transition-[filter] duration-200"
       />
       <audio ref={audioRef} autoPlay muted={muted} className="hidden" />
 
-      {/* Live Badge + Viewer Count */}
-      {phase === 'playing' && (
-        <div className="pointer-events-none absolute top-2 right-2 z-10 flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600/95 px-2 py-0.5 text-[10px] font-extrabold text-white shadow">
+      {/* Live Badge + Clickable Viewers Roster Pill + Commentary Speaking Indicator */}
+      {!isMiniStrip && phase === 'playing' && (
+        <div className="absolute top-2 right-2 z-15 flex flex-wrap items-center gap-1.5">
+          <span className="pointer-events-none inline-flex items-center gap-1 rounded-md bg-emerald-600/95 px-2 py-0.5 text-[10px] font-extrabold text-white shadow">
             <Zap className="h-2.5 w-2.5 animate-pulse" />
-            <span>بث فائق السلاسة LiveKit • {session.relayQuality || '480p'}</span>
+            <span>LiveKit • {session.relayQuality || '480p'}</span>
           </span>
-          <span className="inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-bold text-amber-200 shadow">
+          <button
+            type="button"
+            data-testid="watch-viewers-roster-btn"
+            onClick={() => onToggleViewersRoster?.()}
+            className="inline-flex items-center gap-1 rounded-md bg-black/75 border border-white/15 px-2 py-0.5 text-[10px] font-bold text-amber-200 shadow hover:bg-black/90 transition"
+            title="اضغط لعرض من يشاهد معنا الآن"
+          >
             <Users className="h-2.5 w-2.5" />
             <span>{viewerCount}</span>
-          </span>
+          </button>
+          {hostCommentarySpeaking && (
+            <span
+              data-testid="watch-commentary-live-pill"
+              className="pointer-events-none inline-flex items-center gap-1 rounded-md bg-rose-600/95 px-2 py-0.5 text-[10px] font-extrabold text-white shadow animate-pulse"
+            >
+              <Mic className="h-2.5 w-2.5" />
+              <span>تعليق المضيف</span>
+            </span>
+          )}
+          {duckedByRoomMic && (
+            <span className="pointer-events-none rounded-md bg-sky-600/85 px-1.5 py-0.5 text-[9px] font-bold text-white shadow">
+              ⚖️ خفض تلقائي للمايك
+            </span>
+          )}
         </div>
       )}
 
-      {/* Razor-sharp Independent Vector RTL Arabic Subtitle Overlay (from LiveKit DataChannel!) */}
-      {phase === 'playing' && subtitleEnabled && subtitleText && (
+      {/* Razor-sharp Independent Vector RTL Arabic Subtitle Overlay */}
+      {!isMiniStrip && phase === 'playing' && subtitleEnabled && subtitleText && (
         <div
           dir="rtl"
           data-testid="livekit-viewer-subtitle"
@@ -448,28 +574,29 @@ export function LiveKitViewerPlayer({
       )}
 
       {/* Connecting / Waiting for Host Video Stream */}
-      {(phase === 'connecting' || phase === 'waiting_stream' || phase === 'reconnecting') && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-slate-950/90 p-5 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-400">
-            <Loader2 className="h-6 w-6 animate-spin" />
+      {!isMiniStrip &&
+        (phase === 'connecting' || phase === 'waiting_stream' || phase === 'reconnecting') && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-slate-950/90 p-5 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-400">
+              <Loader2 className="h-6 w-6 animate-spin" />
+            </div>
+            <div className="space-y-1 max-w-xs">
+              <p className="text-xs sm:text-sm font-extrabold text-white">
+                {phase === 'connecting'
+                  ? 'جاري الاتصال ببث LiveKit المباشر...'
+                  : phase === 'reconnecting'
+                    ? 'جاري استعادة الاتصال بالبث...'
+                    : 'بانتظار وصول صورة الفلم من المضيف...'}
+              </p>
+              <p className="text-[11px] text-slate-400">
+                بث مباشر من كرت الشاشة بدون تقطيع (H.264) لجميع الهواتف والدول.
+              </p>
+            </div>
           </div>
-          <div className="space-y-1 max-w-xs">
-            <p className="text-xs sm:text-sm font-extrabold text-white">
-              {phase === 'connecting'
-                ? 'جاري الاتصال ببث LiveKit المباشر...'
-                : phase === 'reconnecting'
-                  ? 'جاري استعادة الاتصال بالبث...'
-                  : 'بانتظار وصول صورة الفلم من المضيف...'}
-            </p>
-            <p className="text-[11px] text-slate-400">
-              بث مباشر من كرت الشاشة بدون تقطيع (H.264) لجميع الهواتف والدول.
-            </p>
-          </div>
-        </div>
-      )}
+        )}
 
       {/* Error Recovery State */}
-      {phase === 'error' && (
+      {!isMiniStrip && phase === 'error' && (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-slate-950/92 p-4 text-center">
           <p className="text-xs font-bold text-rose-300">
             {errorMsg || 'تعذر تشغيل البث المباشر'}
@@ -490,7 +617,7 @@ export function LiveKitViewerPlayer({
       )}
 
       {/* 1-Tap Audio Unlock Button when Browser Autoplay Mutes Audio */}
-      {phase === 'playing' && autoplayNeedsTap && (
+      {!isMiniStrip && phase === 'playing' && autoplayNeedsTap && (
         <button
           type="button"
           data-testid="livekit-unmute-btn"
@@ -502,7 +629,7 @@ export function LiveKitViewerPlayer({
             const audioEl = audioRef.current;
             if (audioEl) {
               audioEl.muted = false;
-              audioEl.volume = Math.max(0.2, Math.min(1, volume));
+              audioEl.volume = Math.max(0.2, effectiveVolume);
               audioEl.play().catch(() => {});
             }
             setAutoplayNeedsTap(false);

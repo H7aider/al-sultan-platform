@@ -1109,6 +1109,8 @@ export function serializeWatchSessionRow(
     embedType: row.embedType,
     mediaUrl: row.mediaUrl ?? null,
     mediaTitle: row.mediaTitle,
+    mediaSummary: row.mediaSummary ?? null,
+    hasAccessCode: Boolean(row.accessCode && row.accessCode.trim().length > 0),
     relayMimeType: row.relayMimeType ?? null,
     relayDelaySec: Number(row.relayDelaySec ?? 20),
     relayQuality: row.relayQuality || '480p',
