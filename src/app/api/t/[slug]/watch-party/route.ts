@@ -138,14 +138,16 @@ export async function POST(
 
     if (action === 'start') {
       const scopeType = body.scopeType === 'pm' ? 'pm' : 'room';
-      const mode: 'url' | 'webrtc_tab' | 'local_file' | 'cloud_relay' =
-        body.mode === 'cloud_relay'
-          ? 'cloud_relay'
-          : body.mode === 'webrtc_tab'
-            ? 'webrtc_tab'
-            : body.mode === 'local_file'
-              ? 'local_file'
-              : 'url';
+      const mode: 'url' | 'webrtc_tab' | 'local_file' | 'cloud_relay' | 'livekit' =
+        body.mode === 'livekit'
+          ? 'livekit'
+          : body.mode === 'cloud_relay'
+            ? 'cloud_relay'
+            : body.mode === 'webrtc_tab'
+              ? 'webrtc_tab'
+              : body.mode === 'local_file'
+                ? 'local_file'
+                : 'url';
       const rawTitle =
         typeof body.mediaTitle === 'string' ? body.mediaTitle.trim() : '';
 
@@ -239,12 +241,15 @@ export async function POST(
         | 'embed'
         | 'live_tab'
         | 'live_file'
-        | 'cloud_relay' =
-        mode === 'cloud_relay'
-          ? 'cloud_relay'
-          : mode === 'local_file'
-            ? 'live_file'
-            : 'live_tab';
+        | 'cloud_relay'
+        | 'livekit' =
+        mode === 'livekit'
+          ? 'livekit'
+          : mode === 'cloud_relay'
+            ? 'cloud_relay'
+            : mode === 'local_file'
+              ? 'video'
+              : 'live_tab';
       let normalizedUrl: string | null = null;
       if (mode === 'url') {
         const parsed = parseMediaUrl(String(body.mediaUrl ?? ''), body.embedType);
@@ -259,10 +264,11 @@ export async function POST(
       }
 
       const relayMimeType =
-        mode === 'cloud_relay' && typeof body.relayMimeType === 'string'
+        (mode === 'cloud_relay' || mode === 'local_file') &&
+        typeof body.relayMimeType === 'string'
           ? body.relayMimeType.trim().slice(0, 96)
           : mode === 'cloud_relay'
-            ? 'video/webm;codecs=vp8,opus'
+            ? 'video/mp4;codecs=avc1.42E01E,mp4a.40.2'
             : null;
       const relayDelaySec =
         body.relayDelaySec !== undefined && Number.isFinite(Number(body.relayDelaySec))
@@ -277,17 +283,19 @@ export async function POST(
       const hostNick = member.decoratedNick || member.nickname;
       const mediaTitle =
         rawTitle ||
-        (mode === 'cloud_relay'
-          ? 'بث مباشر للفلم (سيرفر مؤقت صافي)'
-          : mode === 'webrtc_tab'
-            ? 'بث مباشر لتبويب الفلم (فيديو + صوت)'
-            : mode === 'local_file'
-              ? 'بث فيلم مباشر من جهاز المضيف'
-              : embedType === 'youtube'
-                ? 'جلسة يوتيوب مشتركة'
-                : 'جلسة مشاهدة واستماع مشتركة');
+        (mode === 'livekit'
+          ? 'بث مباشر فائق الجودة (LiveKit)'
+          : mode === 'cloud_relay'
+            ? 'بث مباشر للفلم (سيرفر مؤقت صافي)'
+            : mode === 'webrtc_tab'
+              ? 'بث مباشر لتبويب الفلم (فيديو + صوت)'
+              : mode === 'local_file'
+                ? 'فيديو مباشر من جهاز المضيف'
+                : embedType === 'youtube'
+                  ? 'جلسة يوتيوب مشتركة'
+                  : 'جلسة مشاهدة واستماع مشتركة');
 
-      const created = await scope.startWatchSession({
+      let created = await scope.startWatchSession({
         scopeType,
         roomId: targetRoomId,
         peerMemberId: targetPeerId,
@@ -307,6 +315,18 @@ export async function POST(
           { error: 'تعذر إنشاء جلسة المشاهدة', code: 'CREATE_FAILED' },
           { status: 500 }
         );
+      }
+
+      // For Instant Local Short Video Upload (<= 25MB), wire mediaUrl directly to our HTTP 206 Range endpoint!
+      if (mode === 'local_file') {
+        const mediaEndpointUrl = `/api/t/${encodeURIComponent(slug)}/watch-party/media/${created.id}`;
+        const updated = await scope.updateWatchSessionPlayback(created.id, {
+          mediaUrl: mediaEndpointUrl,
+          embedType: 'video',
+          isPlaying: false, // becomes true once upload finishes
+          playbackSec: 0,
+        });
+        if (updated) created = updated;
       }
 
       if (scopeType === 'room' && targetRoomId) {

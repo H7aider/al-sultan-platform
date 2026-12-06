@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
 import type { tenantSettings } from '@/db/schema';
+import { APP_BUILD_VERSION } from '@/lib/app-version';
 import {
   AuthError,
   requireTenantAuth,
@@ -155,6 +156,7 @@ export async function loadLobbyPreview(slug: string): Promise<{
 }
 
 export interface TenantBootstrapData {
+  appVersion: string;
   sessionId: string;
   sessionCreatedAt: string;
   viewer: SerializableViewer;
@@ -325,6 +327,7 @@ export async function loadChatBootstrap(
       : latestRoomMessageId;
 
   return {
+    appVersion: APP_BUILD_VERSION,
     sessionId: authCtx.sessionId,
     sessionCreatedAt: authCtx.sessionCreatedAt.toISOString(),
     viewer: serializeSelfContext(authCtx, member, ranksMap),

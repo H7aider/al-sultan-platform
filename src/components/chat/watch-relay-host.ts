@@ -2,10 +2,13 @@
 
 import { buildTenantFetchHeaders } from './fingerprint';
 import {
+  captureBroadcastAudioTracks,
   drawRelayCanvasFrame,
   findActiveSubtitleText,
+  mountGpuSafeDecoderVideo,
   pickBestRelayMimeType,
   RELAY_QUALITY_PRESETS,
+  waitForDecodedVideoFrame,
   type NormalizedCropRect,
   type RelayQualityKey,
   type SubtitleCue,
@@ -19,6 +22,18 @@ export interface CloudRelayStats {
   currentTimeSec: number;
   durationSec: number;
   paused: boolean;
+  viewerCount?: number;
+  engine?: 'cloud_relay' | 'livekit';
+  connectionLabel?: string;
+}
+
+export interface HostBroadcastController {
+  setCrop(next: NormalizedCropRect): void;
+  setSubtitlesEnabled(enabled: boolean): void;
+  setLocalMonitorMuted(muted: boolean): void;
+  togglePlayPause(): boolean;
+  seekBy(deltaSec: number): void;
+  stop(): void;
 }
 
 export interface StartCloudRelayOptions {
@@ -29,6 +44,10 @@ export interface StartCloudRelayOptions {
   crop?: NormalizedCropRect;
   subtitles?: SubtitleCue[];
   subtitlesEnabled?: boolean;
+  videoUrl?: string | null;
+  crossOrigin?: 'anonymous' | 'use-credentials' | null;
+  startTimeSec?: number;
+  revokeObjectUrlOnStop?: boolean;
   sourceVideoEl?: HTMLVideoElement | null;
   displayStream?: MediaStream | null;
   localMuted?: boolean;
@@ -37,18 +56,21 @@ export interface StartCloudRelayOptions {
 }
 
 /**
- * Host-side Temporary Cloud Relay Broadcaster.
+ * Host-side Temporary Cloud Relay Broadcaster (Fallback / Weak-Network Mode).
  * Captures ONLY clean video (cropped or pure Cinemana/MP4/local movie + burned-in Arabic subtitles)
- * and clean audio into standalone 4-second WebM chunks uploaded ONCE to Al-Sultan Platform's
- * sliding cloud buffer (/api/t/[slug]/watch-party/chunks), enabling viewers on ANY ISP/country
- * to watch smoothly with zero browser UI and zero NAT/geo blocks.
+ * and clean audio into standalone 4-second H.264 MP4/WebM chunks uploaded ONCE to Al-Sultan
+ * Platform's sliding cloud buffer (/api/t/[slug]/watch-party/chunks).
  */
-export class CloudRelayBroadcaster {
+export class CloudRelayBroadcaster implements HostBroadcastController {
   private readonly slug: string;
   private readonly sessionId: number;
   private readonly quality: RelayQualityKey;
   private readonly chunkDurationMs: number;
   private readonly mimeType: string;
+  private readonly videoUrl: string | null;
+  private readonly crossOrigin: 'anonymous' | 'use-credentials' | null;
+  private readonly startTimeSec: number;
+  private readonly revokeObjectUrlOnStop: boolean;
 
   private crop: NormalizedCropRect;
   private subtitles: SubtitleCue[];
@@ -81,6 +103,10 @@ export class CloudRelayBroadcaster {
     this.quality = opts.quality;
     this.chunkDurationMs = Math.max(2500, Math.min(8000, opts.chunkDurationMs ?? 4000));
     this.mimeType = pickBestRelayMimeType();
+    this.videoUrl = opts.videoUrl ?? null;
+    this.crossOrigin = opts.crossOrigin ?? null;
+    this.startTimeSec = Math.max(0, opts.startTimeSec ?? 0);
+    this.revokeObjectUrlOnStop = Boolean(opts.revokeObjectUrlOnStop);
     this.crop = opts.crop ?? { x: 0, y: 0, w: 1, h: 1 };
     this.subtitles = opts.subtitles ?? [];
     this.subtitlesEnabled = opts.subtitlesEnabled ?? true;
@@ -141,14 +167,43 @@ export class CloudRelayBroadcaster {
   async start(localMuted = false): Promise<MediaStream> {
     const preset = RELAY_QUALITY_PRESETS[this.quality] ?? RELAY_QUALITY_PRESETS['480p'];
 
-    // If broadcasting a browser tab (`displayStream`), attach it to an internal hidden <video>
+    // Mount a fresh, GPU-active 320x180 hidden decoder video so hardware GPUs NEVER paint black!
     if (this.displayStream && !this.sourceVideo) {
-      const hiddenVid = document.createElement('video');
-      hiddenVid.muted = true;
-      hiddenVid.playsInline = true;
-      hiddenVid.autoplay = true;
+      const hiddenVid = mountGpuSafeDecoderVideo({ muted: true });
       hiddenVid.srcObject = this.displayStream;
       await hiddenVid.play().catch(() => {});
+      await waitForDecodedVideoFrame(hiddenVid, 4000);
+      this.sourceVideo = hiddenVid;
+      this.ownsSourceVideo = true;
+    } else if (this.videoUrl && !this.sourceVideo) {
+      const hiddenVid = mountGpuSafeDecoderVideo({
+        crossOrigin: this.crossOrigin,
+        muted: false,
+      });
+      hiddenVid.src = this.videoUrl;
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          hiddenVid.removeEventListener('loadedmetadata', done);
+          hiddenVid.removeEventListener('error', done);
+          resolve();
+        };
+        if (hiddenVid.readyState >= 1) {
+          resolve();
+          return;
+        }
+        hiddenVid.addEventListener('loadedmetadata', done);
+        hiddenVid.addEventListener('error', done);
+        window.setTimeout(done, 4500);
+      });
+      if (this.startTimeSec > 0.5) {
+        try {
+          hiddenVid.currentTime = this.startTimeSec;
+        } catch {
+          // ignore
+        }
+      }
+      await hiddenVid.play().catch(() => {});
+      await waitForDecodedVideoFrame(hiddenVid, 4500);
       this.sourceVideo = hiddenVid;
       this.ownsSourceVideo = true;
     }
@@ -190,55 +245,15 @@ export class CloudRelayBroadcaster {
     const canvasStream = canvas.captureStream(24);
     const outTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
 
-    // Route crisp broadcast audio cleanly
-    if (this.displayStream) {
-      for (const at of this.displayStream.getAudioTracks()) {
-        outTracks.push(at);
-      }
-    } else {
-      // Video element audio routed via AudioContext so broadcast audio is ALWAYS active
-      // even when the host mutes their own computer speakers!
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext;
-        if (AudioCtx) {
-          const audioCtx = new AudioCtx();
-          if (audioCtx.state === 'suspended') {
-            await audioCtx.resume().catch(() => {});
-          }
-          const srcNode = audioCtx.createMediaElementSource(this.sourceVideo);
-          const broadcastDest = audioCtx.createMediaStreamDestination();
-          const localGain = audioCtx.createGain();
-          localGain.gain.value = localMuted ? 0 : 1;
-
-          srcNode.connect(broadcastDest);
-          srcNode.connect(localGain);
-          localGain.connect(audioCtx.destination);
-
-          this.audioCtx = audioCtx;
-          this.localGainNode = localGain;
-
-          for (const at of broadcastDest.stream.getAudioTracks()) {
-            outTracks.push(at);
-          }
-        }
-      } catch {
-        // Fallback to native captureStream audio if AudioContext was already connected
-        const capFn = (
-          this.sourceVideo as HTMLVideoElement & {
-            captureStream?: () => MediaStream;
-            mozCaptureStream?: () => MediaStream;
-          }
-        ).captureStream;
-        if (typeof capFn === 'function') {
-          const captured = capFn.call(this.sourceVideo);
-          for (const at of captured.getAudioTracks()) {
-            outTracks.push(at);
-          }
-        }
-      }
+    const { audioTracks, audioCtx, localGainNode } = await captureBroadcastAudioTracks({
+      sourceVideo: this.sourceVideo,
+      displayStream: this.displayStream,
+      localMuted,
+    });
+    this.audioCtx = audioCtx;
+    this.localGainNode = localGainNode;
+    for (const at of audioTracks) {
+      outTracks.push(at);
     }
 
     const combined = new MediaStream(outTracks);
@@ -345,7 +360,6 @@ export class CloudRelayBroadcaster {
       if (!res.ok) {
         this.errorCount += 1;
         if (res.status === 404) {
-          // Session stopped on server
           this.stop();
           return;
         }
@@ -373,6 +387,7 @@ export class CloudRelayBroadcaster {
         ? this.sourceVideo!.duration
         : 0,
       paused: Boolean(this.sourceVideo?.paused),
+      engine: 'cloud_relay',
     });
   }
 
@@ -423,12 +438,22 @@ export class CloudRelayBroadcaster {
         this.sourceVideo.pause();
         if (this.ownsSourceVideo) {
           this.sourceVideo.srcObject = null;
+          this.sourceVideo.removeAttribute('src');
+          this.sourceVideo.load();
           this.sourceVideo.remove();
         }
       } catch {
         // ignore
       }
       this.sourceVideo = null;
+    }
+
+    if (this.revokeObjectUrlOnStop && this.videoUrl) {
+      try {
+        URL.revokeObjectURL(this.videoUrl);
+      } catch {
+        // ignore
+      }
     }
 
     if (this.audioCtx) {

@@ -21,6 +21,7 @@ import {
   Megaphone,
   MessageCircle,
   MessageSquare,
+  RefreshCw,
   Settings,
   Shield,
   Snowflake,
@@ -163,6 +164,8 @@ export function ChatWorkspace({
     mode: 'audio' | 'video';
   } | null>(null);
   const [systemToast, setSystemToast] = useState<string | null>(null);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const isIntentionalUpdateReloadRef = useRef(false);
   const [giftModalTarget, setGiftModalTarget] = useState<ChatMemberDTO | null>(null);
   const [giftToast, setGiftToast] = useState<ChatMessageDTO | null>(null);
   const [disconnectedState, setDisconnectedState] = useState<'none' | 'offline' | 'reloading'>('none');
@@ -641,6 +644,7 @@ export function ChatWorkspace({
         networkFailCountRef.current = 0;
 
         const data = (await res.json()) as {
+          appVersion?: string;
           self: SerializableViewer;
           onlineMembers: ChatMemberDTO[];
           ignoredIds: number[];
@@ -661,6 +665,15 @@ export function ChatWorkspace({
 
         if (startEpoch !== syncEpochRef.current) {
           return;
+        }
+
+        if (
+          typeof data.appVersion === 'string' &&
+          data.appVersion &&
+          initialData.appVersion &&
+          data.appVersion !== initialData.appVersion
+        ) {
+          setUpdateAvailable(true);
         }
 
         setViewer(data.self);
@@ -858,7 +871,7 @@ export function ChatWorkspace({
         }
       }
     },
-    [initialData.sessionId, router, tenant.slug]
+    [initialData.appVersion, initialData.sessionId, router, tenant.slug]
   );
 
   // Auto-logout on tab close, reload, or internet disconnect (and force login screen on return)
@@ -866,6 +879,7 @@ export function ChatWorkspace({
     const sid = initialData.sessionId;
     const activeSidKey = `alsultan_active_sid_${tenant.slug}`;
     const exitedSidKey = `alsultan_exited_sid_${tenant.slug}`;
+    const updateReloadKey = `alsultan_app_update_reload_${tenant.slug}`;
     const logoutUrl = `/api/t/${encodeURIComponent(tenant.slug)}/auth/logout`;
     const loginPageUrl = `/c/${encodeURIComponent(tenant.slug)}`;
 
@@ -874,6 +888,7 @@ export function ChatWorkspace({
       try {
         window.sessionStorage.removeItem(activeSidKey);
         window.sessionStorage.removeItem(exitedSidKey);
+        window.sessionStorage.removeItem(updateReloadKey);
       } catch {
         // ignore
       }
@@ -888,16 +903,23 @@ export function ChatWorkspace({
     };
 
     // If this exact sessionId already existed before a full page reload (sendBeacon race),
-    // immediately log out and redirect to the login page.
+    // immediately log out and redirect to the login page — UNLESS triggered by the in-chat Auto-Update Banner!
     if (!mountedSessionsInRuntime.has(sid)) {
       let wasReloadedSameSession = false;
       try {
-        const prevActive = window.sessionStorage.getItem(activeSidKey);
-        const prevExited = window.sessionStorage.getItem(exitedSidKey);
-        if (prevExited === sid || prevActive === sid) {
-          wasReloadedSameSession = true;
-        } else {
+        const intentionalReloadSid = window.sessionStorage.getItem(updateReloadKey);
+        if (intentionalReloadSid === sid) {
+          window.sessionStorage.removeItem(updateReloadKey);
+          window.sessionStorage.removeItem(exitedSidKey);
           window.sessionStorage.setItem(activeSidKey, sid);
+        } else {
+          const prevActive = window.sessionStorage.getItem(activeSidKey);
+          const prevExited = window.sessionStorage.getItem(exitedSidKey);
+          if (prevExited === sid || prevActive === sid) {
+            wasReloadedSameSession = true;
+          } else {
+            window.sessionStorage.setItem(activeSidKey, sid);
+          }
         }
       } catch {
         // ignore
@@ -910,7 +932,7 @@ export function ChatWorkspace({
     }
 
     const handlePageExit = () => {
-      if (ejectedRef.current) return;
+      if (ejectedRef.current || isIntentionalUpdateReloadRef.current) return;
       ejectedRef.current = true;
       try {
         window.sessionStorage.setItem(exitedSidKey, sid);
@@ -1389,6 +1411,41 @@ export function ChatWorkspace({
           </button>
         </div>
       </header>
+
+      {/* Auto-Update Banner (detects new production deploys for open cached tabs!) */}
+      {updateAvailable && (
+        <div
+          data-testid="app-update-banner"
+          className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-emerald-400/40 bg-gradient-to-l from-emerald-600/95 via-teal-600/95 to-emerald-700/95 px-4 py-2 text-xs text-white shadow"
+        >
+          <div className="flex items-center gap-2 min-w-0 font-extrabold">
+            <Sparkles className="h-4 w-4 shrink-0 text-amber-300 animate-pulse" />
+            <span className="truncate">
+              يتوفر تحديث جديد لمنصة الشات بمزايا وتحسينات أحدث — حدّث الصفحة الآن بدون فقدان جلستك!
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="app-update-reload-btn"
+            onClick={() => {
+              isIntentionalUpdateReloadRef.current = true;
+              try {
+                window.sessionStorage.setItem(
+                  `alsultan_app_update_reload_${tenant.slug}`,
+                  initialData.sessionId
+                );
+              } catch {
+                // ignore
+              }
+              window.location.reload();
+            }}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1 text-xs font-extrabold text-slate-950 shadow hover:bg-amber-300 transition"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>تحديث الآن</span>
+          </button>
+        </div>
+      )}
 
       {/* Announcement Ticker */}
       {visibleAnnouncement && (

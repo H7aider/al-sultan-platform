@@ -267,9 +267,12 @@ export function findActiveSubtitleText(
 
 export function pickBestRelayMimeType(): string {
   if (typeof MediaRecorder === 'undefined') {
-    return 'video/webm;codecs=vp8,opus';
+    return 'video/mp4;codecs=avc1.42E01E,mp4a.40.2';
   }
+  // Prefer H.264 + AAC fragmented MP4 first so iPhone Safari iOS 17+, macOS Safari,
+  // Android Chrome, and Desktop browsers ALL decode natively with zero compatibility issues!
   const candidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
     'video/webm;codecs=vp8,opus',
     'video/webm;codecs=vp9,opus',
     'video/webm;codecs=h264,opus',
@@ -277,20 +280,194 @@ export function pickBestRelayMimeType(): string {
   ];
   for (const mime of candidates) {
     try {
-      if (MediaRecorder.isTypeSupported(mime)) {
+      const mrOk = MediaRecorder.isTypeSupported(mime);
+      const mseOk =
+        typeof MediaSource === 'undefined' || MediaSource.isTypeSupported(mime);
+      if (mrOk && mseOk) {
         return mime;
       }
     } catch {
       // ignore
     }
   }
-  return 'video/webm';
+  return 'video/webm;codecs=vp8,opus';
 }
 
 /**
  * Draws a cropped video rectangle cleanly onto the offscreen broadcast canvas
  * with cinema letterboxing and optional crisp RTL Arabic subtitles burned in!
  */
+export const LOCAL_INSTANT_UPLOAD_MAX_BYTES = 25 * 1024 * 1024; // 25 MB instant original-quality upload
+export const LOCAL_UPLOAD_SLICE_BYTES = 3 * 1024 * 1024; // 3 MB per slice (safely under 4.5 MB limit)
+
+/**
+ * Creates a fresh, DOM-mounted, GPU-active hidden <video> decoder element.
+ *
+ * CRITICAL FIX for GPU Black Screen:
+ * Using `sr-only` (1px × 1px + clip:rect(0,0,0,0)), `display:none`, `opacity:0`, or
+ * a detached <video> causes Windows DXVA / Android MediaCodec to skip GPU texture upload,
+ * resulting in black frames when `ctx.drawImage(video, ...)` runs!
+ * Mounting a real 320×180 element at opacity 0.004 behind the viewport forces hardware
+ * decoders to produce every single video frame cleanly, and creating a fresh element per
+ * broadcast guarantees `AudioContext.createMediaElementSource` never throws InvalidStateError.
+ */
+export function mountGpuSafeDecoderVideo(opts?: {
+  crossOrigin?: 'anonymous' | 'use-credentials' | null;
+  muted?: boolean;
+}): HTMLVideoElement {
+  const vid = document.createElement('video');
+  vid.playsInline = true;
+  vid.autoplay = true;
+  vid.muted = Boolean(opts?.muted);
+  vid.volume = 1.0;
+  vid.preload = 'auto';
+  if (opts?.crossOrigin) {
+    vid.crossOrigin = opts.crossOrigin;
+  }
+  vid.setAttribute('aria-hidden', 'true');
+  vid.setAttribute('data-watch-decoder', 'gpu-active');
+  Object.assign(vid.style, {
+    position: 'fixed',
+    left: '0px',
+    bottom: '0px',
+    width: '320px',
+    height: '180px',
+    opacity: '0.004',
+    pointerEvents: 'none',
+    zIndex: '-9999',
+  });
+  document.body.appendChild(vid);
+  return vid;
+}
+
+/**
+ * Waits until a <video> element has actually decoded at least one real non-empty frame
+ * (readyState >= 2 and videoWidth > 0) before publishing or recording to avoid black startup frames.
+ */
+export async function waitForDecodedVideoFrame(
+  video: HTMLVideoElement,
+  timeoutMs = 5000
+): Promise<boolean> {
+  const isReady = () =>
+    video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+
+  if (!isReady()) {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        video.removeEventListener('loadeddata', onCheck);
+        video.removeEventListener('canplay', onCheck);
+        video.removeEventListener('playing', onCheck);
+        video.removeEventListener('resize', onCheck);
+        video.removeEventListener('error', finish);
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const onCheck = () => {
+        if (isReady()) finish();
+      };
+      const timer = window.setTimeout(finish, timeoutMs);
+      video.addEventListener('loadeddata', onCheck);
+      video.addEventListener('canplay', onCheck);
+      video.addEventListener('playing', onCheck);
+      video.addEventListener('resize', onCheck);
+      video.addEventListener('error', finish);
+    });
+  }
+
+  // Wait one decoded video frame callback (when supported) so GPU texture is guaranteed populated
+  if (isReady()) {
+    const rvfc = (
+      video as HTMLVideoElement & {
+        requestVideoFrameCallback?: (cb: () => void) => number;
+      }
+    ).requestVideoFrameCallback;
+    if (typeof rvfc === 'function') {
+      await new Promise<void>((resolve) => {
+        const t = window.setTimeout(resolve, 350);
+        try {
+          rvfc.call(video, () => {
+            window.clearTimeout(t);
+            resolve();
+          });
+        } catch {
+          window.clearTimeout(t);
+          resolve();
+        }
+      });
+    } else {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 120));
+    }
+  }
+
+  return isReady();
+}
+
+/**
+ * Captures clean broadcast audio tracks from either a tab displayStream OR a movie <video>.
+ * Uses Web Audio API split routing so viewers ALWAYS hear full volume even if Host mutes locally!
+ */
+export async function captureBroadcastAudioTracks(opts: {
+  sourceVideo: HTMLVideoElement;
+  displayStream?: MediaStream | null;
+  localMuted: boolean;
+}): Promise<{
+  audioTracks: MediaStreamTrack[];
+  audioCtx: AudioContext | null;
+  localGainNode: GainNode | null;
+}> {
+  const audioTracks: MediaStreamTrack[] = [];
+  if (opts.displayStream) {
+    for (const at of opts.displayStream.getAudioTracks()) {
+      audioTracks.push(at);
+    }
+    return { audioTracks, audioCtx: null, localGainNode: null };
+  }
+
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (AudioCtx) {
+      const audioCtx = new AudioCtx();
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume().catch(() => {});
+      }
+      const srcNode = audioCtx.createMediaElementSource(opts.sourceVideo);
+      const broadcastDest = audioCtx.createMediaStreamDestination();
+      const localGain = audioCtx.createGain();
+      localGain.gain.value = opts.localMuted ? 0 : 1;
+
+      srcNode.connect(broadcastDest);
+      srcNode.connect(localGain);
+      localGain.connect(audioCtx.destination);
+
+      for (const at of broadcastDest.stream.getAudioTracks()) {
+        audioTracks.push(at);
+      }
+      return { audioTracks, audioCtx, localGainNode: localGain };
+    }
+  } catch {
+    // Fallback to native captureStream audio if AudioContext fails
+    const capFn = (
+      opts.sourceVideo as HTMLVideoElement & {
+        captureStream?: () => MediaStream;
+        mozCaptureStream?: () => MediaStream;
+      }
+    ).captureStream;
+    if (typeof capFn === 'function') {
+      const captured = capFn.call(opts.sourceVideo);
+      for (const at of captured.getAudioTracks()) {
+        audioTracks.push(at);
+      }
+    }
+  }
+  return { audioTracks, audioCtx: null, localGainNode: null };
+}
+
 export function drawRelayCanvasFrame(
   ctx: CanvasRenderingContext2D,
   video: HTMLVideoElement,

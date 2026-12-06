@@ -334,8 +334,8 @@ export interface WatchSessionDTO {
   hostNickSnapshot: string;
   coHostMemberId: number | null;
   coHostNickSnapshot: string | null;
-  mode: 'url' | 'webrtc_tab' | 'local_file' | 'cloud_relay';
-  embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file' | 'cloud_relay';
+  mode: 'url' | 'webrtc_tab' | 'local_file' | 'cloud_relay' | 'livekit';
+  embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file' | 'cloud_relay' | 'livekit';
   mediaUrl: string | null;
   mediaTitle: string;
   relayMimeType: string | null;

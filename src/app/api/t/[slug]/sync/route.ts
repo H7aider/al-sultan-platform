@@ -2,6 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { tenantMembers } from '@/db/schema';
+import { APP_BUILD_VERSION } from '@/lib/app-version';
 import { authErrorResponse, clearTenantCookie, requireTenantAuth } from '@/lib/auth';
 import { hasPermission } from '@/lib/permissions';
 import {
@@ -317,6 +318,7 @@ export async function GET(
       : null;
 
     return NextResponse.json({
+      appVersion: APP_BUILD_VERSION,
       serverTime: new Date().toISOString(),
       self: serializeSelfContext(authCtx, member, ranksMap),
       onlineMembers,

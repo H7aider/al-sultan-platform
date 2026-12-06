@@ -2371,8 +2371,15 @@ export function createTenantScope(tenantId: number) {
       peerMemberId?: number | null;
       hostMemberId: number;
       hostNickSnapshot: string;
-      mode: 'url' | 'webrtc_tab' | 'local_file' | 'cloud_relay';
-      embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file' | 'cloud_relay';
+      mode: 'url' | 'webrtc_tab' | 'local_file' | 'cloud_relay' | 'livekit';
+      embedType:
+        | 'youtube'
+        | 'video'
+        | 'embed'
+        | 'live_tab'
+        | 'live_file'
+        | 'cloud_relay'
+        | 'livekit';
       mediaUrl?: string | null;
       mediaTitle: string;
       relayMimeType?: string | null;
@@ -2452,7 +2459,14 @@ export function createTenantScope(tenantId: number) {
         playbackSec?: number;
         mediaTitle?: string;
         mediaUrl?: string | null;
-        embedType?: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file' | 'cloud_relay';
+        embedType?:
+          | 'youtube'
+          | 'video'
+          | 'embed'
+          | 'live_tab'
+          | 'live_file'
+          | 'cloud_relay'
+          | 'livekit';
       }
     ) {
       const now = new Date();
@@ -2613,7 +2627,7 @@ export function createTenantScope(tenantId: number) {
           )
         );
 
-      // Keep rolling temporary buffer window (~24 chunks = ~96s) + purge expired stale chunks (> 5 min)
+      // Keep rolling temporary buffer window (~24 chunks = ~96s) ONLY for cloud_relay chunks (skip pruning when seq >= 0 is an uploaded static file part, controlled by opts)
       const pruneBeforeSeq = safeSeq - 24;
       if (pruneBeforeSeq >= 0) {
         await db
@@ -2672,6 +2686,61 @@ export function createTenantScope(tenantId: number) {
           .limit(1)
       );
       return row ?? null;
+    },
+
+    async insertWatchUploadedMediaPart(input: {
+      sessionId: number;
+      partIndex: number;
+      mimeType: string;
+      data: Buffer;
+    }) {
+      const now = new Date();
+      const seq = Math.max(0, Math.trunc(input.partIndex));
+      const safeMime = input.mimeType.trim().slice(0, 96) || 'video/mp4';
+      await db
+        .insert(watchStreamChunks)
+        .values({
+          tenantId: tid,
+          sessionId: input.sessionId,
+          seq,
+          mimeType: safeMime,
+          durationMs: 0,
+          sizeBytes: input.data.length,
+          data: input.data,
+          createdAt: now,
+        })
+        .onDuplicateKeyUpdate({
+          set: {
+            mimeType: safeMime,
+            sizeBytes: input.data.length,
+            data: input.data,
+            createdAt: now,
+          },
+        });
+      await db
+        .update(watchSessions)
+        .set({
+          relayMimeType: safeMime,
+          relayLatestSeq: sql`GREATEST(${watchSessions.relayLatestSeq}, ${seq})`,
+          updatedAt: now,
+        })
+        .where(and(eq(watchSessions.tenantId, tid), eq(watchSessions.id, input.sessionId)));
+      return { seq, sizeBytes: input.data.length };
+    },
+
+    async listWatchUploadedMediaParts(sessionId: number) {
+      return withDbRetry(() =>
+        db
+          .select()
+          .from(watchStreamChunks)
+          .where(
+            and(
+              eq(watchStreamChunks.tenantId, tid),
+              eq(watchStreamChunks.sessionId, sessionId)
+            )
+          )
+          .orderBy(asc(watchStreamChunks.seq))
+      );
     },
 
     // ========================

@@ -792,7 +792,7 @@ export const watchSessions = mysqlTable(
     hostNickSnapshot: varchar('host_nick_snapshot', { length: 120 }).notNull(),
     coHostMemberId: bigint('co_host_member_id', { mode: 'number', unsigned: true }),
     coHostNickSnapshot: varchar('co_host_nick_snapshot', { length: 120 }),
-    mode: mysqlEnum('mode', ['url', 'webrtc_tab', 'local_file', 'cloud_relay'])
+    mode: mysqlEnum('mode', ['url', 'webrtc_tab', 'local_file', 'cloud_relay', 'livekit'])
       .notNull()
       .default('url'),
     embedType: mysqlEnum('embed_type', [
@@ -802,6 +802,7 @@ export const watchSessions = mysqlTable(
       'live_tab',
       'live_file',
       'cloud_relay',
+      'livekit',
     ])
       .notNull()
       .default('youtube'),
