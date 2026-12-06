@@ -266,6 +266,7 @@ export function WatchPartyWidget({
   const hostPreviewStreamRef = useRef<MediaStream | null>(null);
   const hostingSessionIdRef = useRef<number | null>(null);
   const [hasActiveHostRelay, setHasActiveHostRelay] = useState(false);
+  const [activeRelayHasSubtitles, setActiveRelayHasSubtitles] = useState(false);
   const [hostRelayStats, setHostRelayStats] = useState<CloudRelayStats | null>(null);
   const [hostRelayStreamTick, setHostRelayStreamTick] = useState(0);
 
@@ -428,6 +429,7 @@ export function WatchPartyWidget({
       relaySourceObjUrlRef.current = null;
     }
     setHasActiveHostRelay(false);
+    setActiveRelayHasSubtitles(false);
     setHostRelayStats(null);
   }, []);
 
@@ -771,6 +773,7 @@ export function WatchPartyWidget({
       hostPreviewStreamRef.current = previewStream;
       hostingSessionIdRef.current = sessionId;
       setHasActiveHostRelay(true);
+      setActiveRelayHasSubtitles(Boolean(opts.subtitles && opts.subtitles.length > 0));
       setHostRelayStreamTick((t) => t + 1);
 
       if (opts.displayStream) {
@@ -1419,7 +1422,7 @@ export function WatchPartyWidget({
             {/* Host Controls for Cloud Relay Movie Playback */}
             {isHostCloudRelay && (
               <>
-                {previewSubCues.length > 0 && (
+                {activeRelayHasSubtitles && (
                   <button
                     type="button"
                     onClick={() => {
@@ -2346,23 +2349,53 @@ export function WatchPartyWidget({
         </div>
       )}
 
-      {/* === 2. FULL THEATER CINEMA MODE OVERLAY === */}
-      {activeSession && cinemaMode && (
+      {/* === 2. UNIFIED FLOATING / FULL CINEMA PLAYER (Single mount = ZERO interruption when toggling Cinema!) === */}
+      {activeSession && (
         <div
-          data-testid="watch-cinema-overlay"
-          className="fixed inset-0 z-[75] flex flex-col bg-slate-950 text-white"
+          data-testid={cinemaMode ? 'watch-cinema-overlay' : 'watch-party-player'}
+          className={
+            cinemaMode
+              ? 'fixed inset-0 z-[75] flex flex-col bg-slate-950 text-white'
+              : `fixed z-[65] transition-all shadow-2xl border border-amber-400/45 bg-slate-950/95 text-white overflow-hidden ${
+                  minimized
+                    ? 'bottom-[68px] left-3 w-72 rounded-2xl'
+                    : 'bottom-[68px] left-3 w-[min(95vw,440px)] rounded-2xl'
+                }`
+          }
         >
-          <header className="shrink-0 flex items-center justify-between gap-2 border-b border-white/10 bg-[#0d1016] px-4 py-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-600/25 text-rose-400">
-                <Tv className="h-4 w-4" />
+          {/* Unified Header Bar */}
+          <div
+            className={
+              cinemaMode
+                ? 'shrink-0 flex items-center justify-between gap-2 border-b border-white/10 bg-[#0d1016] px-4 py-2.5'
+                : 'flex items-center justify-between gap-2 bg-gradient-to-l from-slate-900 via-[#161922] to-slate-900 px-3 py-2 border-b border-white/10'
+            }
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`flex shrink-0 items-center justify-center rounded-lg ${
+                  cinemaMode
+                    ? 'h-8 w-8 bg-rose-600/25 text-rose-400'
+                    : 'h-6 w-6 bg-amber-500/20 text-amber-400'
+                }`}
+              >
+                {activeSession.embedType === 'cloud_relay' ? (
+                  <Radio className="h-3.5 w-3.5 animate-pulse" />
+                ) : (
+                  <Tv className="h-3.5 w-3.5" />
+                )}
               </span>
               <div className="min-w-0">
-                <p className="truncate text-sm font-extrabold text-white">
-                  🎬 وضع السينما — {activeSession.mediaTitle}
+                <p
+                  className={`truncate font-extrabold text-white ${
+                    cinemaMode ? 'text-sm' : 'text-xs'
+                  }`}
+                >
+                  {cinemaMode ? `🎬 وضع السينما — ${activeSession.mediaTitle}` : activeSession.mediaTitle}
                 </p>
-                <p className="truncate text-[11px] text-amber-300/90">
-                  المضيف: {activeSession.hostNickSnapshot}
+                <p className="truncate text-[10px] text-amber-300/90">
+                  {activeSession.scopeType === 'pm' ? '🎬 جلسة خاصة' : '🎬 سينما الغرفة'} •{' '}
+                  {activeSession.hostNickSnapshot}
                   {activeSession.coHostNickSnapshot
                     ? ` • 🎮 الريموت: ${activeSession.coHostNickSnapshot}`
                     : ''}
@@ -2370,48 +2403,122 @@ export function WatchPartyWidget({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
+              {cinemaMode ? (
+                <button
+                  type="button"
+                  onClick={() => setCinemaMode(false)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400"
+                >
+                  <Minimize2 className="h-3.5 w-3.5" />
+                  <span>العودة للمشغل العائم</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="watch-enter-cinema-btn"
+                  onClick={() => {
+                    setMinimized(false);
+                    setCinemaMode(true);
+                  }}
+                  className="flex h-7 items-center gap-1 rounded-lg bg-amber-500/20 border border-amber-400/40 px-2 text-[10px] font-extrabold text-amber-200 hover:bg-amber-500/30"
+                  title="وضع السينما الكامل"
+                >
+                  <Maximize className="h-3 w-3" />
+                  <span className="hidden sm:inline">سينما</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setMuted((m) => !m)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 hover:bg-white/20"
+                className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
                 title={muted ? 'تشغيل الصوت' : 'كتم الصوت'}
               >
                 {muted ? (
-                  <VolumeX className="h-4 w-4 text-rose-400" />
+                  <VolumeX className="h-3.5 w-3.5 text-rose-400" />
                 ) : (
-                  <Volume2 className="h-4 w-4" />
+                  <Volume2 className="h-3.5 w-3.5" />
                 )}
               </button>
-              <button
-                type="button"
-                onClick={() => setCinemaMode(false)}
-                className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400"
-              >
-                <Minimize2 className="h-3.5 w-3.5" />
-                <span>العودة للمشغل العائم</span>
-              </button>
-              {isHostOrAdmin && (
+
+              {!cinemaMode && (
+                <button
+                  type="button"
+                  onClick={() => setMinimized((v) => !v)}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+                  title={minimized ? 'توسيع المشغل' : 'تصغير'}
+                >
+                  {minimized ? (
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <Minimize2 className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              )}
+
+              {isHostOrAdmin ? (
                 <button
                   type="button"
                   disabled={busyControl}
                   onClick={() => void handleStopSession(activeSession)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-rose-500"
+                  className="flex h-7 items-center gap-1 rounded-lg bg-rose-600 px-2 text-[10px] font-extrabold text-white hover:bg-rose-500 disabled:opacity-50"
                 >
-                  <Square className="h-3.5 w-3.5" />
-                  <span>إنهاء البث</span>
+                  <Square className="h-3 w-3" />
+                  <span>{cinemaMode ? 'إنهاء البث' : 'إنهاء'}</span>
                 </button>
+              ) : (
+                !cinemaMode && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDismissedSessionIds((prev) => [...prev, activeSession.id])
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-600/80 text-white hover:bg-rose-500"
+                    title="إخفاء المشغل (يمكنك العودة له من شريط المايكات)"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )
               )}
             </div>
-          </header>
+          </div>
 
-          <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
-            <div className="flex-1 min-h-0 flex flex-col">
-              {renderMediaStage(true)}
+          {!cinemaMode && visibleSessions.length > 1 && !minimized && (
+            <div className="flex items-center gap-1 overflow-x-auto bg-slate-900/90 px-2.5 py-1.5 border-b border-white/10">
+              {visibleSessions.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSelectedSessionId(s.id)}
+                  className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
+                    s.id === activeSession.id
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                  }`}
+                >
+                  {s.scopeType === 'pm' ? 'خاص' : 'الغرفة'}: {s.mediaTitle.slice(0, 18)}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Unified Body: Keeps <CloudRelayViewerPlayer> mounted seamlessly across Cinema & Floating modes! */}
+          <div
+            className={
+              cinemaMode
+                ? 'flex-1 min-h-0 flex flex-col lg:flex-row'
+                : minimized
+                  ? 'hidden'
+                  : 'block'
+            }
+          >
+            <div className={cinemaMode ? 'flex-1 min-h-0 flex flex-col' : 'block'}>
+              {renderMediaStage(cinemaMode)}
               {renderControlsFooter()}
             </div>
 
-            {activeSession.scopeType === 'room' && (
+            {cinemaMode && activeSession.scopeType === 'room' && (
               <aside className="flex h-56 lg:h-auto lg:w-80 xl:w-96 shrink-0 flex-col border-t lg:border-t-0 lg:border-r border-white/10 bg-slate-900/95">
                 <div className="shrink-0 border-b border-white/10 px-3 py-2 text-xs font-extrabold text-amber-300">
                   💬 دردشة السينما المباشرة
@@ -2455,125 +2562,6 @@ export function WatchPartyWidget({
                 )}
               </aside>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* === 3. FLOATING NON-BLOCKING PLAYER === */}
-      {activeSession && !cinemaMode && (
-        <div
-          data-testid="watch-party-player"
-          className={`fixed z-[65] transition-all shadow-2xl border border-amber-400/45 bg-slate-950/95 text-white overflow-hidden ${
-            minimized
-              ? 'bottom-[68px] left-3 w-72 rounded-2xl'
-              : 'bottom-[68px] left-3 w-[min(95vw,440px)] rounded-2xl'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2 bg-gradient-to-l from-slate-900 via-[#161922] to-slate-900 px-3 py-2 border-b border-white/10">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400">
-                {activeSession.embedType === 'cloud_relay' ? (
-                  <Radio className="h-3.5 w-3.5 animate-pulse" />
-                ) : (
-                  <Tv className="h-3.5 w-3.5" />
-                )}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-xs font-extrabold text-white">
-                  {activeSession.mediaTitle}
-                </p>
-                <p className="truncate text-[10px] text-amber-300/90">
-                  {activeSession.scopeType === 'pm' ? '🎬 جلسة خاصة' : '🎬 سينما الغرفة'} •{' '}
-                  {activeSession.hostNickSnapshot}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                data-testid="watch-enter-cinema-btn"
-                onClick={() => {
-                  setMinimized(false);
-                  setCinemaMode(true);
-                }}
-                className="flex h-7 items-center gap-1 rounded-lg bg-amber-500/20 border border-amber-400/40 px-2 text-[10px] font-extrabold text-amber-200 hover:bg-amber-500/30"
-                title="وضع السينما الكامل"
-              >
-                <Maximize className="h-3 w-3" />
-                <span className="hidden sm:inline">سينما</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMuted((m) => !m)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
-                title={muted ? 'تشغيل الصوت' : 'كتم الصوت'}
-              >
-                {muted ? (
-                  <VolumeX className="h-3.5 w-3.5 text-rose-400" />
-                ) : (
-                  <Volume2 className="h-3.5 w-3.5" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setMinimized((v) => !v)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
-                title={minimized ? 'توسيع المشغل' : 'تصغير'}
-              >
-                {minimized ? (
-                  <Maximize2 className="h-3.5 w-3.5" />
-                ) : (
-                  <Minimize2 className="h-3.5 w-3.5" />
-                )}
-              </button>
-              {isHostOrAdmin ? (
-                <button
-                  type="button"
-                  disabled={busyControl}
-                  onClick={() => void handleStopSession(activeSession)}
-                  className="flex h-7 items-center gap-1 rounded-lg bg-rose-600 px-2 text-[10px] font-extrabold text-white hover:bg-rose-500 disabled:opacity-50"
-                >
-                  <Square className="h-3 w-3" />
-                  <span>إنهاء</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDismissedSessionIds((prev) => [...prev, activeSession.id])
-                  }
-                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-600/80 text-white hover:bg-rose-500"
-                  title="إخفاء المشغل (يمكنك العودة له من شريط المايكات)"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {visibleSessions.length > 1 && !minimized && (
-            <div className="flex items-center gap-1 overflow-x-auto bg-slate-900/90 px-2.5 py-1.5 border-b border-white/10">
-              {visibleSessions.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setSelectedSessionId(s.id)}
-                  className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
-                    s.id === activeSession.id
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'bg-white/10 text-slate-300 hover:bg-white/20'
-                  }`}
-                >
-                  {s.scopeType === 'pm' ? 'خاص' : 'الغرفة'}: {s.mediaTitle.slice(0, 18)}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className={minimized ? 'hidden' : 'block'}>
-            {renderMediaStage(false)}
-            {renderControlsFooter()}
           </div>
         </div>
       )}
