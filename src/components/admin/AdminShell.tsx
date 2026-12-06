@@ -13,17 +13,20 @@ import {
   Gift,
   Image as ImageIcon,
   KeyRound,
+  Megaphone,
   Menu,
   MessageSquare,
   Palette,
   ShieldAlert,
   ShieldBan,
   ShieldCheck,
+  Smile,
   Users,
   X,
 } from 'lucide-react';
 import type { AdminActorSummary, AdminTabKey, AdminTenantSummary } from './types';
 import { AnalyticsPanel } from './panels/AnalyticsPanel';
+import { AnnouncementsPanel } from './panels/AnnouncementsPanel';
 import { AuditLogPanel } from './panels/AuditLogPanel';
 import { BannersPanel } from './panels/BannersPanel';
 import { BansPanel } from './panels/BansPanel';
@@ -33,6 +36,7 @@ import { ModeratorsPanel } from './panels/ModeratorsPanel';
 import { RanksPanel } from './panels/RanksPanel';
 import { RoomsPanel } from './panels/RoomsPanel';
 import { RulesBuilderPanel } from './panels/RulesBuilderPanel';
+import { SmileysPanel } from './panels/SmileysPanel';
 import { StaffLoginPanel } from './panels/StaffLoginPanel';
 import { ThemeStudioPanel } from './panels/ThemeStudioPanel';
 import { VipNamesPanel } from './panels/VipNamesPanel';
@@ -54,11 +58,13 @@ const NAV_ITEMS: readonly NavItem[] = [
   { key: 'vip-names', label: 'الأسماء المميزة VIP', group: 'r4', icon: Crown },
   { key: 'word-filters', label: 'حظر الكلمات والفلاتر', group: 'r4', icon: ShieldBan },
   { key: 'rules', label: 'منشئ صفحة القوانين', group: 'r4', icon: BookOpen },
+  { key: 'smileys', label: 'السمايلات', group: 'r4', icon: Smile },
   { key: 'staff-login', label: 'صفحة دخول الإدارة', group: 'r4', icon: KeyRound },
-  // 10x Additional 6
+  // 10x Additional
   { key: 'analytics', label: 'التحليلات اللحظية', group: '10x', icon: BarChart3 },
   { key: 'theme', label: 'استوديو المظهر والهوية', group: '10x', icon: Palette },
   { key: 'rooms', label: 'مدير الغرف', group: '10x', icon: DoorOpen },
+  { key: 'announcements', label: 'مدير التنبيهات والإعلانات', group: '10x', icon: Megaphone },
   { key: 'bans', label: 'مركز الحظر', group: '10x', icon: Ban },
   { key: 'gifts-events', label: 'الهدايا والفعاليات', group: '10x', icon: Gift },
   { key: 'audit-logs', label: 'سجل التدقيق', group: '10x', icon: FileText },
@@ -257,9 +263,11 @@ export function AdminShell({
           {activeTab === 'vip-names' && <VipNamesPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'word-filters' && <WordFiltersPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'rules' && <RulesBuilderPanel slug={slug} onNotify={onNotify} />}
+          {activeTab === 'smileys' && <SmileysPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'staff-login' && <StaffLoginPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'theme' && <ThemeStudioPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'rooms' && <RoomsPanel slug={slug} onNotify={onNotify} />}
+          {activeTab === 'announcements' && <AnnouncementsPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'bans' && <BansPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'gifts-events' && <GiftsEventsPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'audit-logs' && <AuditLogPanel slug={slug} onNotify={onNotify} />}

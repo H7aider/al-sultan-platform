@@ -108,6 +108,13 @@ export async function PATCH(
     }
 
     if (typeof body.voiceEnabled === 'boolean') patch.voiceEnabled = body.voiceEnabled;
+    if (body.maxMics !== undefined) {
+      const mm = Number(body.maxMics);
+      if (!Number.isSafeInteger(mm) || mm < 0 || mm > 10) {
+        throw new AdminValidationError(400, 'INVALID_MAX_MICS', 'عدد المايكات يجب أن يكون بين 0 و 10');
+      }
+      patch.maxMics = mm;
+    }
     if (typeof body.isFrozen === 'boolean') patch.isFrozen = body.isFrozen;
     if (typeof body.isTemporary === 'boolean') patch.isTemporary = body.isTemporary;
     if (body.color !== undefined) {

@@ -1184,11 +1184,14 @@ export function RoomMicStage({
     }
   }
 
-  if (!room || !room.voiceEnabled) {
+  const roomMaxMics = Math.max(0, Math.min(10, Number(room?.maxMics ?? 5)));
+
+  if (!room || !room.voiceEnabled || roomMaxMics <= 0) {
     return null;
   }
 
-  const orderedSlots = [0, 1, 2, 3, 4].map(
+  const slotIndices = Array.from({ length: roomMaxMics }, (_, i) => i);
+  const orderedSlots = slotIndices.map(
     (idx) =>
       mics.find((m) => m.slotIndex === idx) ?? {
         id: idx,

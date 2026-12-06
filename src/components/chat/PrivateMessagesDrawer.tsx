@@ -18,13 +18,13 @@ import {
 import { hasPermission } from '@/lib/permissions';
 import { buildTenantFetchHeaders } from './fingerprint';
 import { uploadTenantMediaClient } from './media-client';
+import { SmileyPickerPanel, SmileyText } from './SmileyText';
 import type {
   ChatMemberDTO,
   PrivateMessageDTO,
   SerializableViewer,
+  SmileyDTO,
 } from './types';
-
-const PM_EMOJIS = ['😀', '😂', '😍', '❤️', '🌹', '🔥', '👍', '🙏', '✨', '👑', '🥰', '😎'];
 
 function formatRelMin(iso: string): string {
   const diffMin = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000));
@@ -258,6 +258,7 @@ interface PrivateChatDockedWindowProps {
   privateMessages: PrivateMessageDTO[];
   primaryColor: string;
   isClassic?: boolean;
+  smileys?: SmileyDTO[];
   onClose: () => void;
   onStartCall: (target: ChatMemberDTO, mode: 'audio' | 'video') => void;
   onMemberClick?: (memberId: number) => void;
@@ -277,6 +278,7 @@ export function PrivateChatDockedWindow({
   privateMessages,
   primaryColor,
   isClassic = false,
+  smileys = [],
   onClose,
   onStartCall,
   onMemberClick,
@@ -544,7 +546,7 @@ export function PrivateChatDockedWindow({
                       isClassic ? 'text-slate-800' : 'text-slate-200'
                     }`}
                   >
-                    {pm.content}
+                    <SmileyText text={pm.content} smileys={smileys} sizeClass="h-6 w-6" />
                   </p>
                   {pm.mediaId && (
                     <img
@@ -567,23 +569,12 @@ export function PrivateChatDockedWindow({
       )}
 
       {showEmoji && (
-        <div
-          className={`flex flex-wrap gap-1 border-t px-2 py-1.5 ${
-            isClassic
-              ? 'border-slate-200 bg-slate-50'
-              : 'border-white/10 bg-slate-950'
-          }`}
-        >
-          {PM_EMOJIS.map((em) => (
-            <button
-              key={em}
-              type="button"
-              onClick={() => setText((prev) => `${prev}${em}`)}
-              className="rounded p-1 text-sm hover:bg-black/10"
-            >
-              {em}
-            </button>
-          ))}
+        <div className="px-2 pt-2">
+          <SmileyPickerPanel
+            smileys={smileys}
+            isClassic={isClassic}
+            onInsert={(token) => setText((prev) => `${prev}${token}`)}
+          />
         </div>
       )}
 

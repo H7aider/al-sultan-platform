@@ -128,6 +128,8 @@ export type AdminTabKey =
   | 'staff-login'
   | 'theme'
   | 'rooms'
+  | 'announcements'
+  | 'smileys'
   | 'bans'
   | 'gifts-events'
   | 'audit-logs';
@@ -322,6 +324,7 @@ export interface AdminRoomItem {
   minLikes: number;
   maxUsers: number;
   voiceEnabled: boolean;
+  maxMics: number;
   micMinLikes: number;
   isTemporary: boolean;
   isFrozen: boolean;

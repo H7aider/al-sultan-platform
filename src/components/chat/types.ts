@@ -1,6 +1,9 @@
 import type React from 'react';
 import type { PermissionKey } from '@/lib/permissions';
 import type { LikeRequirementsConfig } from '@/lib/like-gates';
+import type { SmileyDTO } from '@/lib/default-smileys';
+
+export type { SmileyDTO };
 
 export type PlatformRoleType = 'super_admin' | 'support' | 'owner';
 export type PlatformBadgeType = 'super_admin' | 'support' | null;
@@ -60,6 +63,8 @@ export interface SerializableViewer {
   nickColor: string;
   msgColor: string;
   msgBg: string | null;
+  fontFamily: string;
+  fontSize: number;
   statusBio: string | null;
   country: string;
   pmDisabled: boolean;
@@ -103,6 +108,7 @@ export interface ChatMemberDTO {
   nickColor: string;
   msgColor: string;
   msgBg: string | null;
+  fontFamily?: string;
   vipStyleJson: Record<string, unknown> | null;
   isFeaturedVip: boolean;
   avatarMediaId: string | null;
@@ -132,6 +138,7 @@ export interface ChatRoomDTO {
   minLikes: number;
   maxUsers: number;
   voiceEnabled: boolean;
+  maxMics: number;
   micMinLikes: number;
   isTemporary: boolean;
   isFrozen: boolean;
@@ -184,6 +191,7 @@ export interface ChatMessageDTO {
   senderNickSnapshot: string;
   senderRankSnapshot: string | null;
   senderColorSnapshot: string | null;
+  senderFontSnapshot?: string | null;
   platformBadge: PlatformBadgeType;
   kind: 'text' | 'image' | 'system' | 'gift' | 'quiz' | 'poll' | 'announcement';
   content: string;
@@ -191,6 +199,7 @@ export interface ChatMessageDTO {
   replyToMessageId: number | null;
   whisperTargetMemberId?: number | null;
   mentionsJson: string[] | null;
+  metadataJson?: Record<string, unknown> | null;
   reactionsJson: Record<string, number[]> | null;
   createdAt: string;
 }

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
 import { matchWordFilters } from '@/lib/arabic';
 import { checkLikeRequirement } from '@/lib/like-gates';
+import { normalizeChatFontId, normalizeChatFontSize } from '@/lib/chat-fonts';
 import { fetchTenantMedia } from '@/lib/media';
 import {
   getRouteParams,
@@ -33,6 +34,8 @@ export async function PATCH(
       nickColor?: string;
       msgColor?: string;
       msgBg?: string | null;
+      fontFamily?: string;
+      fontSize?: number;
       statusBio?: string | null;
       country?: string;
       avatarMediaId?: string | null;
@@ -158,6 +161,12 @@ export async function PATCH(
     }
     if (typeof body.msgColor === 'string' && HEX_COLOR_RE.test(body.msgColor.trim())) {
       patch.msgColor = body.msgColor.trim();
+    }
+    if (body.fontFamily !== undefined) {
+      patch.fontFamily = normalizeChatFontId(body.fontFamily);
+    }
+    if (body.fontSize !== undefined) {
+      patch.fontSize = normalizeChatFontSize(body.fontSize);
     }
     if (body.msgBg === null || body.msgBg === '') {
       patch.msgBg = null;

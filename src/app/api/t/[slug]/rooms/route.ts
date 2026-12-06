@@ -43,6 +43,7 @@ export async function POST(
       minLikes?: number;
       maxUsers?: number;
       voiceEnabled?: boolean;
+      maxMics?: number;
       micMinLikes?: number;
       isTemporary?: boolean;
       color?: string;
@@ -82,6 +83,10 @@ export async function POST(
     const passwordHash = rawPassword.length > 0 ? await hashPassword(rawPassword) : null;
     const minLikes = Math.max(0, Math.min(100_000, Number(body.minLikes ?? 0) || 0));
     const maxUsers = Math.max(2, Math.min(500, Number(body.maxUsers ?? 50) || 50));
+    const maxMics =
+      body.maxMics !== undefined
+        ? Math.max(0, Math.min(10, Math.trunc(Number(body.maxMics) || 0)))
+        : 5;
     const micMinLikes = Math.max(0, Math.min(100_000, Number(body.micMinLikes ?? 0) || 0));
     const color =
       typeof body.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(body.color.trim())
@@ -97,6 +102,7 @@ export async function POST(
       minLikes,
       maxUsers,
       voiceEnabled: body.voiceEnabled ?? true,
+      maxMics,
       micMinLikes,
       isTemporary,
       isDefault: false,

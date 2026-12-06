@@ -31,16 +31,22 @@ import {
   privateMessages,
   roomMics,
   rooms,
+  scheduledAnnouncements,
   tenantMedia,
   tenantMembers,
   tenantRanks,
   tenants,
   tenantSessions,
   tenantSettings,
+  tenantSmileys,
+  wallPosts,
   watchLogs,
   wordFilters,
 } from '../db/schema';
 import { normalizeArabicIdentifier, normalizeArabicText } from './arabic';
+import { DEFAULT_ANIMATED_SMILEYS } from './default-smileys';
+
+const seededSmileysTenants = new Set<number>();
 
 export class DalError extends Error {
   constructor(
@@ -846,6 +852,7 @@ export function createTenantScope(tenantId: number) {
       minLikes?: number;
       maxUsers?: number;
       voiceEnabled?: boolean;
+      maxMics?: number;
       micMinLikes?: number;
       isTemporary?: boolean;
       isDefault?: boolean;
@@ -853,6 +860,7 @@ export function createTenantScope(tenantId: number) {
       createdByMemberId?: number | null;
     }) {
       const now = new Date();
+      const maxMics = Math.max(0, Math.min(10, Math.trunc(input.maxMics ?? 5)));
       const [res] = await db.insert(rooms).values({
         tenantId: tid,
         name: input.name.trim(),
@@ -863,6 +871,7 @@ export function createTenantScope(tenantId: number) {
         minLikes: input.minLikes ?? 0,
         maxUsers: input.maxUsers ?? 50,
         voiceEnabled: input.voiceEnabled ?? true,
+        maxMics,
         micMinLikes: input.micMinLikes ?? 0,
         isTemporary: input.isTemporary ?? false,
         isFrozen: false,
@@ -874,7 +883,8 @@ export function createTenantScope(tenantId: number) {
       });
 
       const roomId = Number(res.insertId);
-      for (let slot = 0; slot < 5; slot++) {
+      const slotsToCreate = Math.max(5, maxMics);
+      for (let slot = 0; slot < slotsToCreate; slot++) {
         await db.insert(roomMics).values({
           tenantId: tid,
           roomId,
@@ -1121,6 +1131,7 @@ export function createTenantScope(tenantId: number) {
       senderNickSnapshot: string;
       senderRankSnapshot?: string | null;
       senderColorSnapshot?: string | null;
+      senderFontSnapshot?: string | null;
       platformBadge?: string | null;
       kind?: 'text' | 'image' | 'system' | 'gift' | 'quiz' | 'poll' | 'announcement';
       content: string;
@@ -1128,6 +1139,7 @@ export function createTenantScope(tenantId: number) {
       replyToMessageId?: number | null;
       whisperTargetMemberId?: number | null;
       mentionsJson?: string[] | null;
+      metadataJson?: Record<string, unknown> | null;
     }) {
       const now = new Date();
       const [res] = await db.insert(messages).values({
@@ -1137,6 +1149,7 @@ export function createTenantScope(tenantId: number) {
         senderNickSnapshot: input.senderNickSnapshot,
         senderRankSnapshot: input.senderRankSnapshot ?? null,
         senderColorSnapshot: input.senderColorSnapshot ?? null,
+        senderFontSnapshot: input.senderFontSnapshot ?? null,
         platformBadge: input.platformBadge ?? null,
         kind: input.kind ?? 'text',
         content: input.content,
@@ -1144,6 +1157,7 @@ export function createTenantScope(tenantId: number) {
         replyToMessageId: input.replyToMessageId ?? null,
         whisperTargetMemberId: input.whisperTargetMemberId ?? null,
         mentionsJson: input.mentionsJson ?? null,
+        metadataJson: input.metadataJson ?? null,
         isDeleted: false,
         createdAt: now,
       });
@@ -1357,7 +1371,17 @@ export function createTenantScope(tenantId: number) {
     async insertMedia(input: {
       id: string;
       uploaderMemberId: number | null;
-      kind: 'avatar' | 'cover' | 'banner' | 'chat' | 'wall' | 'room' | 'logo' | 'gift';
+      kind:
+        | 'avatar'
+        | 'cover'
+        | 'banner'
+        | 'chat'
+        | 'wall'
+        | 'room'
+        | 'logo'
+        | 'gift'
+        | 'smiley'
+        | 'announcement';
       mimeType: string;
       sizeBytes: number;
       data: Buffer;
@@ -1817,6 +1841,326 @@ export function createTenantScope(tenantId: number) {
         .orderBy(desc(announcements.id))
         .limit(1);
       return row ?? null;
+    },
+
+    async getLatestWallPostId(): Promise<number> {
+      const [row] = await db
+        .select({ maxId: sql<number>`COALESCE(MAX(${wallPosts.id}), 0)` })
+        .from(wallPosts)
+        .where(eq(wallPosts.tenantId, tid));
+      return Number(row?.maxId ?? 0);
+    },
+
+    /**
+     * Counts EVERY wall post created after `afterWallPostId` (excluding own posts),
+     * including overflow posts archived beyond the 100-post live cap, so unread notifications
+     * accurately reflect total passed posts (e.g. 259) until the user opens the Wall.
+     */
+    async getWallUnreadStats(
+      afterWallPostId: number,
+      excludeMemberId?: number
+    ): Promise<{ unreadCount: number; latestWallPostId: number }> {
+      const latestWallPostId = await this.getLatestWallPostId();
+      if (afterWallPostId <= 0 || latestWallPostId <= afterWallPostId) {
+        return { unreadCount: 0, latestWallPostId };
+      }
+      const conds: SQL[] = [
+        eq(wallPosts.tenantId, tid),
+        gt(wallPosts.id, afterWallPostId),
+      ];
+      if (excludeMemberId && excludeMemberId > 0) {
+        conds.push(ne(wallPosts.authorMemberId, excludeMemberId));
+      }
+      const [row] = await db
+        .select({ cnt: sql<number>`COUNT(*)` })
+        .from(wallPosts)
+        .where(and(...conds));
+      return {
+        unreadCount: Number(row?.cnt ?? 0),
+        latestWallPostId,
+      };
+    },
+
+    // --- Scheduled Periodic Announcements ---
+    async listScheduledAnnouncements() {
+      return db
+        .select()
+        .from(scheduledAnnouncements)
+        .where(eq(scheduledAnnouncements.tenantId, tid))
+        .orderBy(desc(scheduledAnnouncements.id));
+    },
+
+    async getScheduledAnnouncementById(id: number) {
+      const [row] = await db
+        .select()
+        .from(scheduledAnnouncements)
+        .where(
+          and(
+            eq(scheduledAnnouncements.tenantId, tid),
+            eq(scheduledAnnouncements.id, id)
+          )
+        )
+        .limit(1);
+      return row ?? null;
+    },
+
+    async createScheduledAnnouncement(input: {
+      title: string;
+      content: string;
+      titleColor?: string;
+      textColor?: string;
+      bgColor?: string;
+      avatarMediaId?: string | null;
+      roomId?: number | null;
+      intervalMinutes?: number;
+      isActive?: boolean;
+      createdByMemberId?: number | null;
+    }) {
+      const now = new Date();
+      const [res] = await db.insert(scheduledAnnouncements).values({
+        tenantId: tid,
+        title: input.title.trim().slice(0, 100),
+        content: input.content.trim().slice(0, 1200),
+        titleColor: input.titleColor || '#dc2626',
+        textColor: input.textColor || '#111827',
+        bgColor: input.bgColor || '#fffbeb',
+        avatarMediaId: input.avatarMediaId ?? null,
+        roomId: input.roomId ?? null,
+        intervalMinutes: Math.max(1, Math.min(1440, Math.trunc(input.intervalMinutes ?? 10))),
+        isActive: input.isActive ?? true,
+        lastSentAt: null,
+        createdByMemberId: input.createdByMemberId ?? null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      return this.getScheduledAnnouncementById(Number(res.insertId));
+    },
+
+    async updateScheduledAnnouncement(
+      id: number,
+      patch: Partial<Omit<typeof scheduledAnnouncements.$inferInsert, 'id' | 'tenantId'>>
+    ) {
+      await db
+        .update(scheduledAnnouncements)
+        .set({ ...patch, updatedAt: new Date() })
+        .where(
+          and(
+            eq(scheduledAnnouncements.tenantId, tid),
+            eq(scheduledAnnouncements.id, id)
+          )
+        );
+      return this.getScheduledAnnouncementById(id);
+    },
+
+    async deleteScheduledAnnouncement(id: number): Promise<boolean> {
+      const [res] = await db
+        .delete(scheduledAnnouncements)
+        .where(
+          and(
+            eq(scheduledAnnouncements.tenantId, tid),
+            eq(scheduledAnnouncements.id, id)
+          )
+        );
+      return res.affectedRows > 0;
+    },
+
+    async dispatchDueScheduledAnnouncements(tenantLogoMediaId: string | null): Promise<number> {
+      const rows = await db
+        .select()
+        .from(scheduledAnnouncements)
+        .where(
+          and(
+            eq(scheduledAnnouncements.tenantId, tid),
+            eq(scheduledAnnouncements.isActive, true)
+          )
+        );
+      if (rows.length === 0) return 0;
+
+      const now = new Date();
+      const due = rows.filter((a) => {
+        if (!a.lastSentAt) return true;
+        return now.getTime() - a.lastSentAt.getTime() >= a.intervalMinutes * 60_000;
+      });
+      if (due.length === 0) return 0;
+
+      const allRooms = await this.listRooms();
+      if (allRooms.length === 0) return 0;
+      const roomMap = new Map(allRooms.map((r) => [r.id, r]));
+      const onlineMembers = await this.listOnlineMembers({ includeStealth: true, limit: 500 });
+      const activeRoomIds = Array.from(
+        new Set(
+          onlineMembers
+            .map((m) => m.currentRoomId)
+            .filter((rid): rid is number => rid !== null && roomMap.has(rid))
+        )
+      );
+      if (activeRoomIds.length === 0) {
+        const def = allRooms.find((r) => r.isDefault) ?? allRooms[0];
+        if (def) activeRoomIds.push(def.id);
+      }
+
+      let dispatched = 0;
+      for (const ann of due) {
+        // Optimistic lock on lastSentAt so concurrent /sync calls never duplicate a scheduled broadcast
+        const lockConds: SQL[] = [
+          eq(scheduledAnnouncements.tenantId, tid),
+          eq(scheduledAnnouncements.id, ann.id),
+          eq(scheduledAnnouncements.isActive, true),
+        ];
+        if (ann.lastSentAt) {
+          lockConds.push(eq(scheduledAnnouncements.lastSentAt, ann.lastSentAt));
+        } else {
+          lockConds.push(isNull(scheduledAnnouncements.lastSentAt));
+        }
+        const [upd] = await db
+          .update(scheduledAnnouncements)
+          .set({ lastSentAt: now, updatedAt: now })
+          .where(and(...lockConds));
+        if (upd.affectedRows === 0) continue;
+
+        const targetRoomIds =
+          ann.roomId && roomMap.has(ann.roomId) ? [ann.roomId] : activeRoomIds;
+        for (const rid of targetRoomIds) {
+          await this.insertMessage({
+            roomId: rid,
+            senderMemberId: ann.createdByMemberId ?? 0,
+            senderNickSnapshot: ann.title,
+            senderRankSnapshot: 'إعلان',
+            senderColorSnapshot: ann.titleColor,
+            kind: 'announcement',
+            content: ann.content,
+            metadataJson: {
+              title: ann.title,
+              titleColor: ann.titleColor,
+              textColor: ann.textColor,
+              bgColor: ann.bgColor,
+              avatarMediaId: ann.avatarMediaId ?? tenantLogoMediaId ?? null,
+              isPeriodic: true,
+              announcementId: ann.id,
+            },
+          });
+        }
+        dispatched += 1;
+      }
+      return dispatched;
+    },
+
+    // --- Interactive & Animated Tenant Smileys ---
+    async ensureDefaultSmileysSeeded(): Promise<void> {
+      if (seededSmileysTenants.has(tid)) return;
+      const [existing] = await db
+        .select({ cnt: sql<number>`COUNT(*)` })
+        .from(tenantSmileys)
+        .where(eq(tenantSmileys.tenantId, tid));
+      if (Number(existing?.cnt ?? 0) === 0) {
+        const now = new Date();
+        for (const s of DEFAULT_ANIMATED_SMILEYS) {
+          try {
+            await db.insert(tenantSmileys).values({
+              tenantId: tid,
+              code: s.code,
+              label: s.label,
+              mediaId: null,
+              imageUrl: s.imageUrl,
+              category: s.category,
+              sortOrder: s.sortOrder,
+              isActive: true,
+              createdAt: now,
+            });
+          } catch {
+            // ignore concurrent duplicate seed
+          }
+        }
+      }
+      seededSmileysTenants.add(tid);
+    },
+
+    async restoreDefaultSmileys(): Promise<number> {
+      const now = new Date();
+      let inserted = 0;
+      for (const s of DEFAULT_ANIMATED_SMILEYS) {
+        try {
+          await db.insert(tenantSmileys).values({
+            tenantId: tid,
+            code: s.code,
+            label: s.label,
+            mediaId: null,
+            imageUrl: s.imageUrl,
+            category: s.category,
+            sortOrder: s.sortOrder,
+            isActive: true,
+            createdAt: now,
+          });
+          inserted += 1;
+        } catch {
+          // code already exists — keep admin customization untouched
+        }
+      }
+      seededSmileysTenants.add(tid);
+      return inserted;
+    },
+
+    async listSmileys(onlyActive = true) {
+      await this.ensureDefaultSmileysSeeded();
+      const conds: SQL[] = [eq(tenantSmileys.tenantId, tid)];
+      if (onlyActive) conds.push(eq(tenantSmileys.isActive, true));
+      return db
+        .select()
+        .from(tenantSmileys)
+        .where(and(...conds))
+        .orderBy(asc(tenantSmileys.sortOrder), asc(tenantSmileys.id));
+    },
+
+    async createSmiley(input: {
+      code: string;
+      label: string;
+      mediaId?: string | null;
+      imageUrl?: string | null;
+      category?: string;
+      sortOrder?: number;
+    }) {
+      const now = new Date();
+      const [res] = await db.insert(tenantSmileys).values({
+        tenantId: tid,
+        code: input.code.trim().slice(0, 32),
+        label: input.label.trim().slice(0, 80),
+        mediaId: input.mediaId ?? null,
+        imageUrl: input.imageUrl ?? null,
+        category: input.category || 'custom',
+        sortOrder: input.sortOrder ?? 100,
+        isActive: true,
+        createdAt: now,
+      });
+      seededSmileysTenants.add(tid);
+      const [row] = await db
+        .select()
+        .from(tenantSmileys)
+        .where(and(eq(tenantSmileys.tenantId, tid), eq(tenantSmileys.id, Number(res.insertId))))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async updateSmiley(
+      id: number,
+      patch: Partial<Omit<typeof tenantSmileys.$inferInsert, 'id' | 'tenantId'>>
+    ) {
+      await db
+        .update(tenantSmileys)
+        .set(patch)
+        .where(and(eq(tenantSmileys.tenantId, tid), eq(tenantSmileys.id, id)));
+      const [row] = await db
+        .select()
+        .from(tenantSmileys)
+        .where(and(eq(tenantSmileys.tenantId, tid), eq(tenantSmileys.id, id)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async deleteSmiley(id: number): Promise<boolean> {
+      const [res] = await db
+        .delete(tenantSmileys)
+        .where(and(eq(tenantSmileys.tenantId, tid), eq(tenantSmileys.id, id)));
+      return res.affectedRows > 0;
     },
   };
 }

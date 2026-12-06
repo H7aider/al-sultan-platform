@@ -26,6 +26,7 @@ import type {
   LobbyPreviewMember,
   RoomMicDTO,
   SerializableViewer,
+  SmileyDTO,
   TenantPublicInfo,
   TenantRankDTO,
 } from '../types';
@@ -44,6 +45,7 @@ import {
   resolveDefaultRoomId,
   resolveMemberEffectiveRank,
   serializeSelfContext,
+  serializeSmileyRow,
   toPlatformBadge,
 } from './chat-helpers';
 
@@ -157,6 +159,8 @@ export interface TenantBootstrapData {
   onlineMembers: ChatMemberDTO[];
   initialMessages: ChatMessageDTO[];
   initialMessageCursor: number;
+  latestWallPostId: number;
+  smileys: SmileyDTO[];
   ignoredIds: number[];
   gifts: GiftDTO[];
   banners: BannerDTO[];
@@ -278,6 +282,8 @@ export async function loadChatBootstrap(
     activeRoomMics,
     rawMessages,
     latestRoomMessageId,
+    latestWallPostId,
+    smileysRows,
   ] = await Promise.all([
     scope.listRanks(),
     getSanitizedRoomsWithCounts(scope),
@@ -298,6 +304,8 @@ export async function loadChatBootstrap(
         })
       : Promise.resolve([]),
     activeRoomId ? scope.getLatestMessageId(activeRoomId) : Promise.resolve(0),
+    scope.getLatestWallPostId(),
+    scope.listSmileys(true),
   ]);
 
   const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
@@ -320,6 +328,8 @@ export async function loadChatBootstrap(
       .filter((m) => !ignoredSet.has(m.senderMemberId))
       .map(mapMessageToDTO),
     initialMessageCursor,
+    latestWallPostId,
+    smileys: smileysRows.map((s) => serializeSmileyRow(s, tenant.slug)),
     ignoredIds,
     gifts: giftsList.map((g) => ({
       id: g.id,

@@ -17,7 +17,9 @@ export type MediaKind =
   | 'wall'
   | 'room'
   | 'logo'
-  | 'gift';
+  | 'gift'
+  | 'smiley'
+  | 'announcement';
 
 export class MediaError extends Error {
   constructor(

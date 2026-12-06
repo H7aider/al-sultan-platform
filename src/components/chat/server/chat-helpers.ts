@@ -24,9 +24,11 @@ import {
   tenantMembers,
   tenantRanks,
   tenantSessions,
+  tenantSmileys,
   webrtcSignals,
   messages,
 } from '@/db/schema';
+import type { SmileyDTO } from '@/lib/default-smileys';
 import type { TenantAuthContext } from '@/lib/auth';
 import {
   ALL_PERMISSIONS_MASK,
@@ -205,6 +207,7 @@ export function mapMemberToDTO(
     nickColor: member.nickColor,
     msgColor: member.msgColor,
     msgBg: member.msgBg,
+    fontFamily: member.fontFamily || 'cairo',
     vipStyleJson: member.vipStyleJson ?? null,
     isFeaturedVip: member.isFeaturedVip,
     avatarMediaId: member.avatarMediaId,
@@ -295,6 +298,7 @@ export function buildSanitizedRoomsWithCounts(
     minLikes: r.minLikes,
     maxUsers: r.maxUsers,
     voiceEnabled: r.voiceEnabled,
+    maxMics: Math.max(0, Math.min(10, Number(r.maxMics ?? 5))),
     micMinLikes: r.micMinLikes,
     isTemporary: r.isTemporary,
     isFrozen: r.isFrozen,
@@ -627,6 +631,34 @@ export async function claimRoomMicSlot(
       )
     );
 
+  // Ensure the slot row exists (supports dynamic maxMics up to 10 on pre-existing rooms)
+  const [slotRow] = await db
+    .select({ id: roomMics.id })
+    .from(roomMics)
+    .where(
+      and(
+        eq(roomMics.tenantId, tenantId),
+        eq(roomMics.roomId, roomId),
+        eq(roomMics.slotIndex, slotIndex)
+      )
+    )
+    .limit(1);
+  if (!slotRow) {
+    try {
+      await db.insert(roomMics).values({
+        tenantId,
+        roomId,
+        slotIndex,
+        holderMemberId: null,
+        isMutedByMod: false,
+        isSpeaking: false,
+        updatedAt: new Date(),
+      });
+    } catch {
+      // ignore concurrent insert
+    }
+  }
+
   // Atomically claim the requested slot if empty, resetting any stale mod mute
   const [res] = await db
     .update(roomMics)
@@ -845,6 +877,7 @@ export function mapMessageToDTO(m: typeof messages.$inferSelect): ChatMessageDTO
     senderNickSnapshot: m.senderNickSnapshot,
     senderRankSnapshot: m.senderRankSnapshot,
     senderColorSnapshot: m.senderColorSnapshot,
+    senderFontSnapshot: m.senderFontSnapshot ?? null,
     platformBadge:
       m.platformBadge === 'super_admin' || m.platformBadge === 'support'
         ? m.platformBadge
@@ -855,6 +888,7 @@ export function mapMessageToDTO(m: typeof messages.$inferSelect): ChatMessageDTO
     replyToMessageId: m.replyToMessageId,
     whisperTargetMemberId: m.whisperTargetMemberId ?? null,
     mentionsJson: m.mentionsJson ?? null,
+    metadataJson: m.metadataJson ?? null,
     reactionsJson: m.reactionsJson ?? null,
     createdAt: m.createdAt.toISOString(),
   };
@@ -908,6 +942,8 @@ export function serializeSelfContext(
     nickColor: member.nickColor,
     msgColor: member.msgColor,
     msgBg: member.msgBg,
+    fontFamily: member.fontFamily || 'cairo',
+    fontSize: Math.max(11, Math.min(22, Number(member.fontSize ?? 14))),
     statusBio: member.statusBio,
     country: member.country,
     pmDisabled: member.pmDisabled,
@@ -1023,4 +1059,24 @@ export async function checkTenantRoomCapacity(
     .from(rooms)
     .where(eq(rooms.tenantId, tenantId));
   return Number(row?.count ?? 0);
+}
+
+export function serializeSmileyRow(
+  row: typeof tenantSmileys.$inferSelect,
+  slug: string
+): SmileyDTO {
+  const src = row.mediaId
+    ? `/api/t/${encodeURIComponent(slug)}/media/${row.mediaId}`
+    : row.imageUrl || '';
+  return {
+    id: row.id,
+    code: row.code,
+    label: row.label,
+    src,
+    mediaId: row.mediaId ?? null,
+    imageUrl: row.imageUrl ?? null,
+    category: row.category || 'custom',
+    sortOrder: row.sortOrder ?? 0,
+    isActive: row.isActive,
+  };
 }

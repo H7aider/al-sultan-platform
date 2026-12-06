@@ -30,6 +30,11 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import {
+  normalizeChatFontId,
+  normalizeChatFontSize,
+  resolveChatFontCss,
+} from '@/lib/chat-fonts';
 import { hasPermission } from '@/lib/permissions';
 import type { TenantBootstrapData } from './server/tenant-server';
 import { buildTenantFetchHeaders } from './fingerprint';
@@ -66,6 +71,7 @@ import type {
   PrivateMessageDTO,
   RoomMicDTO,
   SerializableViewer,
+  SmileyDTO,
   TenantPublicInfo,
   WebRtcSignalDTO,
 } from './types';
@@ -115,6 +121,17 @@ export function ChatWorkspace({
   );
   const [activeEvent, setActiveEvent] = useState<ActiveEventDTO | null>(
     initialData.activeEvent
+  );
+  const [smileys, setSmileys] = useState<SmileyDTO[]>(initialData.smileys ?? []);
+  const [wallUnreadCount, setWallUnreadCount] = useState<number>(0);
+
+  // Font Family (applies to self immediately + persists to profile for outgoing messages)
+  // and Font Size (personal chat reading density)
+  const [chatFontFamily, setChatFontFamily] = useState<string>(() =>
+    normalizeChatFontId(initialData.viewer.fontFamily)
+  );
+  const [chatFontSize, setChatFontSize] = useState<number>(() =>
+    normalizeChatFontSize(initialData.viewer.fontSize)
   );
 
   // Navigation & Drawers
@@ -203,6 +220,9 @@ export function ChatWorkspace({
   const afterPmIdRef = useRef<number>(0);
   const afterSignalIdRef = useRef<number>(0);
   const afterAlertIdRef = useRef<number>(0);
+  const lastSeenWallPostIdRef = useRef<number>(initialData.latestWallPostId ?? 0);
+  const latestWallPostIdRef = useRef<number>(initialData.latestWallPostId ?? 0);
+  const wallOpenRef = useRef<boolean>(false);
   const activeRoomIdRef = useRef<number | null>(initialData.activeRoomId);
   const dockedPmPeerIdRef = useRef<number | null>(null);
   const syncInFlightRef = useRef<boolean>(false);
@@ -222,6 +242,90 @@ export function ChatWorkspace({
   useEffect(() => {
     dockedPmPeerIdRef.current = dockedPmPeerId;
   }, [dockedPmPeerId]);
+
+  useEffect(() => {
+    wallOpenRef.current = wallOpen;
+  }, [wallOpen]);
+
+  // Restore saved local font preferences on mount (keeps personal density across sessions)
+  const fontPrefHydratedRef = useRef(false);
+  useEffect(() => {
+    if (fontPrefHydratedRef.current) return;
+    fontPrefHydratedRef.current = true;
+    try {
+      const savedSize = window.localStorage.getItem(`alsultan_font_size_${tenant.slug}`);
+      if (savedSize) {
+        const parsed = normalizeChatFontSize(savedSize);
+        if (parsed !== chatFontSize) {
+          window.setTimeout(() => setChatFontSize(parsed), 0);
+        }
+      }
+      const savedFont = window.localStorage.getItem(`alsultan_font_family_${tenant.slug}`);
+      if (savedFont) {
+        const parsed = normalizeChatFontId(savedFont);
+        if (parsed !== chatFontFamily) {
+          window.setTimeout(() => setChatFontFamily(parsed), 0);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenant.slug]);
+
+  const handleChangeFontFamily = useCallback(
+    (nextFont: string) => {
+      const normalized = normalizeChatFontId(nextFont);
+      setChatFontFamily(normalized);
+      try {
+        window.localStorage.setItem(`alsultan_font_family_${tenant.slug}`, normalized);
+      } catch {
+        // ignore
+      }
+      void fetch(`/api/t/${encodeURIComponent(tenant.slug)}/auth/profile`, {
+        method: 'PATCH',
+        headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify({ fontFamily: normalized }),
+      }).catch(() => {});
+    },
+    [tenant.slug]
+  );
+
+  const handleChangeFontSize = useCallback(
+    (nextSize: number) => {
+      const normalized = normalizeChatFontSize(nextSize);
+      setChatFontSize(normalized);
+      try {
+        window.localStorage.setItem(`alsultan_font_size_${tenant.slug}`, String(normalized));
+      } catch {
+        // ignore
+      }
+      void fetch(`/api/t/${encodeURIComponent(tenant.slug)}/auth/profile`, {
+        method: 'PATCH',
+        headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify({ fontSize: normalized }),
+      }).catch(() => {});
+    },
+    [tenant.slug]
+  );
+
+  const openOrToggleWall = useCallback((forceOpen?: boolean) => {
+    setWallOpen((prev) => {
+      const next = forceOpen !== undefined ? forceOpen : !prev;
+      if (next) {
+        lastSeenWallPostIdRef.current = Math.max(
+          lastSeenWallPostIdRef.current,
+          latestWallPostIdRef.current
+        );
+        setWallUnreadCount(0);
+      }
+      return next;
+    });
+    setPmInboxOpen(false);
+    setSettingsOpen(false);
+    setCenterTab('chat');
+    setMobileTab('chat');
+  }, []);
 
   // Mobile virtual-keyboard viewport lock:
   // Keeps the fixed chat shell + bottom tab bar + drawers flush with visualViewport
@@ -462,6 +566,7 @@ export function ChatWorkspace({
           afterPmId: String(afterPmIdRef.current),
           afterSignalId: String(afterSignalIdRef.current),
           afterAlertId: String(afterAlertIdRef.current),
+          afterWallPostId: String(lastSeenWallPostIdRef.current),
         });
 
         const res = await fetch(
@@ -516,6 +621,9 @@ export function ChatWorkspace({
           announcement: AnnouncementDTO | null;
           banners: BannerDTO[];
           activeEvent: ActiveEventDTO | null;
+          wallUnreadCount?: number;
+          latestWallPostId?: number;
+          smileys?: SmileyDTO[];
         };
 
         if (startEpoch !== syncEpochRef.current) {
@@ -529,6 +637,24 @@ export function ChatWorkspace({
         setBanners(data.banners);
         setAnnouncement(data.announcement);
         setActiveEvent(data.activeEvent);
+        if (Array.isArray(data.smileys)) {
+          setSmileys(data.smileys);
+        }
+        if (typeof data.latestWallPostId === 'number') {
+          latestWallPostIdRef.current = Math.max(
+            latestWallPostIdRef.current,
+            data.latestWallPostId
+          );
+          if (wallOpenRef.current) {
+            lastSeenWallPostIdRef.current = Math.max(
+              lastSeenWallPostIdRef.current,
+              latestWallPostIdRef.current
+            );
+            setWallUnreadCount(0);
+          } else if (typeof data.wallUnreadCount === 'number') {
+            setWallUnreadCount(data.wallUnreadCount);
+          }
+        }
 
         const serverRoomId =
           data.activeRoomState?.room?.id ?? data.self.currentRoomId ?? null;
@@ -1013,6 +1139,7 @@ export function ChatWorkspace({
   return (
     <div
       ref={workspaceRootRef}
+      style={{ fontFamily: resolveChatFontCss(chatFontFamily) }}
       className={`fixed inset-x-0 top-0 flex h-[100dvh] flex-col overflow-hidden ${
         isClassic ? 'bg-white text-slate-900' : 'bg-slate-950'
       }`}
@@ -1116,13 +1243,10 @@ export function ChatWorkspace({
 
           <button
             type="button"
-            onClick={() => {
-              setWallOpen((v) => !v);
-              setPmInboxOpen(false);
-              setSettingsOpen(false);
-            }}
+            onClick={() => openOrToggleWall()}
+            data-testid="header-wall-btn"
             className={`hidden lg:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
-              wallOpen
+              wallOpen || wallUnreadCount > 0
                 ? 'border-amber-400/60 bg-amber-500/20 text-amber-300'
                 : 'border-white/10 bg-slate-950/70 text-slate-200 hover:text-white'
             }`}
@@ -1130,6 +1254,14 @@ export function ChatWorkspace({
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-400" />
             <span>الحائط</span>
+            {wallUnreadCount > 0 && (
+              <span
+                data-testid="header-wall-unread-badge"
+                className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950"
+              >
+                {wallUnreadCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -1267,15 +1399,12 @@ export function ChatWorkspace({
             rooms={rooms}
             activeRoomId={activeRoomId}
             activeCenterTab={wallOpen ? 'wall' : centerTab}
+            wallUnreadCount={wallUnreadCount}
             sidebarBanners={sidebarBanners}
             primaryColor={tenant.settings.primaryColor}
             onSelectCenterTab={(tab) => {
               if (tab === 'wall') {
-                setWallOpen(true);
-                setPmInboxOpen(false);
-                setSettingsOpen(false);
-                setCenterTab('chat');
-                setMobileTab('chat');
+                openOrToggleWall(true);
                 return;
               }
               setWallOpen(false);
@@ -1345,6 +1474,7 @@ export function ChatWorkspace({
                   privateMessages={privateMessages}
                   primaryColor={tenant.settings.primaryColor}
                   isClassic={isClassic}
+                  smileys={smileys}
                   onClose={() => setDockedPmPeerId(null)}
                   onStartCall={(target, mode) => setOutgoingCall({ target, mode })}
                   onMemberClick={handleMemberClickById}
@@ -1359,6 +1489,9 @@ export function ChatWorkspace({
                 chatLogoMediaId={tenant.logoMediaId}
                 primaryColor={tenant.settings.primaryColor}
                 isClassic={isClassic}
+                viewerFontSize={chatFontSize}
+                viewerFontFamily={chatFontFamily}
+                smileys={smileys}
                 tenantWelcomeMessage={tenant.settings.welcomeMessage}
                 roomWelcomeMessage={activeRoom?.welcomeMessage ?? null}
                 viewer={viewer}
@@ -1376,6 +1509,7 @@ export function ChatWorkspace({
                 replyTo={replyTo}
                 primaryColor={tenant.settings.primaryColor}
                 isClassic={isClassic}
+                smileys={smileys}
                 onCancelReply={(expectedId) =>
                   setReplyTo((prev) =>
                     expectedId === undefined || (prev?.id ?? null) === expectedId
@@ -1452,6 +1586,7 @@ export function ChatWorkspace({
                   primaryColor={tenant.settings.primaryColor}
                   variant="drawer"
                   isClassic={isClassic}
+                  smileys={smileys}
                   onClose={() => setWallOpen(false)}
                   onRefreshSync={() => runSync()}
                 />
@@ -1489,10 +1624,15 @@ export function ChatWorkspace({
           <SettingsDrawer
             slug={tenant.slug}
             viewer={viewer}
+            activeRoomId={activeRoomId}
             primaryColor={tenant.settings.primaryColor}
             isClassic={isClassic}
             styleOverride={styleOverride}
             onChangeStyleOverride={handleChangeStyleOverride}
+            fontFamily={chatFontFamily}
+            fontSize={chatFontSize}
+            onChangeFontFamily={handleChangeFontFamily}
+            onChangeFontSize={handleChangeFontSize}
             onClose={() => setSettingsOpen(false)}
             onRefreshSync={() => runSync()}
             onLogout={handleLogout}
@@ -1531,17 +1671,14 @@ export function ChatWorkspace({
             (item.key === 'settings' && settingsOpen) ||
             (!wallOpen && !pmInboxOpen && !settingsOpen && mobileTab === item.key);
           const showPmBadge = item.key === 'pm' && unreadPmCount > 0;
+          const showWallBadge = item.key === 'wall' && wallUnreadCount > 0 && !wallOpen;
           return (
             <button
               key={item.key}
               type="button"
               onClick={() => {
                 if (item.key === 'wall') {
-                  setWallOpen((v) => !v);
-                  setPmInboxOpen(false);
-                  setSettingsOpen(false);
-                  setCenterTab('chat');
-                  setMobileTab('chat');
+                  openOrToggleWall();
                   return;
                 }
                 if (item.key === 'pm') {
@@ -1567,7 +1704,7 @@ export function ChatWorkspace({
                 }
               }}
               className={`relative flex flex-col items-center justify-center gap-0.5 py-2 transition ${
-                showPmBadge
+                showPmBadge || showWallBadge
                   ? 'text-amber-400 font-extrabold'
                   : active
                     ? 'text-amber-400 font-bold'
@@ -1586,9 +1723,21 @@ export function ChatWorkspace({
                     {unreadPmCount}
                   </span>
                 )}
+                {showWallBadge && (
+                  <span
+                    data-testid="mobile-unread-wall-badge"
+                    className="absolute -top-1.5 -left-2.5 rounded-full bg-amber-500 px-1 text-[9px] font-extrabold text-slate-950"
+                  >
+                    {wallUnreadCount}
+                  </span>
+                )}
               </div>
               <span className="truncate max-w-full px-0.5">
-                {showPmBadge ? `خاص ${unreadPmCount}` : item.label}
+                {showPmBadge
+                  ? `خاص ${unreadPmCount}`
+                  : showWallBadge
+                    ? `الحائط ${wallUnreadCount}`
+                    : item.label}
               </span>
             </button>
           );

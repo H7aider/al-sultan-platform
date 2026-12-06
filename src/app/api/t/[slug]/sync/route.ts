@@ -20,6 +20,7 @@ import {
   releaseMemberMics,
   resolveDefaultRoomId,
   serializeSelfContext,
+  serializeSmileyRow,
 } from '@/components/chat/server/chat-helpers';
 
 const SYNC_CLEANUP_TTL_MS = 12_000;
@@ -92,6 +93,7 @@ export async function GET(
     const afterPmId = parseCursor(url.searchParams.get('afterPmId'));
     const afterSignalId = parseCursor(url.searchParams.get('afterSignalId'));
     const afterAlertId = parseCursor(url.searchParams.get('afterAlertId'));
+    const afterWallPostId = parseCursor(url.searchParams.get('afterWallPostId'));
 
     // Update caller presence first so cleanupEmptyTempRooms never sees stale lastSeenAt
     await scope.touchPresence(authCtx.memberId, authCtx.sessionId);
@@ -113,9 +115,12 @@ export async function GET(
         }
       }
     }
-    const [, , member, defaultRoomId] = await Promise.all([
+    const [, , , member, defaultRoomId] = await Promise.all([
       runCleanup ? scope.cleanupEmptyTempRooms() : Promise.resolve(0),
       runCleanup ? cleanupStaleWebrtcAndMics(tenant.id) : Promise.resolve(),
+      runCleanup
+        ? scope.dispatchDueScheduledAnnouncements(tenant.logoMediaId ?? null)
+        : Promise.resolve(0),
       scope.getMemberById(authCtx.memberId),
       resolveDefaultRoomId(scope),
     ]);
@@ -201,6 +206,8 @@ export async function GET(
       activeEvent,
       activeRoomRow,
       activeRoomMics,
+      wallUnreadStats,
+      smileysRows,
     ] = await Promise.all([
       scope.listRanks(),
       getEnrichedOnlineMembers(scope, {
@@ -229,6 +236,8 @@ export async function GET(
       effectiveRoomId
         ? getEnrichedRoomMics(tenant.id, scope, effectiveRoomId)
         : Promise.resolve([]),
+      scope.getWallUnreadStats(afterWallPostId, authCtx.memberId),
+      scope.listSmileys(true),
     ]);
 
     const roomsList = buildSanitizedRoomsWithCounts(allRooms, onlineMembers);
@@ -290,6 +299,7 @@ export async function GET(
           minLikes: activeRoomRow.minLikes,
           maxUsers: activeRoomRow.maxUsers,
           voiceEnabled: activeRoomRow.voiceEnabled,
+          maxMics: Math.max(0, Math.min(10, Number(activeRoomRow.maxMics ?? 5))),
           micMinLikes: activeRoomRow.micMinLikes,
           isTemporary: activeRoomRow.isTemporary,
           isFrozen: activeRoomRow.isFrozen,
@@ -384,6 +394,9 @@ export async function GET(
         createdAt: w.createdAt.toISOString(),
       })),
       activeEvent,
+      wallUnreadCount: wallUnreadStats.unreadCount,
+      latestWallPostId: wallUnreadStats.latestWallPostId,
+      smileys: smileysRows.map((s) => serializeSmileyRow(s, tenant.slug)),
     });
   } catch (err) {
     return authErrorResponse(err);

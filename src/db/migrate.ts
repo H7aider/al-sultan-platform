@@ -38,6 +38,8 @@ const EXPECTED_TABLES = [
   'announcements',
   'wall_posts_temp_archive',
   'member_stories',
+  'scheduled_announcements',
+  'tenant_smileys',
 ] as const;
 
 const TABLE_DDLS: string[] = [
@@ -535,15 +537,55 @@ const TABLE_DDLS: string[] = [
     KEY \`idx_member_stories_tenant\` (\`tenant_id\`, \`expires_at\`, \`id\`),
     KEY \`idx_member_stories_member\` (\`tenant_id\`, \`member_id\`, \`id\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`scheduled_announcements\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`title\` VARCHAR(100) NOT NULL,
+    \`content\` TEXT NOT NULL,
+    \`title_color\` VARCHAR(32) NOT NULL DEFAULT '#dc2626',
+    \`text_color\` VARCHAR(32) NOT NULL DEFAULT '#111827',
+    \`bg_color\` VARCHAR(32) NOT NULL DEFAULT '#fffbeb',
+    \`avatar_media_id\` CHAR(36) NULL,
+    \`room_id\` BIGINT UNSIGNED NULL,
+    \`interval_minutes\` INT NOT NULL DEFAULT 10,
+    \`is_active\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`last_sent_at\` DATETIME(3) NULL,
+    \`created_by_member_id\` BIGINT UNSIGNED NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    \`updated_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_sched_ann_tenant\` (\`tenant_id\`, \`is_active\`, \`last_sent_at\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`tenant_smileys\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`code\` VARCHAR(32) NOT NULL,
+    \`label\` VARCHAR(80) NOT NULL,
+    \`media_id\` CHAR(36) NULL,
+    \`image_url\` VARCHAR(500) NULL,
+    \`category\` VARCHAR(32) NOT NULL DEFAULT 'ios',
+    \`sort_order\` INT NOT NULL DEFAULT 0,
+    \`is_active\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`created_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_tenant_smileys_code\` (\`tenant_id\`, \`code\`),
+    KEY \`idx_tenant_smileys_tenant\` (\`tenant_id\`, \`is_active\`, \`sort_order\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 const ALTER_DDLS: string[] = [
   'ALTER TABLE `tenant_settings` ADD COLUMN IF NOT EXISTS `like_requirements_json` JSON NULL',
   'ALTER TABLE `tenant_ranks` ADD COLUMN IF NOT EXISTS `banner_media_id` CHAR(36) NULL',
   'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `name_banner_media_id` CHAR(36) NULL',
+  'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `font_family` VARCHAR(40) NOT NULL DEFAULT \'cairo\'',
+  'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `font_size` TINYINT UNSIGNED NOT NULL DEFAULT 14',
   'ALTER TABLE `rooms` ADD COLUMN IF NOT EXISTS `ambiance_effect` VARCHAR(32) NULL',
   'ALTER TABLE `rooms` ADD COLUMN IF NOT EXISTS `spotlight_text` VARCHAR(255) NULL',
+  'ALTER TABLE `rooms` ADD COLUMN IF NOT EXISTS `max_mics` TINYINT UNSIGNED NOT NULL DEFAULT 5',
   'ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `whisper_target_member_id` BIGINT UNSIGNED NULL',
+  'ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `sender_font_snapshot` VARCHAR(40) NULL',
+  'ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `metadata_json` JSON NULL',
+  "ALTER TABLE `tenant_media` MODIFY COLUMN `kind` ENUM('avatar','cover','banner','chat','wall','room','logo','gift','smiley','announcement') NOT NULL",
 ];
 
 async function migrate(): Promise<void> {

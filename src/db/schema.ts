@@ -142,6 +142,8 @@ export const tenantMembers = mysqlTable(
     nickColor: varchar('nick_color', { length: 32 }).notNull().default('#ffffff'),
     msgColor: varchar('msg_color', { length: 32 }).notNull().default('#e2e8f0'),
     msgBg: varchar('msg_bg', { length: 32 }),
+    fontFamily: varchar('font_family', { length: 40 }).notNull().default('cairo'),
+    fontSize: tinyint('font_size', { unsigned: true }).notNull().default(14),
     vipStyleJson: json('vip_style_json').$type<Record<string, unknown> | null>(),
     isFeaturedVip: boolean('is_featured_vip').notNull().default(false),
     avatarMediaId: char('avatar_media_id', { length: 36 }),
@@ -218,6 +220,7 @@ export const rooms = mysqlTable(
     minLikes: int('min_likes').notNull().default(0),
     maxUsers: int('max_users').notNull().default(50),
     voiceEnabled: boolean('voice_enabled').notNull().default(true),
+    maxMics: tinyint('max_mics', { unsigned: true }).notNull().default(5),
     micMinLikes: int('mic_min_likes').notNull().default(0),
     isTemporary: boolean('is_temporary').notNull().default(false),
     isFrozen: boolean('is_frozen').notNull().default(false),
@@ -247,6 +250,7 @@ export const messages = mysqlTable(
     senderNickSnapshot: varchar('sender_nick_snapshot', { length: 120 }).notNull(),
     senderRankSnapshot: varchar('sender_rank_snapshot', { length: 80 }),
     senderColorSnapshot: varchar('sender_color_snapshot', { length: 32 }),
+    senderFontSnapshot: varchar('sender_font_snapshot', { length: 40 }),
     platformBadge: varchar('platform_badge', { length: 32 }),
     kind: mysqlEnum('kind', [
       'text',
@@ -264,6 +268,7 @@ export const messages = mysqlTable(
     replyToMessageId: bigint('reply_to_message_id', { mode: 'number', unsigned: true }),
     whisperTargetMemberId: bigint('whisper_target_member_id', { mode: 'number', unsigned: true }),
     mentionsJson: json('mentions_json').$type<string[] | null>(),
+    metadataJson: json('metadata_json').$type<Record<string, unknown> | null>(),
     reactionsJson: json('reactions_json').$type<Record<string, number[]> | null>(),
     isDeleted: boolean('is_deleted').notNull().default(false),
     deletedByMemberId: bigint('deleted_by_member_id', { mode: 'number', unsigned: true }),
@@ -551,6 +556,8 @@ export const tenantMedia = mysqlTable(
       'room',
       'logo',
       'gift',
+      'smiley',
+      'announcement',
     ]).notNull(),
     mimeType: varchar('mime_type', { length: 64 }).notNull(),
     sizeBytes: int('size_bytes').notNull(),
@@ -726,6 +733,50 @@ export const memberStories = mysqlTable(
   ]
 );
 
+// 31. scheduled_announcements (periodic repeating chat broadcasts configured in admin panel)
+export const scheduledAnnouncements = mysqlTable(
+  'scheduled_announcements',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    title: varchar('title', { length: 100 }).notNull(),
+    content: text('content').notNull(),
+    titleColor: varchar('title_color', { length: 32 }).notNull().default('#dc2626'),
+    textColor: varchar('text_color', { length: 32 }).notNull().default('#111827'),
+    bgColor: varchar('bg_color', { length: 32 }).notNull().default('#fffbeb'),
+    avatarMediaId: char('avatar_media_id', { length: 36 }),
+    roomId: bigint('room_id', { mode: 'number', unsigned: true }),
+    intervalMinutes: int('interval_minutes').notNull().default(10),
+    isActive: boolean('is_active').notNull().default(true),
+    lastSentAt: datetime('last_sent_at', { fsp: 3, mode: 'date' }),
+    createdByMemberId: bigint('created_by_member_id', { mode: 'number', unsigned: true }),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+    updatedAt: datetime('updated_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [index('idx_sched_ann_tenant').on(t.tenantId, t.isActive, t.lastSentAt)]
+);
+
+// 32. tenant_smileys (built-in iOS/Telegram animated starter pack + admin uploaded/URL custom smileys)
+export const tenantSmileys = mysqlTable(
+  'tenant_smileys',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    code: varchar('code', { length: 32 }).notNull(),
+    label: varchar('label', { length: 80 }).notNull(),
+    mediaId: char('media_id', { length: 36 }),
+    imageUrl: varchar('image_url', { length: 500 }),
+    category: varchar('category', { length: 32 }).notNull().default('ios'),
+    sortOrder: int('sort_order').notNull().default(0),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_tenant_smileys_code').on(t.tenantId, t.code),
+    index('idx_tenant_smileys_tenant').on(t.tenantId, t.isActive, t.sortOrder),
+  ]
+);
+
 export const schema = {
   platformUsers,
   tenants,
@@ -757,4 +808,6 @@ export const schema = {
   announcements,
   wallPostsTempArchive,
   memberStories,
+  scheduledAnnouncements,
+  tenantSmileys,
 };

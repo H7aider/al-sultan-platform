@@ -110,6 +110,10 @@ export async function POST(
     }
 
     const voiceEnabled = body.voiceEnabled !== undefined ? Boolean(body.voiceEnabled) : true;
+    const maxMics = body.maxMics !== undefined ? Number(body.maxMics) : 5;
+    if (!Number.isSafeInteger(maxMics) || maxMics < 0 || maxMics > 10) {
+      throw new AdminValidationError(400, 'INVALID_MAX_MICS', 'عدد المايكات يجب أن يكون بين 0 و 10');
+    }
     const isTemporary = Boolean(body.isTemporary);
     const isDefault = Boolean(body.isDefault);
     const isFrozen = Boolean(body.isFrozen);
@@ -135,6 +139,7 @@ export async function POST(
       minLikes,
       maxUsers,
       voiceEnabled,
+      maxMics,
       micMinLikes,
       isTemporary,
       isDefault,

@@ -11,10 +11,12 @@ import {
 } from 'lucide-react';
 import { hasPermission } from '@/lib/permissions';
 import { uploadTenantMediaClient } from './media-client';
+import { SmileyPickerPanel } from './SmileyText';
 import type {
   ChatMessageDTO,
   ChatRoomDTO,
   SerializableViewer,
+  SmileyDTO,
 } from './types';
 
 interface ChatComposerProps {
@@ -24,6 +26,7 @@ interface ChatComposerProps {
   replyTo: ChatMessageDTO | null;
   primaryColor: string;
   isClassic?: boolean;
+  smileys?: SmileyDTO[];
   onCancelReply: (expectedId?: number | null) => void;
   onSendMessage: (input: {
     content: string;
@@ -33,25 +36,6 @@ interface ChatComposerProps {
   }) => Promise<{ ok: boolean; error?: string; warning?: string | null }>;
 }
 
-const EMOJIS = [
-  '😀',
-  '😂',
-  '😍',
-  '🥰',
-  '😎',
-  '🤩',
-  '🔥',
-  '❤️',
-  '🌹',
-  '👑',
-  '✨',
-  '👏',
-  '🎉',
-  '☕',
-  '🤲',
-  '💯',
-];
-
 export function ChatComposer({
   slug,
   viewer,
@@ -59,6 +43,7 @@ export function ChatComposer({
   replyTo,
   primaryColor,
   isClassic = false,
+  smileys = [],
   onCancelReply,
   onSendMessage,
 }: ChatComposerProps) {
@@ -233,26 +218,11 @@ export function ChatComposer({
       )}
 
       {showEmoji && (
-        <div
-          className={`mb-2 flex flex-wrap gap-1.5 rounded-xl border p-2 ${
-            isClassic
-              ? 'border-slate-300 bg-slate-50'
-              : 'border-white/10 bg-slate-950/90'
-          }`}
-        >
-          {EMOJIS.map((em) => (
-            <button
-              key={em}
-              type="button"
-              onClick={() => setContent((prev) => `${prev}${em}`)}
-              className={`rounded-lg p-1.5 text-base transition ${
-                isClassic ? 'hover:bg-slate-200' : 'hover:bg-white/10'
-              }`}
-            >
-              {em}
-            </button>
-          ))}
-        </div>
+        <SmileyPickerPanel
+          smileys={smileys}
+          isClassic={isClassic}
+          onInsert={(token) => setContent((prev) => `${prev}${token}`)}
+        />
       )}
 
       <form onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2">

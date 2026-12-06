@@ -69,18 +69,25 @@ export async function POST(
       action === 'mod_unmute' ||
       action === 'mod_pull';
 
-    if (needsSlot && (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 4)) {
+    if (needsSlot && (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 9)) {
       return NextResponse.json(
-        { error: 'رقم خانة المايك غير صالح (0..4)', code: 'INVALID_SLOT_INDEX' },
+        { error: 'رقم خانة المايك غير صالح (0..9)', code: 'INVALID_SLOT_INDEX' },
         { status: 400 }
       );
     }
 
     if (action === 'claim' || action === 'join') {
-      if (!room.voiceEnabled) {
+      const roomMaxMics = Math.max(0, Math.min(10, Number(room.maxMics ?? 5)));
+      if (!room.voiceEnabled || roomMaxMics <= 0) {
         return NextResponse.json(
           { error: 'الصوتيات والمايكات معطلة في هذه الغرفة', code: 'VOICE_DISABLED' },
           { status: 403 }
+        );
+      }
+      if (slotIndex >= roomMaxMics) {
+        return NextResponse.json(
+          { error: `عدد المايكات المتاحة في هذه الغرفة هو ${roomMaxMics} فقط`, code: 'MIC_SLOT_OUT_OF_RANGE' },
+          { status: 400 }
         );
       }
       if (authCtx.platformRole !== 'super_admin') {

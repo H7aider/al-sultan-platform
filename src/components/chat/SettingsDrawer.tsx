@@ -7,12 +7,21 @@ import {
   Eye,
   EyeOff,
   LogOut,
+  Megaphone,
   Palette,
+  Send,
   Settings,
   Shield,
   Trash2,
+  Type,
   X,
 } from 'lucide-react';
+import {
+  CHAT_FONT_OPTIONS,
+  MAX_CHAT_FONT_SIZE,
+  MIN_CHAT_FONT_SIZE,
+  resolveChatFontCss,
+} from '@/lib/chat-fonts';
 import { hasPermission } from '@/lib/permissions';
 import { buildTenantFetchHeaders } from './fingerprint';
 import { uploadTenantMediaClient } from './media-client';
@@ -23,10 +32,15 @@ export type ChatStyleOverride = 'auto' | 'classic-banoota' | 'royal-dark';
 interface SettingsDrawerProps {
   slug: string;
   viewer: SerializableViewer;
+  activeRoomId?: number | null;
   primaryColor: string;
   isClassic?: boolean;
   styleOverride?: ChatStyleOverride;
   onChangeStyleOverride?: (mode: ChatStyleOverride) => void;
+  fontFamily?: string;
+  fontSize?: number;
+  onChangeFontFamily?: (fontId: string) => void;
+  onChangeFontSize?: (sizePx: number) => void;
   onClose: () => void;
   onRefreshSync: () => Promise<void>;
   onLogout: () => Promise<void>;
@@ -35,10 +49,15 @@ interface SettingsDrawerProps {
 export function SettingsDrawer({
   slug,
   viewer,
+  activeRoomId = null,
   primaryColor,
   isClassic = false,
   styleOverride = 'auto',
   onChangeStyleOverride,
+  fontFamily = 'cairo',
+  fontSize = 14,
+  onChangeFontFamily,
+  onChangeFontSize,
   onClose,
   onRefreshSync,
   onLogout,
@@ -53,6 +72,15 @@ export function SettingsDrawer({
   const [notice, setNotice] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Quick inline announcement form (for SEND_ANNOUNCEMENT holders)
+  const [annTitle, setAnnTitle] = useState('إعلان');
+  const [annContent, setAnnContent] = useState('');
+  const [annTitleColor, setAnnTitleColor] = useState('#dc2626');
+  const [annTextColor, setAnnTextColor] = useState('#1e3a8a');
+  const [annBgColor, setAnnBgColor] = useState('#eff6ff');
+  const [annScope, setAnnScope] = useState<'current' | 'all'>('all');
+  const [annSending, setAnnSending] = useState(false);
+
   const viewerActor = {
     memberId: viewer.memberId,
     rankWeight: viewer.rankWeight,
@@ -61,6 +89,41 @@ export function SettingsDrawer({
   };
   const canStealth = hasPermission(viewerActor, 'STEALTH_MODE');
   const canAdminPanel = hasPermission(viewerActor, 'ADMIN_PANEL');
+  const canAnnounce =
+    viewer.platformRole === 'super_admin' ||
+    hasPermission(viewerActor, 'SEND_ANNOUNCEMENT');
+
+  async function handlePublishQuickAnnouncement(e: React.FormEvent) {
+    e.preventDefault();
+    if (!annContent.trim() || annSending) return;
+    setAnnSending(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/t/${encodeURIComponent(slug)}/announcements`, {
+        method: 'POST',
+        headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          title: annTitle.trim() || 'إعلان',
+          content: annContent.trim(),
+          titleColor: annTitleColor,
+          textColor: annTextColor,
+          bgColor: annBgColor,
+          targetScope: annScope,
+          roomId: activeRoomId,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setNotice(data.error || 'تعذر نشر الإعلان');
+        return;
+      }
+      setAnnContent('');
+      setNotice('تم نشر الإعلان في ساحة الدردشة بنجاح');
+      await onRefreshSync();
+    } finally {
+      setAnnSending(false);
+    }
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -75,6 +138,8 @@ export function SettingsDrawer({
           statusBio: statusBio.trim() || null,
           nickColor,
           msgColor,
+          fontFamily,
+          fontSize,
           pmDisabled,
           alertsDisabled,
         }),
@@ -246,6 +311,107 @@ export function SettingsDrawer({
                   );
                 })}
               </div>
+            </div>
+          )}
+
+          {/* Font Family & Size Selector (instant personal view + outgoing message font) */}
+          {(onChangeFontFamily || onChangeFontSize) && (
+            <div
+              data-testid="settings-font-controls"
+              className={`rounded-2xl border p-3 space-y-2.5 ${
+                isClassic
+                  ? 'border-slate-200 bg-slate-50'
+                  : 'border-white/10 bg-slate-950/60'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                  <Type className={`h-4 w-4 ${isClassic ? 'text-slate-900' : 'text-amber-400'}`} />
+                  <span className={isClassic ? 'text-slate-900' : 'text-white'}>
+                    نوع الخط وحجم الخط
+                  </span>
+                </div>
+                <span className="rounded-md bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-500">
+                  {fontSize}px
+                </span>
+              </div>
+
+              {onChangeFontFamily && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {CHAT_FONT_OPTIONS.map((opt) => {
+                    const active = fontFamily === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeFontFamily(opt.id)}
+                        style={{ fontFamily: opt.cssFamily }}
+                        className={`rounded-xl border px-2.5 py-1.5 text-right text-xs font-bold transition ${
+                          active
+                            ? isClassic
+                              ? 'border-slate-900 bg-[#111318] text-white shadow'
+                              : 'border-amber-400 bg-amber-500/20 text-amber-200 shadow'
+                            : isClassic
+                              ? 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                              : 'border-white/10 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        {opt.labelAr}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {onChangeFontSize && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className={isClassic ? 'text-slate-600' : 'text-slate-400'}>
+                      حجم الخط (كلما صغر زادت الرسائل الظاهرة)
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {[12, 14, 17, 20].map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => onChangeFontSize(sz)}
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            fontSize === sz
+                              ? 'bg-amber-500 text-slate-950'
+                              : isClassic
+                                ? 'bg-slate-200 text-slate-700'
+                                : 'bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {sz}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={MIN_CHAT_FONT_SIZE}
+                    max={MAX_CHAT_FONT_SIZE}
+                    step={1}
+                    value={fontSize}
+                    onChange={(e) => onChangeFontSize(Number(e.target.value))}
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                  <p
+                    className={`rounded-lg border px-2.5 py-1.5 text-center font-semibold ${
+                      isClassic
+                        ? 'border-slate-200 bg-white text-slate-800'
+                        : 'border-white/10 bg-slate-900 text-slate-100'
+                    }`}
+                    style={{
+                      fontFamily: resolveChatFontCss(fontFamily),
+                      fontSize: `${fontSize}px`,
+                    }}
+                  >
+                    معاينة شكل وحجم رسالتك داخل الشات ✨
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
@@ -443,6 +609,102 @@ export function SettingsDrawer({
               {saving ? 'جاري الحفظ...' : 'حفظ التغييرات'}
             </button>
           </form>
+
+          {/* Quick Publish Announcement (only for SEND_ANNOUNCEMENT holders) */}
+          {canAnnounce && (
+            <form
+              onSubmit={handlePublishQuickAnnouncement}
+              data-testid="settings-quick-announce-form"
+              className={`rounded-2xl border p-3 space-y-2.5 ${
+                isClassic
+                  ? 'border-sky-300 bg-sky-50'
+                  : 'border-sky-500/35 bg-sky-950/30'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                <Megaphone className="h-4 w-4 text-sky-500" />
+                <span className={isClassic ? 'text-slate-900' : 'text-sky-200'}>
+                  نشر إعلان مباشر في الشات
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={annTitle}
+                  onChange={(e) => setAnnTitle(e.target.value)}
+                  placeholder="عنوان الإعلان (مثل: إعلان)"
+                  className={`rounded-xl border px-2.5 py-1.5 text-xs ${
+                    isClassic
+                      ? 'border-slate-300 bg-white text-slate-900'
+                      : 'border-white/10 bg-slate-950 text-white'
+                  }`}
+                />
+                <select
+                  value={annScope}
+                  onChange={(e) => setAnnScope(e.target.value as 'current' | 'all')}
+                  className={`rounded-xl border px-2 py-1.5 text-xs ${
+                    isClassic
+                      ? 'border-slate-300 bg-white text-slate-900'
+                      : 'border-white/10 bg-slate-950 text-white'
+                  }`}
+                >
+                  <option value="all">جميع الغرف</option>
+                  <option value="current">الغرفة الحالية فقط</option>
+                </select>
+              </div>
+              <textarea
+                rows={2}
+                required
+                maxLength={1000}
+                value={annContent}
+                onChange={(e) => setAnnContent(e.target.value)}
+                placeholder="اكتب نص الإعلان هنا..."
+                className={`w-full rounded-xl border px-2.5 py-1.5 text-xs ${
+                  isClassic
+                    ? 'border-slate-300 bg-white text-slate-900'
+                    : 'border-white/10 bg-slate-950 text-white'
+                }`}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                <label className="inline-flex items-center gap-1">
+                  <span>العنوان</span>
+                  <input
+                    type="color"
+                    value={annTitleColor}
+                    onChange={(e) => setAnnTitleColor(e.target.value)}
+                    className="h-6 w-8 rounded border border-slate-400/40"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1">
+                  <span>النص</span>
+                  <input
+                    type="color"
+                    value={annTextColor}
+                    onChange={(e) => setAnnTextColor(e.target.value)}
+                    className="h-6 w-8 rounded border border-slate-400/40"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1">
+                  <span>الخلفية</span>
+                  <input
+                    type="color"
+                    value={annBgColor}
+                    onChange={(e) => setAnnBgColor(e.target.value)}
+                    className="h-6 w-8 rounded border border-slate-400/40"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={annSending || !annContent.trim()}
+                  className="inline-flex items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-sky-500 disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{annSending ? 'جاري النشر...' : 'نشر الإعلان'}</span>
+                </button>
+              </div>
+            </form>
+          )}
 
           {canStealth && (
             <button

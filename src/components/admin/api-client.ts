@@ -47,6 +47,30 @@ export async function adminFetch<T>(
   return data as T;
 }
 
+export async function adminUploadMedia(
+  slug: string,
+  file: File,
+  kind: string
+): Promise<{ id: string; url: string; previewUrl?: string }> {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('kind', kind);
+  const res = await adminFetch<{
+    media?: { id: string; url: string; previewUrl?: string };
+    id?: string;
+    url?: string;
+  }>(`/api/t/${encodeURIComponent(slug)}/admin/media`, {
+    method: 'POST',
+    body: fd,
+  });
+  const id = res.media?.id ?? res.id;
+  const url = res.media?.url ?? res.url ?? (id ? `/api/t/${slug}/media/${id}` : '');
+  if (!id) {
+    throw new AdminApiError(400, 'UPLOAD_FAILED', 'فشل رفع الصورة');
+  }
+  return { id, url, previewUrl: res.media?.previewUrl };
+}
+
 export function formatBytesAr(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 بايت';
   if (bytes < 1024) return `${bytes} بايت`;

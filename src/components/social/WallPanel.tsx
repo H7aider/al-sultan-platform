@@ -18,7 +18,8 @@ import {
 } from 'lucide-react';
 import { buildTenantFetchHeaders } from '@/components/chat/fingerprint';
 import { uploadTenantMediaClient } from '@/components/chat/media-client';
-import type { SerializableViewer } from '@/components/chat/types';
+import { SmileyPickerPanel, SmileyText } from '@/components/chat/SmileyText';
+import type { SerializableViewer, SmileyDTO } from '@/components/chat/types';
 import type { PodiumPeriod, WallPodiumLeaderDTO, WallPostDTO } from './types';
 
 interface WallPanelProps {
@@ -27,11 +28,10 @@ interface WallPanelProps {
   primaryColor: string;
   variant?: 'page' | 'drawer';
   isClassic?: boolean;
+  smileys?: SmileyDTO[];
   onClose?: () => void;
   onRefreshSync?: () => Promise<void> | void;
 }
-
-const WALL_EMOJIS = ['❤️', '🌹', '😂', '😍', '🔥', '✨', '👑', '👏', '🤲', '💯', '🥰', '😎'];
 
 function formatRelMin(iso: string): string {
   const diffMin = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000));
@@ -56,6 +56,7 @@ export function WallPanel({
   primaryColor,
   variant = 'drawer',
   isClassic = false,
+  smileys = [],
   onClose,
   onRefreshSync,
 }: WallPanelProps) {
@@ -560,7 +561,7 @@ export function WallPanel({
                             light ? 'text-slate-800 font-medium' : 'text-slate-100'
                           }`}
                         >
-                          {post.content}
+                          <SmileyText text={post.content} smileys={smileys} sizeClass="h-6 w-6" />
                         </p>
                       )}
 
@@ -706,7 +707,7 @@ export function WallPanel({
                                 light ? 'text-slate-800' : 'text-slate-200'
                               }`}
                             >
-                              {cmt.content}
+                              <SmileyText text={cmt.content} smileys={smileys} sizeClass="h-5 w-5" />
                             </span>
                           </div>
                           {cmt.canDelete && (
@@ -829,18 +830,11 @@ export function WallPanel({
         )}
 
         {showEmoji && (
-          <div className="flex flex-wrap gap-1 py-1">
-            {WALL_EMOJIS.map((em) => (
-              <button
-                key={em}
-                type="button"
-                onClick={() => setContent((prev) => `${prev}${em}`)}
-                className="rounded p-1 text-sm hover:bg-black/10"
-              >
-                {em}
-              </button>
-            ))}
-          </div>
+          <SmileyPickerPanel
+            smileys={smileys}
+            isClassic={light}
+            onInsert={(token) => setContent((prev) => `${prev}${token}`)}
+          />
         )}
 
         <form onSubmit={handleCreatePost} className="flex items-center gap-1.5">

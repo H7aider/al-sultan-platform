@@ -267,6 +267,7 @@ export function sanitizeRoomRow(
     minLikes: room.minLikes,
     maxUsers: room.maxUsers,
     voiceEnabled: room.voiceEnabled,
+    maxMics: Math.max(0, Math.min(10, Number(room.maxMics ?? 5))),
     micMinLikes: room.micMinLikes,
     isTemporary: room.isTemporary,
     isFrozen: room.isFrozen,

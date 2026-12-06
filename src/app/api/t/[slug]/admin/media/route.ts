@@ -14,6 +14,8 @@ const ALLOWED_ADMIN_MEDIA_KINDS = new Set<MediaKind>([
   'avatar',
   'wall',
   'chat',
+  'smiley',
+  'announcement',
 ]);
 
 const tenantUploadQueue = new Map<number, Promise<void>>();

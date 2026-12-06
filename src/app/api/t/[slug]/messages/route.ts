@@ -398,6 +398,7 @@ export async function POST(
       senderNickSnapshot: member.decoratedNick ?? member.nickname,
       senderRankSnapshot: effRank.rankNameAr,
       senderColorSnapshot: member.nickColor,
+      senderFontSnapshot: member.fontFamily || 'cairo',
       platformBadge: toPlatformBadge(authCtx.platformRole),
       kind,
       content: finalContent || (kind === 'image' ? '📷 صورة' : ''),

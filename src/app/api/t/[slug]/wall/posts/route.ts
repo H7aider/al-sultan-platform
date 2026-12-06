@@ -22,11 +22,11 @@ import type {
   WallPostDTO,
 } from '@/components/social/types';
 
-const MAX_ACTIVE_WALL_POSTS = 50;
+const MAX_ACTIVE_WALL_POSTS = 100;
 const TEMP_ARCHIVE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * Keeps at most 50 active wall posts per tenant; moves post #51+ (oldest overflow)
+ * Keeps at most 100 active wall posts per tenant; silently moves post #101+ (oldest overflow)
  * into wall_posts_temp_archive (الملفات المؤقتة) and hides them from the live wall.
  */
 async function archiveOverflowWallPosts(tenantId: number): Promise<number> {
@@ -105,7 +105,7 @@ export async function GET(
 
     const url = new URL(req.url);
     const limitRaw = Number(url.searchParams.get('limit') || 20);
-    const limit = Math.min(50, Math.max(1, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 20));
+    const limit = Math.min(100, Math.max(1, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 20));
     const beforeId = parsePositiveInt(url.searchParams.get('beforeId'));
     const authorMemberId = parsePositiveInt(url.searchParams.get('authorMemberId'));
 

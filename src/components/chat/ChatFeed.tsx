@@ -12,11 +12,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { resolveChatFontCss } from '@/lib/chat-fonts';
 import { hasPermission } from '@/lib/permissions';
+import { SmileyText } from './SmileyText';
 import type {
   ChatMemberDTO,
   ChatMessageDTO,
   SerializableViewer,
+  SmileyDTO,
 } from './types';
 
 interface ChatFeedProps {
@@ -25,6 +28,9 @@ interface ChatFeedProps {
   chatLogoMediaId?: string | null;
   primaryColor?: string;
   isClassic?: boolean;
+  viewerFontSize?: number;
+  viewerFontFamily?: string;
+  smileys?: SmileyDTO[];
   tenantWelcomeMessage?: string | null;
   roomWelcomeMessage?: string | null;
   viewer: SerializableViewer;
@@ -104,6 +110,9 @@ export function ChatFeed({
   chatLogoMediaId,
   primaryColor = '#d97706',
   isClassic = false,
+  viewerFontSize = 14,
+  viewerFontFamily = 'cairo',
+  smileys = [],
   tenantWelcomeMessage,
   roomWelcomeMessage,
   viewer,
@@ -422,24 +431,75 @@ export function ChatFeed({
             }
 
             if (msg.kind === 'announcement') {
+              const meta = (msg.metadataJson ?? {}) as {
+                title?: string;
+                titleColor?: string;
+                textColor?: string;
+                bgColor?: string;
+                avatarMediaId?: string | null;
+                isPeriodic?: boolean;
+              };
+              const annTitle = meta.title || msg.senderNickSnapshot || 'إعلان';
+              const annTitleColor = meta.titleColor || (isClassic ? '#dc2626' : '#fbbf24');
+              const annTextColor = meta.textColor || (isClassic ? '#111827' : '#fef3c7');
+              const annBgColor = meta.bgColor || (isClassic ? '#fffbeb' : '#1e293b');
+              const annAvatar = meta.avatarMediaId ?? chatLogoMediaId ?? null;
               return (
                 <div
                   key={msg.id}
+                  data-testid={`announcement-msg-${msg.id}`}
                   className={
                     isClassic
-                      ? 'border-y border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm text-slate-900'
-                      : 'rounded-2xl border border-amber-400/40 bg-gradient-to-l from-amber-500/20 to-indigo-500/15 px-4 py-3 text-sm text-amber-100 shadow-lg'
+                      ? 'border-y border-slate-200 px-3 py-2.5'
+                      : 'rounded-2xl border border-white/15 px-3.5 py-2.5 shadow-md'
                   }
+                  style={{ backgroundColor: annBgColor }}
                 >
-                  <div
-                    className={`mb-1 flex items-center gap-2 text-xs font-extrabold ${
-                      isClassic ? 'text-rose-600' : 'text-amber-300'
-                    }`}
-                  >
-                    <Megaphone className="h-4 w-4" />
-                    <span>إعلان عام من {msg.senderNickSnapshot}</span>
+                  <div className="flex items-start gap-2.5">
+                    {annAvatar ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={`/api/t/${slug}/media/${annAvatar}`}
+                        alt={annTitle}
+                        className="h-10 w-10 shrink-0 rounded-lg object-cover border border-black/15"
+                      />
+                    ) : (
+                      <div
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-white"
+                        style={{ backgroundColor: annTitleColor }}
+                      >
+                        <Megaphone className="h-5 w-5" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="truncate text-xs font-extrabold"
+                            style={{ color: annTitleColor }}
+                          >
+                            {annTitle}
+                          </span>
+                          <span className="shrink-0 rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                            إعلان
+                          </span>
+                        </div>
+                        <span className="text-[10px] opacity-65 shrink-0" style={{ color: annTextColor }}>
+                          {formatRelMin(msg.createdAt)}
+                        </span>
+                      </div>
+                      <p
+                        className="mt-1 whitespace-pre-wrap break-words font-semibold leading-relaxed"
+                        style={{
+                          color: annTextColor,
+                          fontSize: `${viewerFontSize}px`,
+                          fontFamily: resolveChatFontCss(msg.senderFontSnapshot || viewerFontFamily),
+                        }}
+                      >
+                        <SmileyText text={msg.content} smileys={smileys} />
+                      </p>
+                    </div>
                   </div>
-                  <p className="leading-relaxed font-semibold">{msg.content}</p>
                 </div>
               );
             }
@@ -485,15 +545,15 @@ export function ChatFeed({
                 className={
                   isWhisper
                     ? isClassic
-                      ? 'group border-r-4 border-purple-600 bg-purple-50 px-3 py-2.5 transition'
-                      : 'group rounded-2xl border border-purple-400/60 border-r-4 border-r-purple-400 bg-[#1e1033] px-3.5 py-2.5 shadow-md transition'
+                      ? `group border-r-4 border-purple-600 bg-purple-50 px-3 ${viewerFontSize <= 13 ? 'py-1' : 'py-2.5'} transition`
+                      : `group rounded-2xl border border-purple-400/60 border-r-4 border-r-purple-400 bg-[#1e1033] px-3.5 ${viewerFontSize <= 13 ? 'py-1' : 'py-2.5'} shadow-md transition`
                     : isClassic
-                      ? `group px-3 py-2 transition ${
+                      ? `group px-3 ${viewerFontSize <= 13 ? 'py-1' : viewerFontSize >= 18 ? 'py-3' : 'py-2'} transition ${
                           sender?.isFeaturedVip
                             ? 'bg-amber-50/70 hover:bg-amber-50'
                             : 'bg-white hover:bg-slate-50/80'
                         }`
-                      : `group rounded-2xl border px-3.5 py-2.5 transition ${
+                      : `group rounded-2xl border px-3.5 ${viewerFontSize <= 13 ? 'py-1' : viewerFontSize >= 18 ? 'py-3' : 'py-2.5'} transition ${
                           sender?.isFeaturedVip
                             ? 'border-amber-400/35 bg-amber-500/5 shadow-[0_0_15px_-5px_rgba(245,158,11,0.35)]'
                             : 'border-white/5 bg-slate-900/65 hover:border-white/15'
@@ -645,19 +705,23 @@ export function ChatFeed({
 
                     {msg.content && (
                       <p
-                        className={`mt-0.5 whitespace-pre-wrap break-words text-sm leading-relaxed ${
+                        className={`mt-0.5 whitespace-pre-wrap break-words leading-snug ${
                           isClassic ? 'font-bold' : ''
                         }`}
                         style={{
                           color: isClassic
                             ? readableOnLight(sender?.msgColor, '#111827')
                             : sender?.msgColor || '#e2e8f0',
+                          fontSize: `${viewerFontSize}px`,
+                          fontFamily: resolveChatFontCss(
+                            msg.senderFontSnapshot || sender?.fontFamily || viewerFontFamily
+                          ),
                           backgroundColor: sender?.msgBg || undefined,
                           padding: sender?.msgBg ? '0.25rem 0.5rem' : undefined,
                           borderRadius: sender?.msgBg ? '0.5rem' : undefined,
                         }}
                       >
-                        {msg.content}
+                        <SmileyText text={msg.content} smileys={smileys} />
                       </p>
                     )}
 
