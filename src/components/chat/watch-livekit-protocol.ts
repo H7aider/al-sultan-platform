@@ -70,6 +70,14 @@ export interface WatchVisualFilters {
   preset: 'default' | 'night' | 'vivid';
 }
 
+export interface WatchPlaybackClock {
+  currentTimeSec: number;
+  durationSec: number; // 0 for live tab capture (shows elapsed broadcast time instead)
+  startedAtMs: number;
+  paused: boolean;
+  isSeekable: boolean;
+}
+
 export type WatchRemoteControlAction =
   | { cmd: 'toggle_play' }
   | { cmd: 'play' }
@@ -79,7 +87,8 @@ export type WatchRemoteControlAction =
   | { cmd: 'intermission'; state: WatchIntermissionState }
   | { cmd: 'scoreboard'; state: WatchScoreboardState }
   | { cmd: 'add_bookmark'; label: string }
-  | { cmd: 'jump_bookmark'; timeSec: number };
+  | { cmd: 'jump_bookmark'; timeSec: number }
+  | { cmd: 'launch_poll'; question: string; options: string[] };
 
 export type WatchDataMessage =
   | {
@@ -138,6 +147,10 @@ export type WatchDataMessage =
       type: 'commentary_state';
       active: boolean;
       speaking: boolean;
+    }
+  | {
+      type: 'clock';
+      clock: WatchPlaybackClock;
     };
 
 const encoder = new TextEncoder();
@@ -235,6 +248,20 @@ export function decodeWatchDataMessage(payload: Uint8Array): WatchDataMessage | 
           active: Boolean(parsed.active),
           speaking: Boolean(parsed.speaking),
         };
+      case 'clock':
+        if (parsed.clock && typeof parsed.clock.currentTimeSec === 'number') {
+          return {
+            type: 'clock',
+            clock: {
+              currentTimeSec: Math.max(0, parsed.clock.currentTimeSec),
+              durationSec: Math.max(0, Number(parsed.clock.durationSec || 0)),
+              startedAtMs: Number(parsed.clock.startedAtMs || 0),
+              paused: Boolean(parsed.clock.paused),
+              isSeekable: Boolean(parsed.clock.isSeekable),
+            },
+          };
+        }
+        return null;
       default:
         return null;
     }

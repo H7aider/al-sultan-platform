@@ -18,6 +18,7 @@ import {
   type WatchIntermissionState,
   type WatchLivePoll,
   type WatchNowNextInfo,
+  type WatchPlaybackClock,
   type WatchQueueItem,
   type WatchRemoteControlAction,
   type WatchRemoteRequestEvent,
@@ -50,8 +51,10 @@ export interface StartLiveKitBroadcastOptions {
   displayStream?: MediaStream | null;
   localMuted?: boolean;
   localVolume?: number;
+  sessionStartedAtMs?: number;
   initialNowNext?: WatchNowNextInfo;
   onStats?: (stats: CloudRelayStats) => void;
+  onClockUpdate?: (clock: WatchPlaybackClock) => void;
   onSubtitleChange?: (text: string | null) => void;
   onPollUpdate?: (poll: WatchLivePoll | null, votes: Record<string, number>) => void;
   onRemoteRequest?: (req: WatchRemoteRequestEvent) => void;
@@ -102,6 +105,7 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
   private coHostMemberId: number | null = null;
 
   private onStats?: (stats: CloudRelayStats) => void;
+  private onClockUpdate?: (clock: WatchPlaybackClock) => void;
   private onSubtitleChange?: (text: string | null) => void;
   private onPollUpdate?: (poll: WatchLivePoll | null, votes: Record<string, number>) => void;
   private onRemoteRequest?: (req: WatchRemoteRequestEvent) => void;
@@ -172,6 +176,7 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
   };
   private bookmarks: WatchBookmark[] = [];
   private nowNextInfo: WatchNowNextInfo;
+  private sessionStartedAtMs: number;
   private stopped = false;
 
   constructor(opts: StartLiveKitBroadcastOptions) {
@@ -188,8 +193,10 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     this.displayStream = opts.displayStream ?? null;
     this.localMuted = Boolean(opts.localMuted);
     this.localVolume = Math.max(0, Math.min(1, opts.localVolume ?? 1));
+    this.sessionStartedAtMs = opts.sessionStartedAtMs ?? Date.now();
     this.nowNextInfo = opts.initialNowNext ?? { nowTitle: '', summary: '', queue: [] };
     this.onStats = opts.onStats;
+    this.onClockUpdate = opts.onClockUpdate;
     this.onSubtitleChange = opts.onSubtitleChange;
     this.onPollUpdate = opts.onPollUpdate;
     this.onRemoteRequest = opts.onRemoteRequest;
@@ -247,10 +254,12 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     if (v.paused) {
       v.play().catch(() => {});
       this.emitStats();
+      this.broadcastClock();
       return true;
     }
     v.pause();
     this.emitStats();
+    this.broadcastClock();
     return false;
   }
 
@@ -263,6 +272,7 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
       v.pause();
     }
     this.emitStats();
+    this.broadcastClock();
   }
 
   seekBy(deltaSec: number) {
@@ -283,6 +293,7 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     }
     this.syncSubtitleTick(true);
     this.emitStats();
+    this.broadcastClock();
   }
 
   // === Host Commentary Mic with Smooth Real-Time Auto-Ducking ===
@@ -586,8 +597,35 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     this.onViewersChange?.(list);
   }
 
+  private buildPlaybackClock(): WatchPlaybackClock {
+    const hasMovieVideo = Boolean(!this.displayStream && this.sourceVideo);
+    const dur =
+      hasMovieVideo && Number.isFinite(this.sourceVideo?.duration)
+        ? Math.max(0, this.sourceVideo!.duration)
+        : 0;
+    const elapsedLiveSec = Math.max(0, Math.floor((Date.now() - this.sessionStartedAtMs) / 1000));
+    const current = hasMovieVideo
+      ? Math.max(0, this.sourceVideo?.currentTime || 0)
+      : elapsedLiveSec;
+    return {
+      currentTimeSec: current,
+      durationSec: dur,
+      startedAtMs: this.sessionStartedAtMs,
+      paused: Boolean(hasMovieVideo && this.sourceVideo?.paused),
+      isSeekable: hasMovieVideo && dur > 0,
+    };
+  }
+
+  private broadcastClock() {
+    if (this.stopped) return;
+    const clock = this.buildPlaybackClock();
+    this.onClockUpdate?.(clock);
+    void this.sendData({ type: 'clock', clock });
+  }
+
   private replayActiveShowStatesToJoiners() {
     this.syncSubtitleTick(true);
+    this.broadcastClock();
     if (this.activePoll) {
       void this.sendData({
         type: 'poll_start',
@@ -654,6 +692,17 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
       case 'jump_bookmark':
         this.seekTo(action.timeSec);
         break;
+      case 'launch_poll': {
+        const cleanQ = (action.question || '').trim().slice(0, 120);
+        const cleanOpts = (action.options || [])
+          .map((o) => String(o).trim().slice(0, 48))
+          .filter(Boolean)
+          .slice(0, 3);
+        if (cleanQ && cleanOpts.length >= 2) {
+          void this.launchQuickPoll(cleanQ, cleanOpts, senderNick);
+        }
+        break;
+      }
     }
     this.onRemoteCommandApplied?.(senderNick, action);
   }
@@ -963,8 +1012,12 @@ export class LiveKitWatchPublisher implements HostBroadcastController {
     }
 
     this.emitStats();
+    this.broadcastClock();
     this.statsTimer = window.setInterval(() => {
-      if (!this.stopped) this.emitStats();
+      if (!this.stopped) {
+        this.emitStats();
+        this.broadcastClock();
+      }
     }, 1000);
 
     return previewStream;

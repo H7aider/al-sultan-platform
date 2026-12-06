@@ -30,19 +30,23 @@ function formatCountdown(sec: number): string {
 
 export function WatchFloatingCommentsOverlay({
   comments,
+  hasScoreboard = false,
 }: {
   comments: Array<{ id: number; nick: string; color: string; text: string }>;
+  hasScoreboard?: boolean;
 }) {
   if (comments.length === 0) return null;
   return (
     <div
       data-testid="watch-floating-comments"
-      className="pointer-events-none absolute top-10 left-2.5 z-20 flex max-w-[78%] flex-col items-start gap-1.5"
+      className={`pointer-events-none absolute ${
+        hasScoreboard ? 'top-11' : 'top-9'
+      } left-2 z-20 flex max-w-[76%] sm:max-w-[68%] flex-col items-start gap-1`}
     >
-      {comments.map((c) => (
+      {comments.slice(-3).map((c) => (
         <div
           key={c.id}
-          className="rounded-xl border border-white/15 bg-black/65 px-2.5 py-1 text-[11px] leading-snug text-white shadow-lg backdrop-blur-md transition-all duration-300"
+          className="[&:nth-child(n+3)]:hidden sm:[&:nth-child(n+3)]:block rounded-xl border border-white/10 bg-black/55 px-2.5 py-1 text-[10.5px] sm:text-[11px] leading-snug text-white shadow-md backdrop-blur-md transition-all duration-300"
         >
           <span className="font-extrabold ml-1" style={{ color: c.color }}>
             {c.nick}:
@@ -83,18 +87,20 @@ export function WatchScoreboardOverlay({
 export function WatchNowNextTicker({
   info,
   fallbackSummary,
+  hidden = false,
 }: {
   info: WatchNowNextInfo;
   fallbackSummary?: string | null;
+  hidden?: boolean;
 }) {
   const summary = (info.summary || fallbackSummary || '').trim();
   const nextItem = info.queue[0] ?? null;
-  if (!summary && !nextItem) return null;
+  if (hidden || (!summary && !nextItem)) return null;
 
   return (
     <div
       data-testid="watch-now-next-ticker"
-      className="pointer-events-none absolute bottom-1.5 right-2 left-2 z-15 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/62 px-2.5 py-1 text-[10px] text-slate-100 backdrop-blur-sm"
+      className="pointer-events-none absolute bottom-1 right-2 left-2 z-15 flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-white/10 bg-black/55 px-2 py-0.5 text-[9.5px] sm:text-[10px] text-slate-100 backdrop-blur-sm"
     >
       {summary && (
         <span className="truncate font-semibold">

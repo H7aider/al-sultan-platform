@@ -664,11 +664,13 @@ export function WatchQueueAndTickerPanel({
  */
 export function WatchShowToolsPanel({
   intermission,
+  canStartCountdown = true,
   onTriggerIntermission,
   onStartCountdown,
   onClose,
 }: {
   intermission: WatchIntermissionState;
+  canStartCountdown?: boolean;
   onTriggerIntermission: (minutes: number, msg: string) => void;
   onStartCountdown: (seconds: number) => void;
   onClose: () => void;
@@ -724,25 +726,27 @@ export function WatchShowToolsPanel({
         </div>
       </div>
 
-      <div className="border-t border-white/10 pt-2 space-y-1.5">
-        <p className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-300">
-          <Timer className="h-3 w-3" />
-          <span>عدّاد بدء السهرة التنازلي (مع إعلان للغرفة):</span>
-        </p>
-        <div className="flex flex-wrap gap-1.5">
-          {[15, 30, 60].map((sec) => (
-            <button
-              key={sec}
-              type="button"
-              data-testid={`watch-countdown-${sec}s`}
-              onClick={() => onStartCountdown(sec)}
-              className="rounded-lg bg-sky-500/20 border border-sky-400/35 px-2.5 py-1 text-[10px] font-extrabold text-sky-200 hover:bg-sky-500/35"
-            >
-              عدّاد {sec} ثانية
-            </button>
-          ))}
+      {canStartCountdown && (
+        <div className="border-t border-white/10 pt-2 space-y-1.5">
+          <p className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-300">
+            <Timer className="h-3 w-3" />
+            <span>عدّاد بدء السهرة التنازلي (مع إعلان للغرفة):</span>
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {[15, 30, 60].map((sec) => (
+              <button
+                key={sec}
+                type="button"
+                data-testid={`watch-countdown-${sec}s`}
+                onClick={() => onStartCountdown(sec)}
+                className="rounded-lg bg-sky-500/20 border border-sky-400/35 px-2.5 py-1 text-[10px] font-extrabold text-sky-200 hover:bg-sky-500/35"
+              >
+                عدّاد {sec} ثانية
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

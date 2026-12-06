@@ -21,6 +21,7 @@ import {
   type WatchIntermissionState,
   type WatchLivePoll,
   type WatchNowNextInfo,
+  type WatchPlaybackClock,
   type WatchRemoteControlAction,
   type WatchScoreboardState,
   type WatchViewerPresence,
@@ -54,6 +55,8 @@ export function LiveKitViewerPlayer({
   duckedByRoomMic,
   visualFilters,
   isMiniStrip,
+  isFullscreen,
+  hudVisible = true,
   viewerMemberId,
   viewerNick,
   subtitleEnabled,
@@ -68,6 +71,7 @@ export function LiveKitViewerPlayer({
   onBookmarksChange,
   onNowNextChange,
   onCommentaryStateChange,
+  onClockUpdate,
   onViewersChange,
   onViewerJoined,
   onRegisterActions,
@@ -79,6 +83,8 @@ export function LiveKitViewerPlayer({
   duckedByRoomMic: boolean;
   visualFilters: WatchVisualFilters;
   isMiniStrip?: boolean;
+  isFullscreen?: boolean;
+  hudVisible?: boolean;
   viewerMemberId: number;
   viewerNick: string;
   subtitleEnabled: boolean;
@@ -93,6 +99,7 @@ export function LiveKitViewerPlayer({
   onBookmarksChange?: (items: WatchBookmark[]) => void;
   onNowNextChange?: (info: WatchNowNextInfo) => void;
   onCommentaryStateChange?: (active: boolean, speaking: boolean) => void;
+  onClockUpdate?: (clock: WatchPlaybackClock) => void;
   onViewersChange?: (viewers: WatchViewerPresence[]) => void;
   onViewerJoined?: (nick: string) => void;
   onRegisterActions?: (actions: LiveKitViewerActions | null) => void;
@@ -100,6 +107,7 @@ export function LiveKitViewerPlayer({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const roomRef = useRef<Room | null>(null);
+  const nativeSubTrackRef = useRef<TextTrack | null>(null);
   const attachedVideoTrackRef = useRef<RemoteTrack | null>(null);
   const attachedAudioTrackRef = useRef<RemoteTrack | null>(null);
   const activePollRef = useRef<WatchLivePoll | null>(null);
@@ -121,13 +129,112 @@ export function LiveKitViewerPlayer({
     Math.min(1, volume * (duckedByRoomMic ? 0.35 : 1.0))
   );
 
-  // Sync mute, personal volume slider, AND Smart Mic-vs-Movie Auto-Ducking smoothly!
+  // CRITICAL BUGFIX: Store mutable audio settings & callbacks in refs so toggling room mics,
+  // auto-ducking, volume slider, or mute NEVER disconnects or restarts the LiveKit room!
+  const mutedRef = useRef(muted);
+  const effectiveVolumeRef = useRef(effectiveVolume);
+  const viewerNickRef = useRef(viewerNick);
+  const subtitleEnabledRef = useRef(subtitleEnabled);
+  const callbacksRef = useRef({
+    onSubtitlesAvailableChange,
+    onPollUpdate,
+    onIntermissionChange,
+    onCountdownChange,
+    onScoreboardChange,
+    onBookmarksChange,
+    onNowNextChange,
+    onCommentaryStateChange,
+    onClockUpdate,
+    onViewersChange,
+    onViewerJoined,
+  });
+
+  useEffect(() => {
+    mutedRef.current = muted;
+    effectiveVolumeRef.current = effectiveVolume;
+    viewerNickRef.current = viewerNick;
+    subtitleEnabledRef.current = subtitleEnabled;
+    callbacksRef.current = {
+      onSubtitlesAvailableChange,
+      onPollUpdate,
+      onIntermissionChange,
+      onCountdownChange,
+      onScoreboardChange,
+      onBookmarksChange,
+      onNowNextChange,
+      onCommentaryStateChange,
+      onClockUpdate,
+      onViewersChange,
+      onViewerJoined,
+    };
+  });
+
+  // Sync mute, personal volume slider, AND Smart Mic-vs-Movie Auto-Ducking smoothly WITHOUT reconnecting!
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.muted = muted;
       audioRef.current.volume = effectiveVolume;
     }
   }, [muted, effectiveVolume]);
+
+  // Mirror Arabic subtitles onto a native TextTrack (VTTCue) ONLY shown if iOS enters native video fullscreen/PiP
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || typeof window === 'undefined') return;
+    const onNativeEnter = () => {
+      if (nativeSubTrackRef.current) {
+        nativeSubTrackRef.current.mode = subtitleEnabledRef.current ? 'showing' : 'hidden';
+      }
+    };
+    const onNativeExit = () => {
+      if (nativeSubTrackRef.current) {
+        nativeSubTrackRef.current.mode = 'hidden';
+      }
+    };
+    vid.addEventListener('webkitbeginfullscreen', onNativeEnter);
+    vid.addEventListener('webkitendfullscreen', onNativeExit);
+    vid.addEventListener('enterpictureinpicture', onNativeEnter);
+    vid.addEventListener('leavepictureinpicture', onNativeExit);
+    return () => {
+      vid.removeEventListener('webkitbeginfullscreen', onNativeEnter);
+      vid.removeEventListener('webkitendfullscreen', onNativeExit);
+      vid.removeEventListener('enterpictureinpicture', onNativeEnter);
+      vid.removeEventListener('leavepictureinpicture', onNativeExit);
+    };
+  }, []);
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || typeof window === 'undefined') return;
+    const VTTCueCtor = (window as unknown as { VTTCue?: typeof VTTCue }).VTTCue;
+    if (!VTTCueCtor || typeof vid.addTextTrack !== 'function') return;
+
+    let track = nativeSubTrackRef.current;
+    if (!track) {
+      try {
+        track = vid.addTextTrack('subtitles', 'العربية', 'ar');
+        track.mode = 'hidden';
+        nativeSubTrackRef.current = track;
+      } catch {
+        return;
+      }
+    }
+
+    try {
+      if (track.cues) {
+        while (track.cues.length > 0) {
+          track.removeCue(track.cues[0]);
+        }
+      }
+      if (subtitleEnabled && subtitleText) {
+        const nowT = Math.max(0, vid.currentTime || 0);
+        const cue = new VTTCueCtor(Math.max(0, nowT - 0.2), nowT + 15, subtitleText);
+        track.addCue(cue);
+      }
+    } catch {
+      // ignore VTTCue quirk
+    }
+  }, [subtitleEnabled, subtitleText]);
 
   const detachTracks = useCallback(() => {
     if (attachedVideoTrackRef.current && videoRef.current) {
@@ -148,48 +255,45 @@ export function LiveKitViewerPlayer({
     }
   }, []);
 
-  const attachRemoteTrack = useCallback(
-    (track: RemoteTrack) => {
-      if (track.kind === Track.Kind.Video) {
-        const el = videoRef.current;
-        if (!el) return;
-        if (attachedVideoTrackRef.current && attachedVideoTrackRef.current !== track) {
-          try {
-            attachedVideoTrackRef.current.detach(el);
-          } catch {
-            // ignore
-          }
+  const attachRemoteTrack = useCallback((track: RemoteTrack) => {
+    if (track.kind === Track.Kind.Video) {
+      const el = videoRef.current;
+      if (!el) return;
+      if (attachedVideoTrackRef.current && attachedVideoTrackRef.current !== track) {
+        try {
+          attachedVideoTrackRef.current.detach(el);
+        } catch {
+          // ignore
         }
-        track.attach(el);
-        attachedVideoTrackRef.current = track;
-        el.muted = true;
-        el.play().catch(() => {});
-        setPhase('playing');
-      } else if (track.kind === Track.Kind.Audio) {
-        const el = audioRef.current;
-        if (!el) return;
-        if (attachedAudioTrackRef.current && attachedAudioTrackRef.current !== track) {
-          try {
-            attachedAudioTrackRef.current.detach(el);
-          } catch {
-            // ignore
-          }
-        }
-        track.attach(el);
-        attachedAudioTrackRef.current = track;
-        el.muted = muted;
-        el.volume = effectiveVolume;
-        el.play()
-          .then(() => {
-            setAutoplayNeedsTap(false);
-          })
-          .catch(() => {
-            setAutoplayNeedsTap(true);
-          });
       }
-    },
-    [effectiveVolume, muted]
-  );
+      track.attach(el);
+      attachedVideoTrackRef.current = track;
+      el.muted = true;
+      el.play().catch(() => {});
+      setPhase('playing');
+    } else if (track.kind === Track.Kind.Audio) {
+      const el = audioRef.current;
+      if (!el) return;
+      if (attachedAudioTrackRef.current && attachedAudioTrackRef.current !== track) {
+        try {
+          attachedAudioTrackRef.current.detach(el);
+        } catch {
+          // ignore
+        }
+      }
+      track.attach(el);
+      attachedAudioTrackRef.current = track;
+      el.muted = mutedRef.current;
+      el.volume = effectiveVolumeRef.current;
+      el.play()
+        .then(() => {
+          setAutoplayNeedsTap(false);
+        })
+        .catch(() => {
+          setAutoplayNeedsTap(true);
+        });
+    }
+  }, []);
 
   // Register interactive Viewer & Co-Host actions for parent controls
   useEffect(() => {
@@ -288,7 +392,7 @@ export function LiveKitViewerPlayer({
         {
           identity: room.localParticipant.identity,
           memberId: parseMemberIdFromLiveKitIdentity(room.localParticipant.identity),
-          nick: room.localParticipant.name || viewerNick,
+          nick: room.localParticipant.name || viewerNickRef.current,
           isHost: false,
         },
       ];
@@ -301,7 +405,7 @@ export function LiveKitViewerPlayer({
         });
       });
       setViewerCount(list.length);
-      onViewersChange?.(list);
+      callbacksRef.current.onViewersChange?.(list);
     };
 
     room.on(RoomEvent.TrackSubscribed, (track) => {
@@ -340,8 +444,10 @@ export function LiveKitViewerPlayer({
       if (!msg) return;
 
       if (msg.type === 'sub') {
-        onSubtitlesAvailableChange?.(msg.hasSubtitles);
+        callbacksRef.current.onSubtitlesAvailableChange?.(msg.hasSubtitles);
         setSubtitleText(msg.text);
+      } else if (msg.type === 'clock') {
+        callbacksRef.current.onClockUpdate?.(msg.clock);
       } else if (msg.type === 'poll_start') {
         activePollRef.current = msg.poll;
         pollVotesRef.current = msg.votes ? { ...msg.votes } : {};
@@ -352,9 +458,9 @@ export function LiveKitViewerPlayer({
         pollExpireTimerRef.current = window.setTimeout(() => {
           activePollRef.current = null;
           pollVotesRef.current = {};
-          onPollUpdate?.(null, {});
+          callbacksRef.current.onPollUpdate?.(null, {});
         }, msLeft);
-        onPollUpdate?.(msg.poll, { ...pollVotesRef.current });
+        callbacksRef.current.onPollUpdate?.(msg.poll, { ...pollVotesRef.current });
       } else if (
         msg.type === 'poll_vote' &&
         activePollRef.current &&
@@ -364,7 +470,7 @@ export function LiveKitViewerPlayer({
           ...pollVotesRef.current,
           [msg.voterId]: msg.optionIndex,
         };
-        onPollUpdate?.(activePollRef.current, { ...pollVotesRef.current });
+        callbacksRef.current.onPollUpdate?.(activePollRef.current, { ...pollVotesRef.current });
       } else if (
         msg.type === 'poll_close' &&
         activePollRef.current &&
@@ -376,20 +482,20 @@ export function LiveKitViewerPlayer({
           window.clearTimeout(pollExpireTimerRef.current);
           pollExpireTimerRef.current = null;
         }
-        onPollUpdate?.(null, {});
+        callbacksRef.current.onPollUpdate?.(null, {});
       } else if (msg.type === 'intermission') {
-        onIntermissionChange?.(msg.state);
+        callbacksRef.current.onIntermissionChange?.(msg.state);
       } else if (msg.type === 'countdown') {
-        onCountdownChange?.(msg.state);
+        callbacksRef.current.onCountdownChange?.(msg.state);
       } else if (msg.type === 'scoreboard') {
-        onScoreboardChange?.(msg.state);
+        callbacksRef.current.onScoreboardChange?.(msg.state);
       } else if (msg.type === 'bookmarks') {
-        onBookmarksChange?.(msg.items);
+        callbacksRef.current.onBookmarksChange?.(msg.items);
       } else if (msg.type === 'now_next') {
-        onNowNextChange?.(msg.info);
+        callbacksRef.current.onNowNextChange?.(msg.info);
       } else if (msg.type === 'commentary_state') {
         setHostCommentarySpeaking(msg.active && msg.speaking);
-        onCommentaryStateChange?.(msg.active, msg.speaking);
+        callbacksRef.current.onCommentaryStateChange?.(msg.active, msg.speaking);
       }
     });
 
@@ -403,7 +509,7 @@ export function LiveKitViewerPlayer({
     room.on(RoomEvent.ParticipantConnected, (participant) => {
       if (!alive) return;
       emitRoster();
-      onViewerJoined?.(participant.name || 'عضو');
+      callbacksRef.current.onViewerJoined?.(participant.name || 'عضو');
     });
     room.on(RoomEvent.ParticipantDisconnected, emitRoster);
 
@@ -477,37 +583,34 @@ export function LiveKitViewerPlayer({
       }
       activePollRef.current = null;
       pollVotesRef.current = {};
-      onSubtitlesAvailableChange?.(false);
-      onPollUpdate?.(null, {});
+      callbacksRef.current.onSubtitlesAvailableChange?.(false);
+      callbacksRef.current.onPollUpdate?.(null, {});
       detachTracks();
       roomRef.current = null;
       void room.disconnect().catch(() => {});
     };
-  }, [
-    attachRemoteTrack,
-    detachTracks,
-    onBookmarksChange,
-    onCommentaryStateChange,
-    onCountdownChange,
-    onIntermissionChange,
-    onNowNextChange,
-    onPollUpdate,
-    onScoreboardChange,
-    onSubtitlesAvailableChange,
-    onViewerJoined,
-    onViewersChange,
-    reconnectTick,
-    session.id,
-    slug,
-    viewerNick,
-  ]);
+  }, [attachRemoteTrack, detachTracks, reconnectTick, session.id, slug]);
 
-  const subtitleFontClass =
-    subtitleSize === 'lg'
-      ? 'text-base sm:text-xl px-4 py-1.5'
+  // Eye-friendly responsive cinema subtitles (compact in portrait mobile, spacious in landscape/fullscreen!)
+  const subtitleFontClass = isFullscreen
+    ? subtitleSize === 'lg'
+      ? 'text-lg sm:text-2xl px-4 py-1.5'
       : subtitleSize === 'sm'
-        ? 'text-[11px] sm:text-xs px-2.5 py-0.5'
-        : 'text-xs sm:text-base px-3.5 py-1';
+        ? 'text-xs sm:text-sm px-3 py-1'
+        : 'text-sm sm:text-lg px-3.5 py-1'
+    : subtitleSize === 'lg'
+      ? 'text-sm sm:text-base px-3.5 py-1'
+      : subtitleSize === 'sm'
+        ? 'text-[10.5px] sm:text-xs px-2.5 py-0.5'
+        : 'text-[12px] sm:text-sm px-3 py-1';
+
+  const subtitleBottomClass = isFullscreen
+    ? hudVisible
+      ? 'bottom-20 sm:bottom-24'
+      : 'bottom-6 sm:bottom-8'
+    : hudVisible
+      ? 'bottom-14 sm:bottom-16'
+      : 'bottom-7 sm:bottom-8';
 
   const cssFilter = buildCssVideoFilter(visualFilters);
 
@@ -520,7 +623,6 @@ export function LiveKitViewerPlayer({
         ref={videoRef}
         playsInline
         autoPlay
-        controls={!isMiniStrip}
         muted
         style={{ filter: cssFilter === 'none' ? undefined : cssFilter }}
         className="h-full w-full object-contain transition-[filter] duration-200"
@@ -528,17 +630,20 @@ export function LiveKitViewerPlayer({
       <audio ref={audioRef} autoPlay muted={muted} className="hidden" />
 
       {/* Live Badge + Clickable Viewers Roster Pill + Commentary Speaking Indicator */}
-      {!isMiniStrip && phase === 'playing' && (
-        <div className="absolute top-2 right-2 z-15 flex flex-wrap items-center gap-1.5">
-          <span className="pointer-events-none inline-flex items-center gap-1 rounded-md bg-emerald-600/95 px-2 py-0.5 text-[10px] font-extrabold text-white shadow">
+      {!isMiniStrip && phase === 'playing' && (!isFullscreen || hudVisible) && (
+        <div className="absolute top-2 right-2 z-15 flex flex-wrap items-center gap-1.5 transition-opacity duration-200">
+          <span className="pointer-events-none inline-flex items-center gap-1 rounded-md bg-emerald-600/90 px-2 py-0.5 text-[10px] font-extrabold text-white shadow backdrop-blur-sm">
             <Zap className="h-2.5 w-2.5 animate-pulse" />
-            <span>LiveKit • {session.relayQuality || '480p'}</span>
+            <span>Live • {session.relayQuality || '480p'}</span>
           </span>
           <button
             type="button"
             data-testid="watch-viewers-roster-btn"
-            onClick={() => onToggleViewersRoster?.()}
-            className="inline-flex items-center gap-1 rounded-md bg-black/75 border border-white/15 px-2 py-0.5 text-[10px] font-bold text-amber-200 shadow hover:bg-black/90 transition"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleViewersRoster?.();
+            }}
+            className="inline-flex items-center gap-1 rounded-md bg-black/70 border border-white/15 px-2 py-0.5 text-[10px] font-bold text-amber-200 shadow hover:bg-black/90 transition"
             title="اضغط لعرض من يشاهد معنا الآن"
           >
             <Users className="h-2.5 w-2.5" />
@@ -555,19 +660,22 @@ export function LiveKitViewerPlayer({
           )}
           {duckedByRoomMic && (
             <span className="pointer-events-none rounded-md bg-sky-600/85 px-1.5 py-0.5 text-[9px] font-bold text-white shadow">
-              ⚖️ خفض تلقائي للمايك
+              ⚖️ خفض للمايك
             </span>
           )}
         </div>
       )}
 
-      {/* Razor-sharp Independent Vector RTL Arabic Subtitle Overlay */}
+      {/* Razor-sharp Responsive Eye-Friendly RTL Arabic Cinema Subtitles */}
       {!isMiniStrip && phase === 'playing' && subtitleEnabled && subtitleText && (
         <div
           dir="rtl"
           data-testid="livekit-viewer-subtitle"
-          className={`pointer-events-none absolute bottom-11 left-1/2 -translate-x-1/2 z-15 max-w-[92%] whitespace-pre-line rounded-xl bg-black/78 text-center font-extrabold leading-snug text-white shadow-lg backdrop-blur-[2px] ${subtitleFontClass}`}
-          style={{ textShadow: '0 2px 6px rgba(0,0,0,0.95)' }}
+          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-15 max-w-[92%] whitespace-pre-line rounded-xl bg-black/58 text-center font-extrabold leading-snug text-white shadow-lg backdrop-blur-[2px] transition-[bottom] duration-200 ${subtitleBottomClass} ${subtitleFontClass}`}
+          style={{
+            textShadow:
+              '0 1px 3px rgba(0,0,0,0.98), 0 2px 10px rgba(0,0,0,0.92)',
+          }}
         >
           {subtitleText}
         </div>
