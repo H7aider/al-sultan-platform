@@ -334,10 +334,14 @@ export interface WatchSessionDTO {
   hostNickSnapshot: string;
   coHostMemberId: number | null;
   coHostNickSnapshot: string | null;
-  mode: 'url' | 'webrtc_tab' | 'local_file';
-  embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file';
+  mode: 'url' | 'webrtc_tab' | 'local_file' | 'cloud_relay';
+  embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file' | 'cloud_relay';
   mediaUrl: string | null;
   mediaTitle: string;
+  relayMimeType: string | null;
+  relayDelaySec: number;
+  relayQuality: string;
+  relayLatestSeq: number;
   isPlaying: boolean;
   playbackSec: number;
   playbackUpdatedAt: string;

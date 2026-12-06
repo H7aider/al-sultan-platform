@@ -46,6 +46,7 @@ import {
   wallPostsTempArchive,
   watchLogs,
   watchSessions,
+  watchStreamChunks,
   wordFilters,
 } from '../db/schema';
 import { normalizeArabicIdentifier, normalizeArabicText } from './arabic';
@@ -2370,10 +2371,13 @@ export function createTenantScope(tenantId: number) {
       peerMemberId?: number | null;
       hostMemberId: number;
       hostNickSnapshot: string;
-      mode: 'url' | 'webrtc_tab' | 'local_file';
-      embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file';
+      mode: 'url' | 'webrtc_tab' | 'local_file' | 'cloud_relay';
+      embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file' | 'cloud_relay';
       mediaUrl?: string | null;
       mediaTitle: string;
+      relayMimeType?: string | null;
+      relayDelaySec?: number;
+      relayQuality?: string;
     }) {
       const now = new Date();
       // Deactivate any previous active watch session in the same room or PM pair
@@ -2425,6 +2429,10 @@ export function createTenantScope(tenantId: number) {
         embedType: input.embedType,
         mediaUrl: input.mediaUrl ? input.mediaUrl.slice(0, 1000) : null,
         mediaTitle: input.mediaTitle.trim().slice(0, 180) || 'جلسة مشاهدة مشتركة',
+        relayMimeType: input.relayMimeType ? input.relayMimeType.slice(0, 96) : null,
+        relayDelaySec: Math.max(8, Math.min(30, Math.trunc(input.relayDelaySec ?? 20))),
+        relayQuality: (input.relayQuality || '480p').slice(0, 16),
+        relayLatestSeq: -1,
         isPlaying: true,
         playbackSec: 0,
         playbackUpdatedAt: now,
@@ -2444,7 +2452,7 @@ export function createTenantScope(tenantId: number) {
         playbackSec?: number;
         mediaTitle?: string;
         mediaUrl?: string | null;
-        embedType?: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file';
+        embedType?: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file' | 'cloud_relay';
       }
     ) {
       const now = new Date();
@@ -2544,7 +2552,126 @@ export function createTenantScope(tenantId: number) {
             eq(watchSessions.id, sessionId)
           )
         );
+      await db
+        .delete(watchStreamChunks)
+        .where(
+          and(
+            eq(watchStreamChunks.tenantId, tid),
+            eq(watchStreamChunks.sessionId, sessionId)
+          )
+        )
+        .catch(() => {});
       return res.affectedRows > 0;
+    },
+
+    async insertWatchStreamChunk(input: {
+      sessionId: number;
+      seq: number;
+      mimeType: string;
+      durationMs: number;
+      data: Buffer;
+    }) {
+      const now = new Date();
+      const safeSeq = Math.max(0, Math.trunc(input.seq));
+      const safeMime = input.mimeType.trim().slice(0, 96) || 'video/webm;codecs=vp8,opus';
+      const safeDur = Math.max(500, Math.min(15_000, Math.trunc(input.durationMs || 4000)));
+
+      await db
+        .insert(watchStreamChunks)
+        .values({
+          tenantId: tid,
+          sessionId: input.sessionId,
+          seq: safeSeq,
+          mimeType: safeMime,
+          durationMs: safeDur,
+          sizeBytes: input.data.length,
+          data: input.data,
+          createdAt: now,
+        })
+        .onDuplicateKeyUpdate({
+          set: {
+            mimeType: safeMime,
+            durationMs: safeDur,
+            sizeBytes: input.data.length,
+            data: input.data,
+            createdAt: now,
+          },
+        });
+
+      // Advance session latest seq & keep session heartbeat fresh
+      await db
+        .update(watchSessions)
+        .set({
+          relayMimeType: safeMime,
+          relayLatestSeq: sql`GREATEST(${watchSessions.relayLatestSeq}, ${safeSeq})`,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(watchSessions.tenantId, tid),
+            eq(watchSessions.id, input.sessionId)
+          )
+        );
+
+      // Keep rolling temporary buffer window (~24 chunks = ~96s) + purge expired stale chunks (> 5 min)
+      const pruneBeforeSeq = safeSeq - 24;
+      if (pruneBeforeSeq >= 0) {
+        await db
+          .delete(watchStreamChunks)
+          .where(
+            and(
+              eq(watchStreamChunks.tenantId, tid),
+              eq(watchStreamChunks.sessionId, input.sessionId),
+              lt(watchStreamChunks.seq, pruneBeforeSeq)
+            )
+          )
+          .catch(() => {});
+      }
+      const expiredCutoff = new Date(now.getTime() - 5 * 60_000);
+      await db
+        .delete(watchStreamChunks)
+        .where(lt(watchStreamChunks.createdAt, expiredCutoff))
+        .catch(() => {});
+
+      return { seq: safeSeq, sizeBytes: input.data.length, createdAt: now };
+    },
+
+    async listWatchStreamChunkMeta(sessionId: number) {
+      return withDbRetry(() =>
+        db
+          .select({
+            seq: watchStreamChunks.seq,
+            mimeType: watchStreamChunks.mimeType,
+            durationMs: watchStreamChunks.durationMs,
+            sizeBytes: watchStreamChunks.sizeBytes,
+            createdAt: watchStreamChunks.createdAt,
+          })
+          .from(watchStreamChunks)
+          .where(
+            and(
+              eq(watchStreamChunks.tenantId, tid),
+              eq(watchStreamChunks.sessionId, sessionId)
+            )
+          )
+          .orderBy(asc(watchStreamChunks.seq))
+      );
+    },
+
+    async getWatchStreamChunk(sessionId: number, seq: number) {
+      const [row] = await withDbRetry(() =>
+        db
+          .select()
+          .from(watchStreamChunks)
+          .where(
+            and(
+              eq(watchStreamChunks.tenantId, tid),
+              eq(watchStreamChunks.sessionId, sessionId),
+              eq(watchStreamChunks.seq, seq)
+            )
+          )
+          .limit(1)
+      );
+      return row ?? null;
     },
 
     // ========================

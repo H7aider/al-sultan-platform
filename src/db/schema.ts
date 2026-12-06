@@ -792,12 +792,25 @@ export const watchSessions = mysqlTable(
     hostNickSnapshot: varchar('host_nick_snapshot', { length: 120 }).notNull(),
     coHostMemberId: bigint('co_host_member_id', { mode: 'number', unsigned: true }),
     coHostNickSnapshot: varchar('co_host_nick_snapshot', { length: 120 }),
-    mode: mysqlEnum('mode', ['url', 'webrtc_tab', 'local_file']).notNull().default('url'),
-    embedType: mysqlEnum('embed_type', ['youtube', 'video', 'embed', 'live_tab', 'live_file'])
+    mode: mysqlEnum('mode', ['url', 'webrtc_tab', 'local_file', 'cloud_relay'])
+      .notNull()
+      .default('url'),
+    embedType: mysqlEnum('embed_type', [
+      'youtube',
+      'video',
+      'embed',
+      'live_tab',
+      'live_file',
+      'cloud_relay',
+    ])
       .notNull()
       .default('youtube'),
     mediaUrl: varchar('media_url', { length: 1000 }),
     mediaTitle: varchar('media_title', { length: 180 }).notNull().default('جلسة مشاهدة مشتركة'),
+    relayMimeType: varchar('relay_mime_type', { length: 96 }),
+    relayDelaySec: int('relay_delay_sec').notNull().default(20),
+    relayQuality: varchar('relay_quality', { length: 16 }).notNull().default('480p'),
+    relayLatestSeq: int('relay_latest_seq').notNull().default(-1),
     isPlaying: boolean('is_playing').notNull().default(true),
     playbackSec: int('playback_sec').notNull().default(0),
     playbackUpdatedAt: datetime('playback_updated_at', { fsp: 3, mode: 'date' }).notNull(),
@@ -878,6 +891,26 @@ export const memberPurchases = mysqlTable(
   ]
 );
 
+// 37. watch_stream_chunks (rolling temporary cloud relay buffer for cross-ISP/cross-country broadcasts)
+export const watchStreamChunks = mysqlTable(
+  'watch_stream_chunks',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    sessionId: bigint('session_id', { mode: 'number', unsigned: true }).notNull(),
+    seq: int('seq').notNull(),
+    mimeType: varchar('mime_type', { length: 96 }).notNull().default('video/webm;codecs=vp8,opus'),
+    durationMs: int('duration_ms').notNull().default(4000),
+    sizeBytes: int('size_bytes').notNull(),
+    data: mediumblob('data').notNull(),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_watch_chunks_seq').on(t.tenantId, t.sessionId, t.seq),
+    index('idx_watch_chunks_cleanup').on(t.createdAt),
+  ]
+);
+
 export const schema = {
   platformUsers,
   tenants,
@@ -915,4 +948,5 @@ export const schema = {
   memberStreaks,
   storeItems,
   memberPurchases,
+  watchStreamChunks,
 };

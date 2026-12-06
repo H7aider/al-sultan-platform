@@ -138,12 +138,14 @@ export async function POST(
 
     if (action === 'start') {
       const scopeType = body.scopeType === 'pm' ? 'pm' : 'room';
-      const mode: 'url' | 'webrtc_tab' | 'local_file' =
-        body.mode === 'webrtc_tab'
-          ? 'webrtc_tab'
-          : body.mode === 'local_file'
-            ? 'local_file'
-            : 'url';
+      const mode: 'url' | 'webrtc_tab' | 'local_file' | 'cloud_relay' =
+        body.mode === 'cloud_relay'
+          ? 'cloud_relay'
+          : body.mode === 'webrtc_tab'
+            ? 'webrtc_tab'
+            : body.mode === 'local_file'
+              ? 'local_file'
+              : 'url';
       const rawTitle =
         typeof body.mediaTitle === 'string' ? body.mediaTitle.trim() : '';
 
@@ -231,8 +233,18 @@ export async function POST(
         targetRoomId = room.id;
       }
 
-      let embedType: 'youtube' | 'video' | 'embed' | 'live_tab' | 'live_file' =
-        mode === 'local_file' ? 'live_file' : 'live_tab';
+      let embedType:
+        | 'youtube'
+        | 'video'
+        | 'embed'
+        | 'live_tab'
+        | 'live_file'
+        | 'cloud_relay' =
+        mode === 'cloud_relay'
+          ? 'cloud_relay'
+          : mode === 'local_file'
+            ? 'live_file'
+            : 'live_tab';
       let normalizedUrl: string | null = null;
       if (mode === 'url') {
         const parsed = parseMediaUrl(String(body.mediaUrl ?? ''), body.embedType);
@@ -246,16 +258,34 @@ export async function POST(
         normalizedUrl = parsed.normalizedUrl;
       }
 
+      const relayMimeType =
+        mode === 'cloud_relay' && typeof body.relayMimeType === 'string'
+          ? body.relayMimeType.trim().slice(0, 96)
+          : mode === 'cloud_relay'
+            ? 'video/webm;codecs=vp8,opus'
+            : null;
+      const relayDelaySec =
+        body.relayDelaySec !== undefined && Number.isFinite(Number(body.relayDelaySec))
+          ? Math.max(8, Math.min(30, Math.trunc(Number(body.relayDelaySec))))
+          : 20;
+      const relayQuality =
+        typeof body.relayQuality === 'string' &&
+        ['360p', '480p', '720p'].includes(body.relayQuality)
+          ? body.relayQuality
+          : '480p';
+
       const hostNick = member.decoratedNick || member.nickname;
       const mediaTitle =
         rawTitle ||
-        (mode === 'webrtc_tab'
-          ? 'بث مباشر لتبويب الفلم (فيديو + صوت)'
-          : mode === 'local_file'
-            ? 'بث فيلم مباشر من جهاز المضيف'
-            : embedType === 'youtube'
-              ? 'جلسة يوتيوب مشتركة'
-              : 'جلسة مشاهدة واستماع مشتركة');
+        (mode === 'cloud_relay'
+          ? 'بث مباشر للفلم (سيرفر مؤقت صافي)'
+          : mode === 'webrtc_tab'
+            ? 'بث مباشر لتبويب الفلم (فيديو + صوت)'
+            : mode === 'local_file'
+              ? 'بث فيلم مباشر من جهاز المضيف'
+              : embedType === 'youtube'
+                ? 'جلسة يوتيوب مشتركة'
+                : 'جلسة مشاهدة واستماع مشتركة');
 
       const created = await scope.startWatchSession({
         scopeType,
@@ -267,6 +297,9 @@ export async function POST(
         embedType,
         mediaUrl: normalizedUrl,
         mediaTitle,
+        relayMimeType,
+        relayDelaySec,
+        relayQuality,
       });
 
       if (!created) {

@@ -44,6 +44,7 @@ const EXPECTED_TABLES = [
   'member_streaks',
   'store_items',
   'member_purchases',
+  'watch_stream_chunks',
 ] as const;
 
 const TABLE_DDLS: string[] = [
@@ -586,10 +587,14 @@ const TABLE_DDLS: string[] = [
     \`host_nick_snapshot\` VARCHAR(120) NOT NULL,
     \`co_host_member_id\` BIGINT UNSIGNED NULL,
     \`co_host_nick_snapshot\` VARCHAR(120) NULL,
-    \`mode\` ENUM('url','webrtc_tab','local_file') NOT NULL DEFAULT 'url',
-    \`embed_type\` ENUM('youtube','video','embed','live_tab','live_file') NOT NULL DEFAULT 'youtube',
+    \`mode\` ENUM('url','webrtc_tab','local_file','cloud_relay') NOT NULL DEFAULT 'url',
+    \`embed_type\` ENUM('youtube','video','embed','live_tab','live_file','cloud_relay') NOT NULL DEFAULT 'youtube',
     \`media_url\` VARCHAR(1000) NULL,
     \`media_title\` VARCHAR(180) NOT NULL DEFAULT 'جلسة مشاهدة مشتركة',
+    \`relay_mime_type\` VARCHAR(96) NULL,
+    \`relay_delay_sec\` INT NOT NULL DEFAULT 20,
+    \`relay_quality\` VARCHAR(16) NOT NULL DEFAULT '480p',
+    \`relay_latest_seq\` INT NOT NULL DEFAULT -1,
     \`is_playing\` BOOLEAN NOT NULL DEFAULT TRUE,
     \`playback_sec\` INT NOT NULL DEFAULT 0,
     \`playback_updated_at\` DATETIME(3) NOT NULL,
@@ -648,6 +653,20 @@ const TABLE_DDLS: string[] = [
     \`created_at\` DATETIME(3) NOT NULL,
     KEY \`idx_member_purchases_member\` (\`tenant_id\`, \`member_id\`, \`expires_at\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`watch_stream_chunks\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`session_id\` BIGINT UNSIGNED NOT NULL,
+    \`seq\` INT NOT NULL,
+    \`mime_type\` VARCHAR(96) NOT NULL DEFAULT 'video/webm;codecs=vp8,opus',
+    \`duration_ms\` INT NOT NULL DEFAULT 4000,
+    \`size_bytes\` INT NOT NULL,
+    \`data\` MEDIUMBLOB NOT NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_watch_chunks_seq\` (\`tenant_id\`, \`session_id\`, \`seq\`),
+    KEY \`idx_watch_chunks_cleanup\` (\`created_at\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 const ALTER_DDLS: string[] = [
@@ -669,8 +688,12 @@ const ALTER_DDLS: string[] = [
   'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `co_host_member_id` BIGINT UNSIGNED NULL',
   'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `co_host_nick_snapshot` VARCHAR(120) NULL',
   'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `reactions_json` JSON NULL',
-  "ALTER TABLE `watch_sessions` MODIFY COLUMN `mode` ENUM('url','webrtc_tab','local_file') NOT NULL DEFAULT 'url'",
-  "ALTER TABLE `watch_sessions` MODIFY COLUMN `embed_type` ENUM('youtube','video','embed','live_tab','live_file') NOT NULL DEFAULT 'youtube'",
+  "ALTER TABLE `watch_sessions` MODIFY COLUMN `mode` ENUM('url','webrtc_tab','local_file','cloud_relay') NOT NULL DEFAULT 'url'",
+  "ALTER TABLE `watch_sessions` MODIFY COLUMN `embed_type` ENUM('youtube','video','embed','live_tab','live_file','cloud_relay') NOT NULL DEFAULT 'youtube'",
+  'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `relay_mime_type` VARCHAR(96) NULL',
+  'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `relay_delay_sec` INT NOT NULL DEFAULT 20',
+  "ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `relay_quality` VARCHAR(16) NOT NULL DEFAULT '480p'",
+  'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `relay_latest_seq` INT NOT NULL DEFAULT -1',
 ];
 
 async function migrate(): Promise<void> {

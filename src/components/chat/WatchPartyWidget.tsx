@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Hls from 'hls.js';
 import {
   CheckCircle2,
+  Crop,
   Eye,
   EyeOff,
   FastForward,
@@ -24,18 +25,32 @@ import {
   Send,
   Sparkles,
   Square,
+  Subtitles,
   Tv,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { hasPermission } from '@/lib/permissions';
+import { CloudRelayViewerPlayer } from './CloudRelayViewerPlayer';
 import { buildTenantFetchHeaders } from './fingerprint';
 import {
-  extractIceCandidatesFromPayload,
-  getRtcConfiguration,
-  IceCandidateBatcher,
-} from './webrtc-utils';
+  CloudRelayBroadcaster,
+  type CloudRelayStats,
+} from './watch-relay-host';
+import {
+  extractCinemanaIdFromUrl,
+  extractCinemanaMovieFromBrowser,
+  fetchAndParseSubtitles,
+  findActiveSubtitleText,
+  parseSubtitlesText,
+  pickBestRelayMimeType,
+  RELAY_QUALITY_PRESETS,
+  type CinemanaExtractedMovie,
+  type NormalizedCropRect,
+  type RelayQualityKey,
+  type SubtitleCue,
+} from './watch-relay-utils';
 import type {
   ChatMemberDTO,
   ChatMessageDTO,
@@ -80,6 +95,7 @@ interface WatchPartyWidgetProps {
 
 const REACTION_EMOJIS = ['❤️', '🔥', '😂', '👏', '🍿', '😮'] as const;
 const HIDE_REACTIONS_STORAGE_KEY = 'alsultan_watch_hide_reactions';
+const DELAY_OPTIONS = [12, 16, 20] as const;
 
 function estimatePlaybackSec(session: WatchSessionDTO): number {
   const base = Math.max(0, Number(session.playbackSec ?? 0));
@@ -117,20 +133,24 @@ function HlsVideoPlayer({
   src,
   autoPlay,
   muted,
+  crossOrigin,
   className,
   videoRef,
   onPlay,
   onPause,
   onSeeked,
+  onTimeUpdate,
 }: {
   src: string;
   autoPlay?: boolean;
   muted?: boolean;
+  crossOrigin?: 'anonymous' | 'use-credentials';
   className?: string;
   videoRef?: React.RefObject<HTMLVideoElement | null>;
   onPlay?: (e: React.SyntheticEvent<HTMLVideoElement>) => void;
   onPause?: (e: React.SyntheticEvent<HTMLVideoElement>) => void;
   onSeeked?: (e: React.SyntheticEvent<HTMLVideoElement>) => void;
+  onTimeUpdate?: (e: React.SyntheticEvent<HTMLVideoElement>) => void;
 }) {
   const internalRef = useRef<HTMLVideoElement | null>(null);
   const targetRef = videoRef ?? internalRef;
@@ -165,6 +185,7 @@ function HlsVideoPlayer({
   return (
     <video
       ref={targetRef}
+      crossOrigin={crossOrigin}
       controls
       autoPlay={autoPlay}
       muted={muted}
@@ -173,6 +194,7 @@ function HlsVideoPlayer({
       onPlay={onPlay}
       onPause={onPause}
       onSeeked={onSeeked}
+      onTimeUpdate={onTimeUpdate}
     />
   );
 }
@@ -183,7 +205,6 @@ export function WatchPartyWidget({
   onlineMembers,
   roomMessages,
   activeWatchSessions,
-  incomingSignals,
   launchRequest,
   focusSessionSignal,
   onCloseLaunch,
@@ -200,22 +221,53 @@ export function WatchPartyWidget({
   const [inspecting, setInspecting] = useState(false);
   const [candidates, setCandidates] = useState<InspectedCandidate[]>([]);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
-  const [frameBlockedWarning, setFrameBlockedWarning] = useState(false);
+  const [suggestTabCaptureNotice, setSuggestTabCaptureNotice] = useState<string | null>(
+    null
+  );
+  const [useCloudRelayForDirectUrl, setUseCloudRelayForDirectUrl] = useState(true);
   const [starting, setStarting] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
 
-  // Preview state for Live Tab Capture (preview BEFORE sharing!)
+  // Cloud Relay settings (Quality + Temporary Buffer Delay 12/16/20s)
+  const [relayQuality, setRelayQuality] = useState<RelayQualityKey>('480p');
+  const [relayDelaySec, setRelayDelaySec] = useState<number>(20);
+
+  // Cinemana client-side extracted movie state
+  const [cinemanaMovie, setCinemanaMovie] = useState<CinemanaExtractedMovie | null>(null);
+  const [cinemanaQualityUrl, setCinemanaQualityUrl] = useState<string>('');
+  const [cinemanaSubUrl, setCinemanaSubUrl] = useState<string>('');
+  const [previewSubCues, setPreviewSubCues] = useState<SubtitleCue[]>([]);
+  const [subtitlesEnabled, setSubtitlesEnabled] = useState<boolean>(true);
+  const [previewSubOverlayText, setPreviewSubOverlayText] = useState<string | null>(null);
+  const urlPreviewVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Preview state for Tab Capture + Interactive Video-Only Crop Box!
   const [tabPreviewReady, setTabPreviewReady] = useState(false);
   const [tabPreviewHasAudio, setTabPreviewHasAudio] = useState(false);
+  const [cropRect, setCropRect] = useState<NormalizedCropRect>({
+    x: 0,
+    y: 0,
+    w: 1,
+    h: 1,
+  });
   const tabPreviewStreamRef = useRef<MediaStream | null>(null);
   const tabPreviewVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  // Preview state for Local Video/Audio File (preview BEFORE sharing!)
+  // Preview state for Local Video/Audio File
   const [localFileObjectUrl, setLocalFileObjectUrl] = useState<string | null>(null);
   const [localFileName, setLocalFileName] = useState<string | null>(null);
   const localFilePreviewRef = useRef<HTMLVideoElement | null>(null);
-  const localFileBroadcastVideoRef = useRef<HTMLVideoElement | null>(null);
-  const [activeLocalFileUrl, setActiveLocalFileUrl] = useState<string | null>(null);
+
+  // Persistent hidden source video for Host's active Cloud Relay broadcast
+  const relaySourceVideoRef = useRef<HTMLVideoElement | null>(null);
+  const relaySourceObjUrlRef = useRef<string | null>(null);
+  const broadcasterRef = useRef<CloudRelayBroadcaster | null>(null);
+  const hostPreviewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const hostPreviewStreamRef = useRef<MediaStream | null>(null);
+  const hostingSessionIdRef = useRef<number | null>(null);
+  const [hasActiveHostRelay, setHasActiveHostRelay] = useState(false);
+  const [hostRelayStats, setHostRelayStats] = useState<CloudRelayStats | null>(null);
+  const [hostRelayStreamTick, setHostRelayStreamTick] = useState(0);
 
   // === 2. Floating & Cinema Player UI State ===
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
@@ -241,26 +293,6 @@ export function WatchPartyWidget({
   >([]);
   const seenReactionIdsRef = useRef<Set<string>>(new Set());
   const localReactionSeqRef = useRef<number>(0);
-
-  // === 3. WebRTC Live Broadcast State & Refs ===
-  const [liveStatus, setLiveStatus] = useState<
-    'idle' | 'hosting' | 'connecting' | 'watching' | 'error'
-  >('idle');
-  const [liveViewerCount, setLiveViewerCount] = useState(0);
-  const [liveStreamVersion, setLiveStreamVersion] = useState(0);
-  const [hasLocalStream, setHasLocalStream] = useState(false);
-  const [hasRemoteStream, setHasRemoteStream] = useState(false);
-
-  const localStreamRef = useRef<MediaStream | null>(null);
-  const remoteStreamRef = useRef<MediaStream | null>(null);
-  const hostingSessionIdRef = useRef<number | null>(null);
-  const outboundPeersRef = useRef<Map<number, RTCPeerConnection>>(new Map());
-  const inboundPeerRef = useRef<RTCPeerConnection | null>(null);
-  const inboundSessionIdRef = useRef<number | null>(null);
-  const processedSignalIdsRef = useRef<Set<number>>(new Set());
-  const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
-  const localVideoElRef = useRef<HTMLVideoElement | null>(null);
-  const remoteVideoElRef = useRef<HTMLVideoElement | null>(null);
   const html5VideoRef = useRef<HTMLVideoElement | null>(null);
   const lastHostSyncAtRef = useRef<number>(0);
 
@@ -311,7 +343,6 @@ export function WatchPartyWidget({
   const isCoHostRemote = Boolean(
     activeSession && activeSession.coHostMemberId === viewer.memberId
   );
-
   const canControlActiveSession = isHostOrAdmin || isCoHostRemote;
 
   const supportsDisplayMedia =
@@ -321,7 +352,7 @@ export function WatchPartyWidget({
         typeof navigator.mediaDevices.getDisplayMedia === 'function'
     );
 
-  // React to mic-bar "Live Watch" focus clicks
+  // Re-open player when user taps the glowing Live pill in the Mic Bar
   useEffect(() => {
     if (!focusSessionSignal) return;
     const { id } = focusSessionSignal;
@@ -332,7 +363,7 @@ export function WatchPartyWidget({
     });
   }, [focusSessionSignal]);
 
-  // Attach tab preview stream to preview <video> element
+  // Attach tab preview stream
   useEffect(() => {
     if (tabPreviewReady && tabPreviewVideoRef.current && tabPreviewStreamRef.current) {
       if (tabPreviewVideoRef.current.srcObject !== tabPreviewStreamRef.current) {
@@ -341,6 +372,25 @@ export function WatchPartyWidget({
       tabPreviewVideoRef.current.play().catch(() => {});
     }
   }, [tabPreviewReady, launchTab, studioExpanded]);
+
+  // Attach host relay preview stream to floating/cinema <video>
+  useEffect(() => {
+    if (
+      hasActiveHostRelay &&
+      hostPreviewVideoRef.current &&
+      hostPreviewStreamRef.current
+    ) {
+      if (hostPreviewVideoRef.current.srcObject !== hostPreviewStreamRef.current) {
+        hostPreviewVideoRef.current.srcObject = hostPreviewStreamRef.current;
+      }
+      hostPreviewVideoRef.current.play().catch(() => {});
+    }
+  }, [hasActiveHostRelay, hostRelayStreamTick, minimized, cinemaMode, activeSession?.id]);
+
+  // Sync host local monitor mute toggle cleanly without muting viewers!
+  useEffect(() => {
+    broadcasterRef.current?.setLocalMonitorMuted(muted);
+  }, [muted]);
 
   const stopTabPreview = useCallback(() => {
     if (tabPreviewStreamRef.current) {
@@ -357,6 +407,50 @@ export function WatchPartyWidget({
     setTabPreviewHasAudio(false);
   }, []);
 
+  const stopHostBroadcaster = useCallback(() => {
+    if (broadcasterRef.current) {
+      broadcasterRef.current.stop();
+      broadcasterRef.current = null;
+    }
+    hostPreviewStreamRef.current = null;
+    hostingSessionIdRef.current = null;
+    if (relaySourceVideoRef.current) {
+      try {
+        relaySourceVideoRef.current.pause();
+        relaySourceVideoRef.current.removeAttribute('src');
+        relaySourceVideoRef.current.load();
+      } catch {
+        // ignore
+      }
+    }
+    if (relaySourceObjUrlRef.current) {
+      URL.revokeObjectURL(relaySourceObjUrlRef.current);
+      relaySourceObjUrlRef.current = null;
+    }
+    setHasActiveHostRelay(false);
+    setHostRelayStats(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopHostBroadcaster();
+      stopTabPreview();
+    };
+  }, [stopHostBroadcaster, stopTabPreview]);
+
+  // Stop local broadcaster automatically if server marks session inactive
+  useEffect(() => {
+    if (hostingSessionIdRef.current === null) return;
+    const stillLive = activeWatchSessions.some(
+      (s) => s.id === hostingSessionIdRef.current && s.isActive
+    );
+    if (!stillLive) {
+      Promise.resolve().then(() => {
+        stopHostBroadcaster();
+      });
+    }
+  }, [activeWatchSessions, stopHostBroadcaster]);
+
   const handleCloseStudio = useCallback(() => {
     stopTabPreview();
     if (localFileObjectUrl) {
@@ -366,151 +460,18 @@ export function WatchPartyWidget({
     }
     setCandidates([]);
     setSelectedCandidateId(null);
-    setFrameBlockedWarning(false);
+    setCinemanaMovie(null);
+    setCinemanaQualityUrl('');
+    setCinemanaSubUrl('');
+    setPreviewSubCues([]);
+    setPreviewSubOverlayText(null);
+    setSuggestTabCaptureNotice(null);
     setLaunchError(null);
     setStudioExpanded(false);
     onCloseLaunch();
   }, [localFileObjectUrl, onCloseLaunch, stopTabPreview]);
 
-  // Helper to send WebRTC signal (`callMode: 'watch'`)
-  const sendWatchSignal = useCallback(
-    async (input: {
-      callId: string;
-      roomId: number | null;
-      toMemberId: number;
-      signalType: 'ring' | 'offer' | 'answer' | 'ice' | 'hangup';
-      payload: Record<string, unknown>;
-    }) => {
-      try {
-        await fetch(`/api/t/${encodeURIComponent(slug)}/webrtc/signal`, {
-          method: 'POST',
-          headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
-          body: JSON.stringify({
-            callId: input.callId,
-            roomId: input.roomId,
-            toMemberId: input.toMemberId,
-            callMode: 'watch',
-            signalType: input.signalType,
-            payload: input.payload,
-          }),
-        });
-      } catch {
-        // non-blocking
-      }
-    },
-    [slug]
-  );
-
-  const iceBatcherRef = useRef<IceCandidateBatcher | null>(null);
-  useEffect(() => {
-    const batcher = new IceCandidateBatcher((key, candidatesList) => {
-      const parts = key.split(':');
-      if (parts.length !== 3) return;
-      const sessionId = Number(parts[0]);
-      const toMemberId = Number(parts[1]);
-      const roomId = Number(parts[2]) || null;
-      if (!sessionId || !toMemberId) return;
-      void sendWatchSignal({
-        callId: `watch-${sessionId}`,
-        roomId,
-        toMemberId,
-        signalType: 'ice',
-        payload: { candidates: candidatesList },
-      });
-    }, 150);
-    iceBatcherRef.current = batcher;
-    return () => {
-      batcher.clear();
-      iceBatcherRef.current = null;
-    };
-  }, [sendWatchSignal]);
-
-  const cleanupOutbound = useCallback(() => {
-    for (const pc of outboundPeersRef.current.values()) {
-      try {
-        pc.close();
-      } catch {
-        // ignore
-      }
-    }
-    outboundPeersRef.current.clear();
-    if (localStreamRef.current) {
-      for (const track of localStreamRef.current.getTracks()) {
-        try {
-          track.stop();
-        } catch {
-          // ignore
-        }
-      }
-      localStreamRef.current = null;
-    }
-    hostingSessionIdRef.current = null;
-    setHasLocalStream(false);
-    setLiveViewerCount(0);
-    setLiveStatus((prev) => (prev === 'hosting' ? 'idle' : prev));
-    setActiveLocalFileUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-  }, []);
-
-  const cleanupInbound = useCallback(() => {
-    if (inboundPeerRef.current) {
-      try {
-        inboundPeerRef.current.close();
-      } catch {
-        // ignore
-      }
-      inboundPeerRef.current = null;
-    }
-    inboundSessionIdRef.current = null;
-    remoteStreamRef.current = null;
-    setHasRemoteStream(false);
-    setLiveStatus((prev) =>
-      prev === 'watching' || prev === 'connecting' ? 'idle' : prev
-    );
-    setLiveStreamVersion((v) => v + 1);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      cleanupOutbound();
-      cleanupInbound();
-      stopTabPreview();
-    };
-  }, [cleanupInbound, cleanupOutbound, stopTabPreview]);
-
-  // Attach local/remote live MediaStreams to their <video> elements safely
-  useEffect(() => {
-    if (localVideoElRef.current && localStreamRef.current) {
-      if (localVideoElRef.current.srcObject !== localStreamRef.current) {
-        localVideoElRef.current.srcObject = localStreamRef.current;
-      }
-      localVideoElRef.current.play().catch(() => {});
-    }
-    if (remoteVideoElRef.current && remoteStreamRef.current) {
-      if (remoteVideoElRef.current.srcObject !== remoteStreamRef.current) {
-        remoteVideoElRef.current.srcObject = remoteStreamRef.current;
-      }
-      remoteVideoElRef.current.muted = muted;
-      remoteVideoElRef.current.play().catch(() => {});
-    }
-  }, [liveStreamVersion, activeSession?.id, minimized, cinemaMode, muted]);
-
-  // Release local capture if hosted session ends on server
-  useEffect(() => {
-    if (hostingSessionIdRef.current === null) return;
-    const stillActive = activeWatchSessions.some(
-      (s) => s.id === hostingSessionIdRef.current && s.isActive
-    );
-    if (!stillActive) {
-      Promise.resolve().then(() => {
-        cleanupOutbound();
-      });
-    }
-  }, [activeWatchSessions, cleanupOutbound]);
-
-  // Trigger floating reactions animation whenever new reactions arrive from sync
+  // Floating reactions burst listener
   useEffect(() => {
     const reactions = activeSession?.reactions ?? [];
     if (reactions.length === 0) return;
@@ -543,6 +504,28 @@ export function WatchPartyWidget({
     return () => window.clearTimeout(t);
   }, [activeSession?.reactions, hideReactions]);
 
+  // Viewer drift sync for direct HTML5/HLS URL mode
+  useEffect(() => {
+    if (!activeSession || activeSession.embedType !== 'video') return;
+    if (activeSession.hostMemberId === viewer.memberId) return;
+    const vid = html5VideoRef.current;
+    if (!vid) return;
+
+    const expectedSec = estimatePlaybackSec(activeSession);
+    if (Number.isFinite(vid.duration) && Math.abs(vid.currentTime - expectedSec) > 2.5) {
+      try {
+        vid.currentTime = expectedSec;
+      } catch {
+        // ignore
+      }
+    }
+    if (activeSession.isPlaying && vid.paused) {
+      vid.play().catch(() => {});
+    } else if (!activeSession.isPlaying && !vid.paused) {
+      vid.pause();
+    }
+  }, [activeSession, viewer.memberId]);
+
   const toggleHideReactions = () => {
     setHideReactions((prev) => {
       const next = !prev;
@@ -556,318 +539,317 @@ export function WatchPartyWidget({
     });
   };
 
-  // Host: create outbound peer connection to a joining viewer
-  const createOutboundPeerForViewer = useCallback(
-    async (session: WatchSessionDTO, viewerMemberId: number) => {
-      const stream = localStreamRef.current;
-      if (!stream) return;
-
-      const existing = outboundPeersRef.current.get(viewerMemberId);
-      if (existing) {
-        try {
-          existing.close();
-        } catch {
-          // ignore
-        }
-        outboundPeersRef.current.delete(viewerMemberId);
-      }
-
-      const pc = new RTCPeerConnection(getRtcConfiguration());
-      outboundPeersRef.current.set(viewerMemberId, pc);
-      setLiveViewerCount(outboundPeersRef.current.size);
-
-      for (const track of stream.getTracks()) {
-        pc.addTrack(track, stream);
-      }
-
-      const batchKey = `${session.id}:${viewerMemberId}:${session.roomId ?? 0}`;
-      pc.onicecandidate = (ev) => {
-        if (ev.candidate && iceBatcherRef.current) {
-          iceBatcherRef.current.push(batchKey, ev.candidate.toJSON());
-        }
-      };
-
-      pc.onconnectionstatechange = () => {
-        if (
-          pc.connectionState === 'failed' ||
-          pc.connectionState === 'closed' ||
-          pc.connectionState === 'disconnected'
-        ) {
-          if (outboundPeersRef.current.get(viewerMemberId) === pc) {
-            outboundPeersRef.current.delete(viewerMemberId);
-            setLiveViewerCount(outboundPeersRef.current.size);
-          }
-        }
-      };
-
-      try {
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        await sendWatchSignal({
-          callId: `watch-${session.id}`,
-          roomId: session.roomId,
-          toMemberId: viewerMemberId,
-          signalType: 'offer',
-          payload: { sdp: offer },
-        });
-      } catch {
-        pc.close();
-        outboundPeersRef.current.delete(viewerMemberId);
-        setLiveViewerCount(outboundPeersRef.current.size);
-      }
-    },
-    [sendWatchSignal]
-  );
-
-  const handleJoinLiveStream = useCallback(
-    async (session: WatchSessionDTO) => {
-      if (session.hostMemberId === viewer.memberId) return;
-      cleanupInbound();
-      inboundSessionIdRef.current = session.id;
-      setLiveStatus('connecting');
-      await sendWatchSignal({
-        callId: `watch-${session.id}`,
-        roomId: session.roomId,
-        toMemberId: session.hostMemberId,
-        signalType: 'ring',
-        payload: { sessionId: session.id },
-      });
-    },
-    [cleanupInbound, sendWatchSignal, viewer.memberId]
-  );
-
-  // Process incoming WebRTC `watch` signals for both live_tab and live_file modes
-  useEffect(() => {
-    const watchSignals = incomingSignals.filter(
-      (s) => s.callMode === 'watch' && !processedSignalIdsRef.current.has(s.id)
-    );
-    if (watchSignals.length === 0) return;
-
-    const run = async () => {
-      for (const sig of watchSignals) {
-        processedSignalIdsRef.current.add(sig.id);
-        const match = /^watch-(\d+)$/.exec(sig.callId);
-        if (!match) continue;
-        const sessionId = Number(match[1]);
-        const session = activeWatchSessions.find(
-          (s) =>
-            s.id === sessionId &&
-            s.isActive &&
-            (s.mode === 'webrtc_tab' || s.mode === 'local_file')
-        );
-        if (!session) continue;
-
-        if (
-          session.hostMemberId === viewer.memberId &&
-          hostingSessionIdRef.current === session.id
-        ) {
-          if (sig.signalType === 'ring') {
-            await createOutboundPeerForViewer(session, sig.fromMemberId);
-          } else if (sig.signalType === 'answer') {
-            const pc = outboundPeersRef.current.get(sig.fromMemberId);
-            const sdp = sig.payloadJson.sdp as RTCSessionDescriptionInit | undefined;
-            if (pc && sdp) {
-              try {
-                await pc.setRemoteDescription(new RTCSessionDescription(sdp));
-                const iceKey = `out:${session.id}:${sig.fromMemberId}`;
-                const queued = pendingIceRef.current.get(iceKey) ?? [];
-                pendingIceRef.current.delete(iceKey);
-                for (const c of queued) {
-                  await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
-                }
-              } catch {
-                // ignore race
-              }
-            }
-          } else if (sig.signalType === 'ice') {
-            const pc = outboundPeersRef.current.get(sig.fromMemberId);
-            const list = extractIceCandidatesFromPayload(sig.payloadJson);
-            if (pc && pc.remoteDescription) {
-              for (const c of list) {
-                await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
-              }
-            } else if (list.length > 0) {
-              const iceKey = `out:${session.id}:${sig.fromMemberId}`;
-              const prev = pendingIceRef.current.get(iceKey) ?? [];
-              pendingIceRef.current.set(iceKey, [...prev, ...list]);
-            }
-          } else if (sig.signalType === 'hangup') {
-            const pc = outboundPeersRef.current.get(sig.fromMemberId);
-            if (pc) {
-              pc.close();
-              outboundPeersRef.current.delete(sig.fromMemberId);
-              setLiveViewerCount(outboundPeersRef.current.size);
-            }
-          }
-          continue;
-        }
-
-        if (sig.fromMemberId === session.hostMemberId) {
-          if (sig.signalType === 'offer') {
-            const sdp = sig.payloadJson.sdp as RTCSessionDescriptionInit | undefined;
-            if (!sdp) continue;
-            if (inboundPeerRef.current) {
-              try {
-                inboundPeerRef.current.close();
-              } catch {
-                // ignore
-              }
-            }
-            const pc = new RTCPeerConnection(getRtcConfiguration());
-            inboundPeerRef.current = pc;
-            inboundSessionIdRef.current = session.id;
-
-            const incomingStream = new MediaStream();
-            remoteStreamRef.current = incomingStream;
-
-            pc.ontrack = (ev) => {
-              if (ev.streams && ev.streams[0]) {
-                remoteStreamRef.current = ev.streams[0];
-              } else {
-                incomingStream.addTrack(ev.track);
-                remoteStreamRef.current = incomingStream;
-              }
-              setHasRemoteStream(true);
-              setLiveStatus('watching');
-              setLiveStreamVersion((v) => v + 1);
-            };
-
-            const batchKey = `${session.id}:${session.hostMemberId}:${session.roomId ?? 0}`;
-            pc.onicecandidate = (ev) => {
-              if (ev.candidate && iceBatcherRef.current) {
-                iceBatcherRef.current.push(batchKey, ev.candidate.toJSON());
-              }
-            };
-
-            pc.onconnectionstatechange = () => {
-              if (pc.connectionState === 'connected') {
-                setLiveStatus('watching');
-              } else if (pc.connectionState === 'failed') {
-                setLiveStatus('error');
-              }
-            };
-
-            try {
-              await pc.setRemoteDescription(new RTCSessionDescription(sdp));
-              const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              await sendWatchSignal({
-                callId: `watch-${session.id}`,
-                roomId: session.roomId,
-                toMemberId: session.hostMemberId,
-                signalType: 'answer',
-                payload: { sdp: answer },
-              });
-              const iceKey = `in:${session.id}`;
-              const queued = pendingIceRef.current.get(iceKey) ?? [];
-              pendingIceRef.current.delete(iceKey);
-              for (const c of queued) {
-                await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
-              }
-            } catch {
-              setLiveStatus('error');
-            }
-          } else if (sig.signalType === 'ice') {
-            const pc = inboundPeerRef.current;
-            const list = extractIceCandidatesFromPayload(sig.payloadJson);
-            if (pc && pc.remoteDescription && inboundSessionIdRef.current === session.id) {
-              for (const c of list) {
-                await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
-              }
-            } else if (list.length > 0) {
-              const iceKey = `in:${session.id}`;
-              const prev = pendingIceRef.current.get(iceKey) ?? [];
-              pendingIceRef.current.set(iceKey, [...prev, ...list]);
-            }
-          } else if (sig.signalType === 'hangup') {
-            cleanupInbound();
-          }
-        }
-      }
-    };
-
-    void run();
-  }, [
-    activeWatchSessions,
-    cleanupInbound,
-    createOutboundPeerForViewer,
-    incomingSignals,
-    sendWatchSignal,
-    viewer.memberId,
-  ]);
-
-  // Viewer drift sync for direct HTML5/HLS video
-  useEffect(() => {
-    if (!activeSession || activeSession.embedType !== 'video') return;
-    if (activeSession.hostMemberId === viewer.memberId) return;
-    const vid = html5VideoRef.current;
-    if (!vid) return;
-
-    const expectedSec = estimatePlaybackSec(activeSession);
-    if (Number.isFinite(vid.duration) && Math.abs(vid.currentTime - expectedSec) > 2.5) {
-      try {
-        vid.currentTime = expectedSec;
-      } catch {
-        // ignore before metadata loaded
-      }
-    }
-    if (activeSession.isPlaying && vid.paused) {
-      vid.play().catch(() => {});
-    } else if (!activeSession.isPlaying && !vid.paused) {
-      vid.pause();
-    }
-  }, [activeSession, viewer.memberId]);
-
-  // === Studio Actions ===
+  // === STUDIO ACTIONS ===
 
   async function handleInspectUrl(e: React.FormEvent) {
     e.preventDefault();
-    if (!rawInputUrl.trim() || inspecting) return;
+    const cleaned = rawInputUrl.trim();
+    if (!cleaned || inspecting) return;
+
     setLaunchError(null);
-    setInspecting(true);
+    setSuggestTabCaptureNotice(null);
     setCandidates([]);
     setSelectedCandidateId(null);
-    setFrameBlockedWarning(false);
+    setCinemanaMovie(null);
+    setCinemanaQualityUrl('');
+    setCinemanaSubUrl('');
+    setPreviewSubCues([]);
+    setPreviewSubOverlayText(null);
+    setInspecting(true);
 
     try {
+      // 1. Check Cinemana private ISP VOD FIRST directly inside Host's browser!
+      const cinemanaId = extractCinemanaIdFromUrl(cleaned);
+      if (cinemanaId) {
+        const movie = await extractCinemanaMovieFromBrowser(cinemanaId);
+        setCinemanaMovie(movie);
+        const preferredQ =
+          movie.qualities.find((q) => /480/i.test(q.resolution)) ??
+          movie.qualities.find((q) => /360/i.test(q.resolution)) ??
+          movie.qualities[0];
+        setCinemanaQualityUrl(preferredQ.url);
+        if (!mediaTitle.trim()) {
+          setMediaTitle(movie.title);
+        }
+        const arSub = movie.subtitles.find((s) => s.lang === 'ar') ?? movie.subtitles[0];
+        if (arSub) {
+          setCinemanaSubUrl(arSub.url);
+          const cues = await fetchAndParseSubtitles(arSub.url);
+          setPreviewSubCues(cues);
+          setSubtitlesEnabled(cues.length > 0);
+        }
+        return;
+      }
+
+      // 2. Otherwise inspect via server extractor (YouTube, Vimeo, direct MP4/M3U8, clean player)
       const res = await fetch(
         `/api/t/${encodeURIComponent(slug)}/watch-party/inspect`,
         {
           method: 'POST',
           headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
-          body: JSON.stringify({ url: rawInputUrl.trim() }),
+          body: JSON.stringify({ url: cleaned }),
         }
       );
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
+        notice?: string;
         pageTitle?: string;
-        frameBlockedWarning?: boolean;
+        suggestTabCapture?: boolean;
+        clientSideExtractor?: string;
+        extractorVideoId?: string;
         candidates?: InspectedCandidate[];
       };
-      if (!res.ok || !data.candidates || data.candidates.length === 0) {
-        setLaunchError(
-          data.error ||
-            'تعذر استخراج فيديو قابل للتضمين من الرابط — جرّب خيار «بث تبويب الفلم مباشرة» أو رابط يوتيوب/MP4.'
+
+      if (!res.ok) {
+        setLaunchError(data.error || 'تعذر فحص الرابط');
+        return;
+      }
+
+      if (data.clientSideExtractor === 'cinemana' && data.extractorVideoId) {
+        const movie = await extractCinemanaMovieFromBrowser(data.extractorVideoId);
+        setCinemanaMovie(movie);
+        const preferredQ =
+          movie.qualities.find((q) => /480/i.test(q.resolution)) ?? movie.qualities[0];
+        setCinemanaQualityUrl(preferredQ.url);
+        if (!mediaTitle.trim()) setMediaTitle(movie.title);
+        const arSub = movie.subtitles.find((s) => s.lang === 'ar') ?? movie.subtitles[0];
+        if (arSub) {
+          setCinemanaSubUrl(arSub.url);
+          const cues = await fetchAndParseSubtitles(arSub.url);
+          setPreviewSubCues(cues);
+          setSubtitlesEnabled(cues.length > 0);
+        }
+        return;
+      }
+
+      if (data.suggestTabCapture || !data.candidates || data.candidates.length === 0) {
+        setSuggestTabCaptureNotice(
+          data.notice ||
+            'لم يُعثر على رابط فيديو مباشر خارجي في هذا الموقع. لحماية المشاهدين من ظهور أي متصفح أو قوائم موقع، استخدم تبويب «التقاط الفيديو من التبويب مع أداة قص الفيديو فقط».'
         );
         return;
       }
-      setCandidates(data.candidates);
-      const recommended =
-        data.candidates.find((c) => c.recommended) ?? data.candidates[0];
-      setSelectedCandidateId(recommended.id);
-      setFrameBlockedWarning(Boolean(data.frameBlockedWarning));
+
+      // Keep ONLY video-only candidates (never full webpages!)
+      const pureCandidates = data.candidates.filter((c) => c.isVideoOnly);
+      if (pureCandidates.length === 0) {
+        setSuggestTabCaptureNotice(
+          'هذا الموقع يعرض صفحة ويب كاملة بدون رابط فيديو معزول — استخدم «التقاط الفيديو من التبويب مع قص مربع الفيديو فقط» ليظهر للمشاهدين الفلم الصافي فقط!'
+        );
+        return;
+      }
+
+      setCandidates(pureCandidates);
+      const rec = pureCandidates.find((c) => c.recommended) ?? pureCandidates[0];
+      setSelectedCandidateId(rec.id);
       if (!mediaTitle.trim() && data.pageTitle) {
         setMediaTitle(data.pageTitle);
       }
-    } catch {
-      setLaunchError('تعذر الاتصال بالخادم لفحص الرابط');
+    } catch (err) {
+      setLaunchError(
+        err instanceof Error ? err.message : 'تعذر فحص الرابط أو استخراج الفيديو'
+      );
     } finally {
       setInspecting(false);
     }
   }
 
-  async function handlePublishInspectedUrl() {
+  /**
+   * Unified launcher for ALL Cloud Relay Broadcasts:
+   * - Cinemana (private ISP VOD -> buffered cloud relay with Arabic subtitles!)
+   * - Direct Private/Public MP4/M3U8 -> buffered cloud relay
+   * - Browser Tab Capture with Video-Only Crop Box -> buffered cloud relay
+   * - Local Device Movie File -> buffered cloud relay
+   */
+  async function launchCloudRelayBroadcast(opts: {
+    sourceType: 'video_url' | 'display_tab' | 'local_file';
+    videoUrl?: string;
+    startTimeSec?: number;
+    displayStream?: MediaStream;
+    crop?: NormalizedCropRect;
+    subtitles?: SubtitleCue[];
+    title: string;
+  }) {
+    if (!launchRequest || starting) return;
+    setLaunchError(null);
+    setStarting(true);
+
+    try {
+      const mimeType = pickBestRelayMimeType();
+      const res = await fetch(`/api/t/${encodeURIComponent(slug)}/watch-party`, {
+        method: 'POST',
+        headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          action: 'start',
+          scopeType: launchRequest.scopeType,
+          roomId: launchRequest.roomId ?? null,
+          peerMemberId: launchRequest.peerMemberId ?? null,
+          mode: 'cloud_relay',
+          relayMimeType: mimeType,
+          relayDelaySec,
+          relayQuality,
+          mediaTitle: opts.title,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        session?: WatchSessionDTO;
+      };
+      if (!res.ok || !data.session) {
+        setLaunchError(data.error || 'تعذر بدء جلسة البث عبر السيرفر المؤقت');
+        return;
+      }
+
+      stopHostBroadcaster();
+
+      let sourceVideoEl: HTMLVideoElement | null = null;
+      if (opts.sourceType === 'video_url' || opts.sourceType === 'local_file') {
+        const hiddenVid = relaySourceVideoRef.current;
+        if (!hiddenVid || !opts.videoUrl) {
+          setLaunchError('تعذر تجهيز مصدر الفيديو للبث');
+          return;
+        }
+        if (opts.sourceType === 'video_url') {
+          hiddenVid.crossOrigin = 'anonymous';
+        } else {
+          hiddenVid.removeAttribute('crossorigin');
+          relaySourceObjUrlRef.current = opts.videoUrl;
+        }
+        hiddenVid.src = opts.videoUrl;
+        hiddenVid.muted = false;
+        hiddenVid.volume = 1.0;
+
+        // Wait briefly for metadata so we can start from exact preview timestamp
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            hiddenVid.removeEventListener('loadedmetadata', done);
+            hiddenVid.removeEventListener('error', done);
+            resolve();
+          };
+          if (hiddenVid.readyState >= 1) {
+            resolve();
+            return;
+          }
+          hiddenVid.addEventListener('loadedmetadata', done);
+          hiddenVid.addEventListener('error', done);
+          window.setTimeout(done, 4000);
+        });
+
+        if (opts.startTimeSec && opts.startTimeSec > 0.5) {
+          try {
+            hiddenVid.currentTime = opts.startTimeSec;
+          } catch {
+            // ignore
+          }
+        }
+        await hiddenVid.play().catch(() => {});
+        sourceVideoEl = hiddenVid;
+      }
+
+      const sessionId = data.session.id;
+      const broadcaster = new CloudRelayBroadcaster({
+        slug,
+        sessionId,
+        quality: relayQuality,
+        chunkDurationMs: 4000,
+        crop: opts.crop ?? { x: 0, y: 0, w: 1, h: 1 },
+        subtitles: opts.subtitles ?? [],
+        subtitlesEnabled,
+        sourceVideoEl,
+        displayStream: opts.displayStream ?? null,
+        localMuted: muted,
+        onStats: (stats) => {
+          setHostRelayStats(stats);
+        },
+        onError: (msg) => {
+          onToast?.(msg, 'warn');
+        },
+      });
+
+      const previewStream = await broadcaster.start(muted);
+      broadcasterRef.current = broadcaster;
+      hostPreviewStreamRef.current = previewStream;
+      hostingSessionIdRef.current = sessionId;
+      setHasActiveHostRelay(true);
+      setHostRelayStreamTick((t) => t + 1);
+
+      if (opts.displayStream) {
+        // Detach ownership from preview ref so handleCloseStudio doesn't stop live capture!
+        tabPreviewStreamRef.current = null;
+        setTabPreviewReady(false);
+        const vt = opts.displayStream.getVideoTracks()[0];
+        if (vt) {
+          vt.onended = () => {
+            stopHostBroadcaster();
+            void fetch(`/api/t/${encodeURIComponent(slug)}/watch-party`, {
+              method: 'POST',
+              headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+              body: JSON.stringify({ action: 'stop', sessionId }),
+            }).then(() => onRefreshSync());
+          };
+        }
+      }
+      if (opts.sourceType === 'local_file') {
+        // Prevent handleCloseStudio from revoking the live local object URL
+        setLocalFileObjectUrl(null);
+        setLocalFileName(null);
+      }
+
+      setSelectedSessionId(sessionId);
+      setDismissedSessionIds((prev) => prev.filter((id) => id !== sessionId));
+      setMinimized(false);
+      setRawInputUrl('');
+      setMediaTitle('');
+      handleCloseStudio();
+      onToast?.(
+        `🚀 بدأ نقل وبث «${opts.title}» عبر السيرفر المؤقت (تأخير ~${relayDelaySec} ثانية • ${relayQuality}) لجميع الدول والشبكات!`,
+        'info'
+      );
+      await onRefreshSync();
+    } catch (err) {
+      setLaunchError(
+        err instanceof Error ? err.message : 'تعذر بدء البث عبر السيرفر المؤقت'
+      );
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function handlePublishCinemana() {
+    if (!cinemanaMovie || !cinemanaQualityUrl) return;
+    const previewTime = urlPreviewVideoRef.current?.currentTime || 0;
+    urlPreviewVideoRef.current?.pause();
+    await launchCloudRelayBroadcast({
+      sourceType: 'video_url',
+      videoUrl: cinemanaQualityUrl,
+      startTimeSec: previewTime,
+      subtitles: previewSubCues,
+      title: mediaTitle.trim() || cinemanaMovie.title,
+    });
+  }
+
+  async function handlePublishInspectedCandidate() {
     if (!launchRequest || !selectedCandidate || starting) return;
+
+    // If direct video & host opted for Cloud Relay (works across private ISPs/countries!)
+    if (
+      selectedCandidate.embedType === 'video' &&
+      useCloudRelayForDirectUrl &&
+      !launchRequest.replaceSessionId
+    ) {
+      const previewTime = urlPreviewVideoRef.current?.currentTime || 0;
+      urlPreviewVideoRef.current?.pause();
+      await launchCloudRelayBroadcast({
+        sourceType: 'video_url',
+        videoUrl: selectedCandidate.url,
+        startTimeSec: previewTime,
+        subtitles: previewSubCues,
+        title: mediaTitle.trim() || 'فيديو مباشر صافي',
+      });
+      return;
+    }
+
+    // Standard YouTube / Direct public video sync
     setLaunchError(null);
     setStarting(true);
     try {
@@ -929,7 +911,7 @@ export function WatchPartyWidget({
     setLaunchError(null);
     if (!supportsDisplayMedia) {
       setLaunchError(
-        'مشاركة تبويب الفلم المباشرة تتطلب متصفح كمبيوتر (Chrome / Edge / Brave). يمكنك على الهاتف استخدام «رابط يوتيوب / فلم» أو «فيلم من جهازك».'
+        'التقاط تبويب المتصفح متاح على متصفحات الكمبيوتر (Chrome / Edge / Brave). على الهاتف استخدم رابط سينمانا/يوتيوب أو ملف من جهازك.'
       );
       return;
     }
@@ -939,12 +921,13 @@ export function WatchPartyWidget({
         video: {
           width: { ideal: 1280, max: 1920 },
           height: { ideal: 720, max: 1080 },
-          frameRate: { ideal: 30, max: 30 },
+          frameRate: { ideal: 25, max: 30 },
         },
         audio: true,
       });
       tabPreviewStreamRef.current = stream;
       setTabPreviewHasAudio(stream.getAudioTracks().length > 0);
+      setCropRect({ x: 0, y: 0, w: 1, h: 1 });
       setTabPreviewReady(true);
 
       const vt = stream.getVideoTracks()[0];
@@ -956,74 +939,21 @@ export function WatchPartyWidget({
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError') {
-        setLaunchError('تم إلغاء اختيار التبويب — اختر تبويب الفلم لمعاينته أولاً.');
+        setLaunchError('تم إلغاء اختيار التبويب — اختر تبويب الفلم لمعاينته وقصه أولاً.');
       } else {
         setLaunchError(err instanceof Error ? err.message : 'تعذر التقاط تبويب الفلم');
       }
     }
   }
 
-  async function handlePublishTabPreview() {
-    if (!launchRequest || !tabPreviewStreamRef.current || starting) return;
-    setLaunchError(null);
-    setStarting(true);
-    try {
-      const stream = tabPreviewStreamRef.current;
-      const res = await fetch(`/api/t/${encodeURIComponent(slug)}/watch-party`, {
-        method: 'POST',
-        headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
-        body: JSON.stringify({
-          action: 'start',
-          scopeType: launchRequest.scopeType,
-          roomId: launchRequest.roomId ?? null,
-          peerMemberId: launchRequest.peerMemberId ?? null,
-          mode: 'webrtc_tab',
-          mediaTitle: mediaTitle.trim() || 'بث مباشر لتبويب الفلم (فيديو + صوت)',
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        session?: WatchSessionDTO;
-      };
-      if (!res.ok || !data.session) {
-        setLaunchError(data.error || 'تعذر بدء بث التبويب المباشر');
-        return;
-      }
-
-      // Transfer preview stream ownership cleanly to active live host ref
-      tabPreviewStreamRef.current = null;
-      setTabPreviewReady(false);
-
-      cleanupOutbound();
-      localStreamRef.current = stream;
-      hostingSessionIdRef.current = data.session.id;
-      setHasLocalStream(true);
-      setLiveStatus('hosting');
-      setLiveStreamVersion((v) => v + 1);
-      setSelectedSessionId(data.session.id);
-      setDismissedSessionIds((prev) => prev.filter((id) => id !== data.session!.id));
-      setMinimized(false);
-
-      const startedId = data.session.id;
-      const videoTrack = stream.getVideoTracks()[0];
-      if (videoTrack) {
-        videoTrack.onended = () => {
-          cleanupOutbound();
-          void fetch(`/api/t/${encodeURIComponent(slug)}/watch-party`, {
-            method: 'POST',
-            headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
-            body: JSON.stringify({ action: 'stop', sessionId: startedId }),
-          }).then(() => onRefreshSync());
-        };
-      }
-
-      setMediaTitle('');
-      onCloseLaunch();
-      onToast?.('بدأ البث المباشر لتبويب الفلم للجميع الآن! 🎬📡', 'info');
-      await onRefreshSync();
-    } finally {
-      setStarting(false);
-    }
+  async function handlePublishTabRelay() {
+    if (!tabPreviewStreamRef.current) return;
+    await launchCloudRelayBroadcast({
+      sourceType: 'display_tab',
+      displayStream: tabPreviewStreamRef.current,
+      crop: cropRect,
+      title: mediaTitle.trim() || 'بث مباشر للفلم (فيديو صافي مقصوص)',
+    });
   }
 
   function handleLocalFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -1031,9 +961,7 @@ export function WatchPartyWidget({
     e.target.value = '';
     if (!file) return;
     setLaunchError(null);
-    if (localFileObjectUrl) {
-      URL.revokeObjectURL(localFileObjectUrl);
-    }
+    if (localFileObjectUrl) URL.revokeObjectURL(localFileObjectUrl);
     const objUrl = URL.createObjectURL(file);
     setLocalFileObjectUrl(objUrl);
     setLocalFileName(file.name);
@@ -1042,119 +970,36 @@ export function WatchPartyWidget({
     }
   }
 
-  async function handlePublishLocalFile() {
-    if (!launchRequest || !localFileObjectUrl || starting) return;
-    setLaunchError(null);
-
-    const previewEl = localFilePreviewRef.current;
-    if (!previewEl) {
-      setLaunchError('يرجى معاينة الملف أولاً قبل المشاركة');
-      return;
-    }
-
-    const captureFn =
-      (previewEl as HTMLVideoElement & {
-        captureStream?: () => MediaStream;
-        mozCaptureStream?: () => MediaStream;
-      }).captureStream ||
-      (previewEl as HTMLVideoElement & {
-        mozCaptureStream?: () => MediaStream;
-      }).mozCaptureStream;
-
-    if (typeof captureFn !== 'function') {
-      setLaunchError(
-        'متصفحك لا يدعم بث الملفات المحلية عبر WebRTC — جرّب متصفح Chrome/Edge أو استخدم رابط فيديو.'
-      );
-      return;
-    }
-
-    setStarting(true);
-    try {
-      const startTime = previewEl.currentTime || 0;
-      const broadcastObjUrl = localFileObjectUrl;
-
-      // Mount hidden persistent playback source & capture its stream
-      setActiveLocalFileUrl(broadcastObjUrl);
-
-      // Give React 1 tick to bind activeLocalFileUrl to hidden source <video>
-      await new Promise((r) => window.setTimeout(r, 80));
-      const srcEl = localFileBroadcastVideoRef.current;
-      if (!srcEl) {
-        setLaunchError('تعذر تهيئة مشغّل البث المحلي');
-        return;
-      }
-      srcEl.src = broadcastObjUrl;
-      srcEl.currentTime = startTime;
-      srcEl.muted = false;
-      await srcEl.play().catch(() => {});
-
-      const srcCapture =
-        (srcEl as HTMLVideoElement & {
-          captureStream?: () => MediaStream;
-          mozCaptureStream?: () => MediaStream;
-        }).captureStream ||
-        (srcEl as HTMLVideoElement & {
-          mozCaptureStream?: () => MediaStream;
-        }).mozCaptureStream;
-      const stream = srcCapture!.call(srcEl);
-
-      const res = await fetch(`/api/t/${encodeURIComponent(slug)}/watch-party`, {
-        method: 'POST',
-        headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
-        body: JSON.stringify({
-          action: 'start',
-          scopeType: launchRequest.scopeType,
-          roomId: launchRequest.roomId ?? null,
-          peerMemberId: launchRequest.peerMemberId ?? null,
-          mode: 'local_file',
-          mediaTitle: mediaTitle.trim() || localFileName || 'فيلم مباشر من جهاز المضيف',
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        session?: WatchSessionDTO;
-      };
-      if (!res.ok || !data.session) {
-        for (const t of stream.getTracks()) t.stop();
-        setActiveLocalFileUrl(null);
-        setLaunchError(data.error || 'تعذر بدء بث الفيلم');
-        return;
-      }
-
-      // Detach ownership from modal so handleCloseStudio doesn't revoke the active URL
-      setLocalFileObjectUrl(null);
-      setLocalFileName(null);
-
-      // Clean up previous peers (without revoking our brand-new broadcastObjUrl!)
-      for (const pc of outboundPeersRef.current.values()) {
-        try {
-          pc.close();
-        } catch {
-          // ignore
-        }
-      }
-      outboundPeersRef.current.clear();
-      if (localStreamRef.current) {
-        for (const t of localStreamRef.current.getTracks()) t.stop();
-      }
-      localStreamRef.current = stream;
-      hostingSessionIdRef.current = data.session.id;
-      setHasLocalStream(true);
-      setLiveStatus('hosting');
-      setLiveStreamVersion((v) => v + 1);
-      setSelectedSessionId(data.session.id);
-      setDismissedSessionIds((prev) => prev.filter((id) => id !== data.session!.id));
-      setMinimized(false);
-      setMediaTitle('');
-      onCloseLaunch();
-      onToast?.('بدأ بث الفيلم من جهازك بصوت وصورة صافية الآن! 🎬✨', 'info');
-      await onRefreshSync();
-    } finally {
-      setStarting(false);
-    }
+  async function handleLocalSubtitleSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const cues = parseSubtitlesText(text);
+    setPreviewSubCues(cues);
+    setSubtitlesEnabled(cues.length > 0);
+    onToast?.(
+      cues.length > 0
+        ? `تم تحميل ملف الترجمة بنجاح (${cues.length} سطر) ✅`
+        : 'تعذر قراءة ملف الترجمة (.SRT / .VTT)',
+      cues.length > 0 ? 'info' : 'warn'
+    );
   }
 
-  // === Live Player Actions ===
+  async function handlePublishLocalFileRelay() {
+    if (!localFileObjectUrl) return;
+    const previewTime = localFilePreviewRef.current?.currentTime || 0;
+    localFilePreviewRef.current?.pause();
+    await launchCloudRelayBroadcast({
+      sourceType: 'local_file',
+      videoUrl: localFileObjectUrl,
+      startTimeSec: previewTime,
+      subtitles: previewSubCues,
+      title: mediaTitle.trim() || localFileName || 'فيلم مباشر من جهاز المضيف',
+    });
+  }
+
+  // === LIVE PLAYER ACTIONS ===
 
   async function syncPlaybackState(
     sessionId: number,
@@ -1178,7 +1023,6 @@ export function WatchPartyWidget({
   }
 
   async function handleSendReaction(sessionId: number, emoji: string) {
-    // Optimistic local burst if viewer didn't hide reactions
     if (!hideReactions) {
       localReactionSeqRef.current += 1;
       const localId = `opt-${sessionId}-${localReactionSeqRef.current}`;
@@ -1241,16 +1085,7 @@ export function WatchPartyWidget({
     setBusyControl(true);
     try {
       if (hostingSessionIdRef.current === session.id) {
-        for (const viewerId of outboundPeersRef.current.keys()) {
-          void sendWatchSignal({
-            callId: `watch-${session.id}`,
-            roomId: session.roomId,
-            toMemberId: viewerId,
-            signalType: 'hangup',
-            payload: {},
-          });
-        }
-        cleanupOutbound();
+        stopHostBroadcaster();
       }
       await fetch(`/api/t/${encodeURIComponent(slug)}/watch-party`, {
         method: 'POST',
@@ -1258,7 +1093,7 @@ export function WatchPartyWidget({
         body: JSON.stringify({ action: 'stop', sessionId: session.id }),
       });
       setCinemaMode(false);
-      onToast?.('تم إنهاء جلسة المشاهدة المشتركة', 'info');
+      onToast?.('تم إنهاء جلسة البث وتفريغ السيرفر المؤقت', 'info');
       await onRefreshSync();
     } finally {
       setBusyControl(false);
@@ -1298,11 +1133,55 @@ export function WatchPartyWidget({
     );
   }, [activeSession, onlineMembers]);
 
+  // Shared relay quality & delay picker bar inside Studio
+  const renderRelayConfigBar = () => (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-amber-400/25 bg-slate-900/90 p-3">
+      <label className="block space-y-1">
+        <span className="text-[11px] font-bold text-amber-300">
+          جودة البث عبر السيرفر المؤقت:
+        </span>
+        <select
+          data-testid="watch-relay-quality-select"
+          value={relayQuality}
+          onChange={(e) => setRelayQuality(e.target.value as RelayQualityKey)}
+          className="w-full rounded-lg border border-white/15 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white outline-none focus:border-amber-400"
+        >
+          {(Object.keys(RELAY_QUALITY_PRESETS) as RelayQualityKey[]).map((key) => (
+            <option key={key} value={key}>
+              {RELAY_QUALITY_PRESETS[key].labelAr}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <div className="space-y-1">
+        <span className="text-[11px] font-bold text-amber-300">
+          تأخير التخزين المؤقت لمنع التقطيع (ثانية):
+        </span>
+        <div className="grid grid-cols-3 gap-1.5">
+          {DELAY_OPTIONS.map((sec) => (
+            <button
+              key={sec}
+              type="button"
+              data-testid={`watch-delay-${sec}`}
+              onClick={() => setRelayDelaySec(sec)}
+              className={`rounded-lg py-1.5 text-xs font-extrabold transition ${
+                relayDelaySec === sec
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-slate-950 text-slate-300 border border-white/10 hover:bg-white/10'
+              }`}
+            >
+              {sec} ثانية
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
   // Shared video stage renderer (used cleanly in both Floating & Full Cinema Mode)
   const renderMediaStage = (inCinema: boolean) => {
     if (!activeSession) return null;
-    const isLiveP2p =
-      activeSession.embedType === 'live_tab' || activeSession.embedType === 'live_file';
 
     return (
       <div
@@ -1310,7 +1189,58 @@ export function WatchPartyWidget({
           inCinema ? 'flex-1 min-h-[260px]' : 'aspect-video'
         }`}
       >
-        {/* 1. YouTube */}
+        {/* 1. Temporary Cloud Relay Buffer Broadcast (Pure Video + Audio for ALL ISPs & Countries!) */}
+        {activeSession.embedType === 'cloud_relay' && (
+          activeSession.hostMemberId === viewer.memberId ? (
+            hasActiveHostRelay ? (
+              <div
+                data-testid="cloud-relay-host-monitor"
+                className="relative flex h-full w-full items-center justify-center bg-black"
+              >
+                <video
+                  ref={hostPreviewVideoRef}
+                  muted
+                  autoPlay
+                  playsInline
+                  className="h-full w-full object-contain"
+                />
+                <div className="pointer-events-none absolute top-2 right-2 z-10 flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-rose-600/95 px-2 py-0.5 text-[10px] font-extrabold text-white shadow">
+                    <Radio className="h-2.5 w-2.5 animate-pulse" />
+                    <span>
+                      بث سحابي مؤقت • {activeSession.relayQuality || relayQuality}
+                    </span>
+                  </span>
+                  {hostRelayStats && hostRelayStats.seqUploaded >= 0 && (
+                    <span className="rounded-md bg-emerald-600/90 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+                      مقطع #{hostRelayStats.seqUploaded + 1} ({hostRelayStats.lastChunkKb} KB)
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-xs text-slate-300">
+                <p>توقف رفع البث المؤقت من جهازك.</p>
+                <button
+                  type="button"
+                  onClick={() => void handleStopSession(activeSession)}
+                  className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white"
+                >
+                  إنهاء الجلسة
+                </button>
+              </div>
+            )
+          ) : (
+            <CloudRelayViewerPlayer
+              slug={slug}
+              session={activeSession}
+              muted={muted}
+              onUnmuteRequest={() => setMuted(false)}
+            />
+          )
+        )}
+
+        {/* 2. YouTube */}
         {activeSession.embedType === 'youtube' && youtubeSrc && (
           <iframe
             key={`${activeSession.id}-${ytSyncEpoch}-${activeSession.isPlaying ? 'p' : 's'}`}
@@ -1322,7 +1252,7 @@ export function WatchPartyWidget({
           />
         )}
 
-        {/* 2. Direct Video / HLS (.m3u8 / .mp4 / .mp3) */}
+        {/* 3. Direct Public Video / HLS */}
         {activeSession.embedType === 'video' && activeSession.mediaUrl && (
           <HlsVideoPlayer
             src={activeSession.mediaUrl}
@@ -1363,7 +1293,7 @@ export function WatchPartyWidget({
           />
         )}
 
-        {/* 3. Isolated Clean Player Embed */}
+        {/* 4. Isolated Known Video Player Embed (Vimeo/Dailymotion) */}
         {activeSession.embedType === 'embed' && activeSession.mediaUrl && (
           <iframe
             src={activeSession.mediaUrl}
@@ -1372,77 +1302,6 @@ export function WatchPartyWidget({
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
           />
-        )}
-
-        {/* 4. Live WebRTC Stream (Tab Capture or Local Device Movie) */}
-        {isLiveP2p && (
-          <div className="flex h-full w-full items-center justify-center">
-            {activeSession.hostMemberId === viewer.memberId ? (
-              hasLocalStream ? (
-                <>
-                  <video
-                    ref={localVideoElRef}
-                    muted
-                    autoPlay
-                    playsInline
-                    className="h-full w-full object-contain"
-                  />
-                  <span className="absolute top-2 right-2 z-10 rounded-md bg-rose-600/90 px-2 py-0.5 text-[10px] font-extrabold text-white shadow">
-                    🔴 بث مباشر ({liveViewerCount} مشاهد)
-                  </span>
-                </>
-              ) : (
-                <div className="p-4 text-center text-xs text-slate-300 space-y-2">
-                  <p>انتهى بث المصدر من جهازك.</p>
-                  <button
-                    type="button"
-                    onClick={() => void handleStopSession(activeSession)}
-                    className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white"
-                  >
-                    إنهاء الجلسة
-                  </button>
-                </div>
-              )
-            ) : liveStatus === 'watching' && hasRemoteStream ? (
-              <video
-                ref={remoteVideoElRef}
-                autoPlay
-                playsInline
-                muted={muted}
-                controls
-                className="h-full w-full object-contain"
-              />
-            ) : (
-              <div className="flex flex-col items-center justify-center gap-2.5 p-4 text-center">
-                <Radio
-                  className={`h-8 w-8 ${
-                    liveStatus === 'connecting'
-                      ? 'animate-spin text-amber-400'
-                      : 'text-rose-400'
-                  }`}
-                />
-                <p className="text-xs font-bold text-slate-200">
-                  {liveStatus === 'connecting'
-                    ? 'جاري الاتصال ببث الفلم المباشر...'
-                    : liveStatus === 'error'
-                      ? 'تعذر الاتصال بالبث — أعد المحاولة'
-                      : `يبث ${activeSession.hostNickSnapshot} فلماً مباشرة الآن`}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void handleJoinLiveStream(activeSession)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  <span>
-                    {liveStatus === 'connecting'
-                      ? 'إعادة طلب البث'
-                      : 'انضمام للمشاهدة (فيديو + صوت)'}
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
         )}
 
         {/* Feature #1: Live Floating Emoji Rain Overlay (hideable per viewer!) */}
@@ -1469,9 +1328,14 @@ export function WatchPartyWidget({
   // Shared reaction + remote + playback bar
   const renderControlsFooter = () => {
     if (!activeSession) return null;
+    const isHostCloudRelay =
+      activeSession.embedType === 'cloud_relay' &&
+      activeSession.hostMemberId === viewer.memberId &&
+      hasActiveHostRelay;
+
     return (
       <div className="bg-slate-900/95 border-t border-white/10 px-3 py-2 space-y-2">
-        {/* Live Reactions Row + Hide Reactions Toggle (Viewer Control!) */}
+        {/* Live Reactions Row + Viewer Hide/Show Reactions Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-1">
             {REACTION_EMOJIS.map((emoji) => (
@@ -1496,11 +1360,6 @@ export function WatchPartyWidget({
                 ? 'bg-slate-800 text-slate-400 hover:bg-slate-700'
                 : 'bg-white/10 text-amber-200 hover:bg-white/20'
             }`}
-            title={
-              hideReactions
-                ? 'إظهار التفاعلات الطائرة على الشاشة'
-                : 'إخفاء التفاعلات الطائرة عن شاشتي'
-            }
           >
             {hideReactions ? (
               <>
@@ -1519,12 +1378,25 @@ export function WatchPartyWidget({
         {/* Playback + Remote Holder Row */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-2">
-            {activeSession.mode === 'url' && (
+            {isHostCloudRelay && hostRelayStats ? (
+              <span className="font-mono text-amber-300">
+                {hostRelayStats.paused ? '⏸' : '▶'}{' '}
+                {formatClock(hostRelayStats.currentTimeSec)}
+                {hostRelayStats.durationSec > 0
+                  ? ` / ${formatClock(hostRelayStats.durationSec)}`
+                  : ''}
+              </span>
+            ) : activeSession.mode === 'url' ? (
               <span className="font-mono text-amber-300">
                 {activeSession.isPlaying ? '▶' : '⏸'}{' '}
                 {formatClock(estimatePlaybackSec(activeSession))}
               </span>
+            ) : (
+              <span className="text-[10px] font-bold text-emerald-300">
+                📡 بث سحابي صافي (تأخير ~{activeSession.relayDelaySec}ث)
+              </span>
             )}
+
             {activeSession.coHostNickSnapshot && (
               <span className="inline-flex items-center gap-1 rounded-md bg-indigo-500/20 border border-indigo-400/35 px-2 py-0.5 text-[10px] font-bold text-indigo-200">
                 <Gamepad2 className="h-3 w-3" />
@@ -1544,6 +1416,62 @@ export function WatchPartyWidget({
           </div>
 
           <div className="flex flex-wrap items-center gap-1">
+            {/* Host Controls for Cloud Relay Movie Playback */}
+            {isHostCloudRelay && (
+              <>
+                {previewSubCues.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubtitlesEnabled((prev) => {
+                        const next = !prev;
+                        broadcasterRef.current?.setSubtitlesEnabled(next);
+                        return next;
+                      });
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-bold ${
+                      subtitlesEnabled
+                        ? 'bg-emerald-500/25 text-emerald-200'
+                        : 'bg-white/10 text-slate-400'
+                    }`}
+                    title="تشغيل/إيقاف الترجمة العربية المدمجة"
+                  >
+                    <Subtitles className="h-3 w-3" />
+                    <span>ترجمة</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => broadcasterRef.current?.seekBy(-15)}
+                  className="rounded-md bg-white/10 p-1.5 hover:bg-white/20"
+                  title="رجوع 15 ثانية"
+                >
+                  <Rewind className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    broadcasterRef.current?.togglePlayPause();
+                  }}
+                  className="rounded-md bg-amber-500 px-2.5 py-1 font-extrabold text-slate-950 hover:bg-amber-400"
+                >
+                  {hostRelayStats?.paused ? (
+                    <Play className="h-3.5 w-3.5" />
+                  ) : (
+                    <Pause className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => broadcasterRef.current?.seekBy(15)}
+                  className="rounded-md bg-white/10 p-1.5 hover:bg-white/20"
+                  title="تقديم 15 ثانية"
+                >
+                  <FastForward className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
+
             {/* Pass Remote Button (Feature #2) */}
             {isHostOrAdmin && activeSession.scopeType === 'room' && (
               <button
@@ -1555,20 +1483,18 @@ export function WatchPartyWidget({
                     ? 'bg-indigo-500 text-white'
                     : 'bg-indigo-500/20 text-indigo-200 hover:bg-indigo-500/30'
                 }`}
-                title="إعطاء ريموت التحكم لشريك في الغرفة"
               >
                 <Gamepad2 className="h-3.5 w-3.5" />
                 <span>إعطاء الريموت</span>
               </button>
             )}
 
-            {/* Change Video Button (for Host OR Co-Host holding Remote!) */}
+            {/* Swap Video Button (for Host OR Co-Host holding Remote!) */}
             {canControlActiveSession && activeSession.mode === 'url' && onOpenSwapVideo && (
               <button
                 type="button"
                 onClick={() => onOpenSwapVideo(activeSession)}
                 className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-white/20"
-                title="تغيير الفلم عبر استوديو المعاينة"
               >
                 <Sparkles className="h-3 w-3" />
                 <span>تغيير الفلم</span>
@@ -1684,15 +1610,14 @@ export function WatchPartyWidget({
 
   return (
     <>
-      {/* Hidden persistent source <video> for Local Device Movie Broadcasts */}
+      {/* Hidden persistent source <video> powering Host's Cloud Relay capture */}
       <video
-        ref={localFileBroadcastVideoRef}
+        ref={relaySourceVideoRef}
         playsInline
-        loop={false}
-        className={activeLocalFileUrl ? 'sr-only' : 'hidden'}
+        className="sr-only"
       />
 
-      {/* === 1. PREVIEW-FIRST WATCH STUDIO MODAL === */}
+      {/* === 1. PREVIEW-FIRST VIDEO-ONLY WATCH STUDIO === */}
       {launchRequest && (
         <div
           className="fixed inset-0 z-[92] flex items-center justify-center bg-black/80 p-2 sm:p-4"
@@ -1717,12 +1642,12 @@ export function WatchPartyWidget({
                   <h3 className="truncate text-sm font-extrabold">
                     {launchRequest.replaceSessionId
                       ? 'تغيير الفيديو عبر استوديو المعاينة'
-                      : 'استوديو المعاينة والبث المباشر المشترك'}
+                      : 'استوديو البث المباشر — فيديو صافي عبر السيرفر المؤقت'}
                   </h3>
                   <p className="truncate text-[11px] text-slate-400">
                     {launchRequest.scopeType === 'pm'
-                      ? `معاينة وتجهيز جلسة خاصة مع ${launchRequest.peerName || 'صديقك'}`
-                      : 'عاين وتأكد من الفيديو والصوت أولاً، ثم اضغط «شارك الجلسة الآن» لعرض الفيديو الصافي للغرفة'}
+                      ? `تجهيز ومعاينة جلسة خاصة مع ${launchRequest.peerName || 'صديقك'}`
+                      : 'يرى المشاهدون الفيديو الصافي والصوت فقط بدون أي متصفح — ويعمل من كل الدول والشبكات!'}
                   </p>
                 </div>
               </div>
@@ -1732,7 +1657,6 @@ export function WatchPartyWidget({
                   type="button"
                   onClick={() => setStudioExpanded((v) => !v)}
                   className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] font-bold text-slate-200 hover:bg-white/20"
-                  title={studioExpanded ? 'حجم عادي' : 'تكبير الاستوديو لتصفح ومعاينة أوسع'}
                 >
                   {studioExpanded ? (
                     <>
@@ -1774,7 +1698,7 @@ export function WatchPartyWidget({
                     }`}
                   >
                     <Link2 className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">رابط فلم / يوتيوب</span>
+                    <span className="truncate">سينمانا / يوتيوب / رابط</span>
                   </button>
                   <button
                     type="button"
@@ -1788,8 +1712,8 @@ export function WatchPartyWidget({
                         : 'text-slate-300 hover:bg-white/5'
                     }`}
                   >
-                    <MonitorPlay className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">بث تبويب الفلم</span>
+                    <Crop className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">التقاط تبويب + قص الفيديو</span>
                   </button>
                   <button
                     type="button"
@@ -1815,60 +1739,200 @@ export function WatchPartyWidget({
                 </div>
               )}
 
-              {/* === TAB 1: URL + Server Video Extractor + Large Preview Stage === */}
+              {/* === TAB 1: Cinemana / YouTube / Direct Video Sniffer + Preview === */}
               {launchTab === 'url' && (
                 <div className="space-y-3.5">
-                  <form onSubmit={handleInspectUrl} className="space-y-2.5">
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="url"
-                        required
-                        dir="ltr"
-                        value={rawInputUrl}
-                        onChange={(e) => setRawInputUrl(e.target.value)}
-                        placeholder="ألصق رابط صفحة الفلم أو يوتيوب أو رابط MP4 / M3U8..."
-                        className="flex-1 rounded-xl border border-white/15 bg-slate-950 px-3.5 py-2.5 text-xs text-white outline-none focus:border-amber-400"
-                      />
-                      <button
-                        type="submit"
-                        disabled={inspecting}
-                        data-testid="watch-inspect-btn"
-                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
-                      >
-                        {inspecting ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Search className="h-4 w-4" />
-                        )}
-                        <span>{inspecting ? 'جاري الفحص والعزل...' : 'فحص ومعاينة الفلم'}</span>
-                      </button>
-                    </div>
+                  <form onSubmit={handleInspectUrl} className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="url"
+                      required
+                      dir="ltr"
+                      data-testid="watch-url-input"
+                      value={rawInputUrl}
+                      onChange={(e) => setRawInputUrl(e.target.value)}
+                      placeholder="ألصق رابط سينمانا (cinemana.shabakaty.cc) أو يوتيوب أو رابط MP4 / M3U8..."
+                      className="flex-1 rounded-xl border border-white/15 bg-slate-950 px-3.5 py-2.5 text-xs text-white outline-none focus:border-amber-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={inspecting}
+                      data-testid="watch-inspect-btn"
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                    >
+                      {inspecting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Search className="h-4 w-4" />
+                      )}
+                      <span>{inspecting ? 'جاري اصطياد الفيديو...' : 'فحص ومعاينة الفلم'}</span>
+                    </button>
                   </form>
 
-                  {/* Candidate Switcher & Spacious Preview Stage */}
-                  {candidates.length > 0 && selectedCandidate ? (
-                    <div className="space-y-3 rounded-2xl border border-emerald-400/35 bg-slate-950/75 p-3.5">
+                  {/* Notice directing complex sites cleanly to Video-Only Tab Capture + Crop */}
+                  {suggestTabCaptureNotice && (
+                    <div className="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4 space-y-2.5">
+                      <p className="text-xs leading-relaxed text-amber-100 font-semibold">
+                        {suggestTabCaptureNotice}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSuggestTabCaptureNotice(null);
+                          setLaunchTab('webrtc_tab');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400"
+                      >
+                        <Crop className="h-4 w-4" />
+                        <span>الانتقال لالتقاط التبويب وقص مربع الفيديو فقط</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* A) CINEMANA PURE VIDEO PREVIEW (Zero webpage UI! Auto Arabic Subtitles! Cloud Relay!) */}
+                  {cinemanaMovie && cinemanaQualityUrl && (
+                    <div
+                      data-testid="cinemana-preview-card"
+                      className="space-y-3 rounded-2xl border border-emerald-400/40 bg-slate-950/85 p-3.5"
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-300">
                           <CheckCircle2 className="h-4 w-4" />
                           <span>
-                            {selectedCandidate.isVideoOnly
-                              ? 'تم عزل مشغّل الفيديو الصافي بنجاح — اختبره في المعاينة أدناه قبل المشاركة:'
-                              : 'معاينة الصفحة — تأكد من التشغيل قبل المشاركة:'}
+                            تم اصطياد فيلم «{cinemanaMovie.title}» من سينمانا كفيديو صافي فقط (بدون متصفح)!
                           </span>
                         </div>
-                        {frameBlockedWarning && (
-                          <button
-                            type="button"
-                            onClick={() => setLaunchTab('webrtc_tab')}
-                            className="rounded-lg bg-amber-500/20 border border-amber-400/40 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30"
-                          >
-                            الموقع يمنع التضمين؟ انتقل لـ «بث تبويب الفلم»
-                          </button>
+                        <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                          سيرفر مؤقت لكل الدول والشبكات 🌍
+                        </span>
+                      </div>
+
+                      {/* Cinemana Source Quality + Subtitle Selectors */}
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="text-[11px] text-slate-400">جودة المصدر:</span>
+                          {cinemanaMovie.qualities.map((q) => (
+                            <button
+                              key={q.url}
+                              type="button"
+                              onClick={() => setCinemanaQualityUrl(q.url)}
+                              className={`rounded-lg px-2 py-1 text-[11px] font-bold ${
+                                cinemanaQualityUrl === q.url
+                                  ? 'bg-amber-500 text-slate-950'
+                                  : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                              }`}
+                            >
+                              {q.resolution}
+                            </button>
+                          ))}
+                        </div>
+
+                        {cinemanaMovie.subtitles.length > 0 && (
+                          <div className="flex items-center gap-1.5 mr-auto">
+                            <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold text-amber-200">
+                              <input
+                                type="checkbox"
+                                checked={subtitlesEnabled}
+                                onChange={(e) => setSubtitlesEnabled(e.target.checked)}
+                                className="accent-amber-500"
+                              />
+                              <Subtitles className="h-3.5 w-3.5" />
+                              <span>ترجمة مدمجة</span>
+                            </label>
+                            <select
+                              value={cinemanaSubUrl}
+                              onChange={async (e) => {
+                                const u = e.target.value;
+                                setCinemanaSubUrl(u);
+                                const cues = u ? await fetchAndParseSubtitles(u) : [];
+                                setPreviewSubCues(cues);
+                              }}
+                              className="rounded-lg border border-white/15 bg-slate-900 px-2 py-1 text-[11px] text-white"
+                            >
+                              {cinemanaMovie.subtitles.map((s) => (
+                                <option key={s.id} value={s.url}>
+                                  {s.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                         )}
                       </div>
 
-                      {/* Switch between extracted video-only players / streams */}
+                      {/* Pure Video Preview Stage with Live Subtitle Preview Overlay */}
+                      <div
+                        data-testid="watch-preview-stage"
+                        className={`relative w-full overflow-hidden rounded-xl border border-white/15 bg-black ${
+                          studioExpanded ? 'h-[54vh]' : 'h-[300px] sm:h-[370px]'
+                        }`}
+                      >
+                        <HlsVideoPlayer
+                          src={cinemanaQualityUrl}
+                          videoRef={urlPreviewVideoRef}
+                          crossOrigin="anonymous"
+                          autoPlay={false}
+                          muted={false}
+                          className="h-full w-full object-contain"
+                          onTimeUpdate={(e) => {
+                            if (!subtitlesEnabled || previewSubCues.length === 0) {
+                              setPreviewSubOverlayText(null);
+                              return;
+                            }
+                            setPreviewSubOverlayText(
+                              findActiveSubtitleText(
+                                previewSubCues,
+                                e.currentTarget.currentTime
+                              )
+                            );
+                          }}
+                        />
+                        {subtitlesEnabled && previewSubOverlayText && (
+                          <div className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 max-w-[90%] rounded-lg bg-black/75 px-3 py-1 text-center text-xs sm:text-sm font-bold text-white shadow">
+                            {previewSubOverlayText}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Quality & Buffer Delay Bar (360p/480p/720p + 12/16/20s) */}
+                      {renderRelayConfigBar()}
+
+                      {/* Title + Share Button */}
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={mediaTitle}
+                          onChange={(e) => setMediaTitle(e.target.value)}
+                          placeholder="اسم الفلم المعروض في الشات"
+                          className="flex-1 rounded-xl border border-white/15 bg-slate-900 px-3 py-2.5 text-xs font-bold text-white outline-none focus:border-amber-400"
+                        />
+                        <button
+                          type="button"
+                          disabled={starting}
+                          data-testid="watch-publish-btn"
+                          onClick={() => void handlePublishCinemana()}
+                          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-amber-500 to-emerald-500 px-6 py-2.5 text-sm font-extrabold text-slate-950 shadow-lg hover:opacity-95 disabled:opacity-50"
+                        >
+                          <Radio className="h-4 w-4" />
+                          <span>
+                            {starting
+                              ? 'جاري تهيئة البث المؤقت...'
+                              : `شارك الفلم الآن (تأخير ${relayDelaySec}ث • فيديو فقط)`}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* B) STANDARD EXTRACTED PURE VIDEO / YOUTUBE PREVIEW */}
+                  {!cinemanaMovie && candidates.length > 0 && selectedCandidate && (
+                    <div className="space-y-3 rounded-2xl border border-emerald-400/35 bg-slate-950/75 p-3.5">
+                      <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-300">
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>
+                          تم عزل الفيديو الصافي بنجاح — عاينه أولاً ثم اضغط «شارك الجلسة الآن»:
+                        </span>
+                      </div>
+
                       {candidates.length > 1 && (
                         <div className="flex flex-wrap gap-1.5">
                           {candidates.map((cand) => (
@@ -1882,18 +1946,16 @@ export function WatchPartyWidget({
                                   : 'bg-white/10 text-slate-200 hover:bg-white/20'
                               }`}
                             >
-                              {cand.isVideoOnly ? '🎬 ' : '🌐 '}
-                              {cand.label}
+                              🎬 {cand.label}
                             </button>
                           ))}
                         </div>
                       )}
 
-                      {/* LARGE Scrollable Interactive Preview Stage */}
                       <div
                         data-testid="watch-preview-stage"
-                        className={`w-full overflow-auto rounded-xl border border-white/15 bg-black ${
-                          studioExpanded ? 'h-[58vh]' : 'h-[320px] sm:h-[400px]'
+                        className={`w-full overflow-hidden rounded-xl border border-white/15 bg-black ${
+                          studioExpanded ? 'h-[54vh]' : 'h-[300px] sm:h-[380px]'
                         }`}
                       >
                         {selectedCandidate.embedType === 'youtube' && (
@@ -1909,6 +1971,8 @@ export function WatchPartyWidget({
                         {selectedCandidate.embedType === 'video' && (
                           <HlsVideoPlayer
                             src={selectedCandidate.url}
+                            videoRef={urlPreviewVideoRef}
+                            crossOrigin="anonymous"
                             autoPlay={false}
                             muted={false}
                             className="h-full w-full object-contain"
@@ -1918,7 +1982,7 @@ export function WatchPartyWidget({
                           <iframe
                             key={selectedCandidate.url}
                             src={selectedCandidate.url}
-                            title="معاينة الفلم"
+                            title="معاينة مشغل الفيديو"
                             className="h-full w-full"
                             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                             allowFullScreen
@@ -1926,7 +1990,26 @@ export function WatchPartyWidget({
                         )}
                       </div>
 
-                      {/* Title + Publish Button (Unlocked ONLY after Preview!) */}
+                      {/* Optional Cloud Relay toggle for Direct Video URLs */}
+                      {selectedCandidate.embedType === 'video' && !launchRequest.replaceSessionId && (
+                        <div className="space-y-2.5">
+                          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs font-bold text-emerald-200">
+                            <input
+                              type="checkbox"
+                              checked={useCloudRelayForDirectUrl}
+                              onChange={(e) =>
+                                setUseCloudRelayForDirectUrl(e.target.checked)
+                              }
+                              className="h-4 w-4 accent-emerald-500"
+                            />
+                            <span>
+                              نقل البث عبر السيرفر المؤقت (يعمل حتى لو كان الرابط محلياً أو محظوراً في دول أخرى)
+                            </span>
+                          </label>
+                          {useCloudRelayForDirectUrl && renderRelayConfigBar()}
+                        </div>
+                      )}
+
                       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
                         <input
                           type="text"
@@ -1940,7 +2023,7 @@ export function WatchPartyWidget({
                           type="button"
                           disabled={starting}
                           data-testid="watch-publish-btn"
-                          onClick={() => void handlePublishInspectedUrl()}
+                          onClick={() => void handlePublishInspectedCandidate()}
                           className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-amber-500 to-emerald-500 px-6 py-2.5 text-sm font-extrabold text-slate-950 shadow-lg hover:opacity-95 disabled:opacity-50"
                         >
                           <Play className="h-4 w-4" />
@@ -1954,34 +2037,34 @@ export function WatchPartyWidget({
                         </button>
                       </div>
                     </div>
-                  ) : (
-                    <div className="rounded-xl border border-white/10 bg-slate-950/60 p-5 text-center text-xs leading-relaxed text-slate-400 space-y-1">
+                  )}
+
+                  {!cinemanaMovie && candidates.length === 0 && !suggestTabCaptureNotice && (
+                    <div className="rounded-xl border border-white/10 bg-slate-950/60 p-5 text-center text-xs leading-relaxed text-slate-400 space-y-1.5">
                       <p className="font-bold text-slate-200">
-                        ألصق الرابط أعلاه واضغط «فحص ومعاينة الفلم» أولاً
+                        يدعم اصطياد الفيديو الصافي تلقائياً من: سينمانا (مع الترجمة العربية!)، يوتيوب، وروابط MP4 / M3U8
                       </p>
                       <p>
-                        سيقوم النظام تلقائياً باستخراج مشغّل الفيديو فقط وعرضه في شاشة معاينة واسعة قبل مشاركته مع الغرفة.
+                        ألصق الرابط واضغط «فحص ومعاينة الفلم» — ولا يُبث للمشاهدين إلا الفيديو الصافي والصوت عبر السيرفر المؤقت.
                       </p>
                     </div>
                   )}
                 </div>
               )}
 
-              {/* === TAB 2: Live Browser Tab Capture with Mandatory Preview === */}
+              {/* === TAB 2: Live Tab Capture + Video-Only Crop Box -> Cloud Relay === */}
               {launchTab === 'webrtc_tab' && (
                 <div className="space-y-3.5">
                   <div className="rounded-xl border border-sky-400/30 bg-sky-500/10 p-3.5 text-xs leading-relaxed text-sky-100 space-y-1">
                     <p className="font-extrabold text-amber-300">
-                      حرية تصفح كاملة لأي موقع أفلام في متصفحك + معاينة قبل النشر:
+                      لأي موقع أفلام خاص أو محمي — التقط التبويب وقص مربع الفلم فقط:
                     </p>
                     <p>
-                      1. افتح موقع الفلم في تبويب عادي بمتصفحك، تصفّح بحرية كاملة، شغّل الفلم وكبّره بوضع ملء التبويب.
+                      1. افتح موقع الفلم بحرية تامة في تبويب آخر بمتصفحك واضغط تشغيل الفلم.
                     </p>
                     <p>
-                      2. اضغط <strong>«اختيار تبويب الفلم للمعاينة»</strong> واختر التبويب مع تفعيل{' '}
-                      <strong>مشاركة صوت التبويب (Share tab audio)</strong>.
+                      2. اضغط الزر أدناه، اختر التبويب مع تفعيل <strong>Share tab audio</strong>، ثم حدد مربع الفلم فقط بأداة القص ليصل للمشاهدين <strong>الفلم الصافي فقط عبر السيرفر المؤقت</strong>!
                     </p>
-                    <p>3. ستظهر لك معاينة حية هنا أولاً، وعندما تتأكد من الصورة والصوت اضغط «شارك الجلسة الآن».</p>
                   </div>
 
                   {!tabPreviewReady ? (
@@ -1994,8 +2077,8 @@ export function WatchPartyWidget({
                       <MonitorPlay className="h-4 w-4" />
                       <span>
                         {supportsDisplayMedia
-                          ? 'اختيار تبويب الفلم للمعاينة أولاً'
-                          : 'بث تبويب المتصفح متاح على الكمبيوتر فقط (استخدم الرابط أو ملف الجهاز على الهاتف)'}
+                          ? 'اختيار تبويب الفلم للمعاينة والقص أولاً'
+                          : 'التقاط التبويب متاح على الكمبيوتر فقط (استخدم رابط سينمانا أو ملف الجهاز على الهاتف)'}
                       </span>
                     </button>
                   ) : (
@@ -2008,7 +2091,7 @@ export function WatchPartyWidget({
                         >
                           {tabPreviewHasAudio
                             ? '✅ المعاينة جاهزة (فيديو + صوت التبويب مفعّل)'
-                            : '⚠️ المعاينة بدون صوت! أعد اختيار التبويب وفعّل خيار «Share tab audio»'}
+                            : '⚠️ بدون صوت! أعد اختيار التبويب وفعّل «Share tab audio»'}
                         </span>
                         <button
                           type="button"
@@ -2019,15 +2102,138 @@ export function WatchPartyWidget({
                         </button>
                       </div>
 
-                      <div className="aspect-video w-full overflow-hidden rounded-xl bg-black border border-white/10">
+                      {/* Live Preview with Visual Dashed Emerald Crop Frame Overlay */}
+                      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black border border-white/15">
                         <video
                           ref={tabPreviewVideoRef}
                           muted
                           autoPlay
                           playsInline
-                          className="h-full w-full object-contain"
+                          className="h-full w-full object-fill"
                         />
+                        {/* Visual Crop Region Highlight */}
+                        <div
+                          className="pointer-events-none absolute border-2 border-dashed border-emerald-400 shadow-[0_0_0_9999px_rgba(0,0,0,0.58)]"
+                          style={{
+                            left: `${cropRect.x * 100}%`,
+                            top: `${cropRect.y * 100}%`,
+                            width: `${cropRect.w * 100}%`,
+                            height: `${cropRect.h * 100}%`,
+                          }}
+                        >
+                          <span className="absolute top-1 right-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950">
+                            هذا المربع فقط سيظهر للمشاهدين
+                          </span>
+                        </div>
                       </div>
+
+                      {/* Video-Only Crop Presets & Edge Precision Sliders */}
+                      <div className="rounded-xl border border-white/10 bg-slate-900/80 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-300">
+                            <Crop className="h-3.5 w-3.5" />
+                            <span>أداة قص مربع الفيديو فقط (إخفاء قوائم وإعلانات الموقع):</span>
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setCropRect({ x: 0, y: 0, w: 1, h: 1 })}
+                              className="rounded-md bg-white/10 px-2 py-1 text-[10px] font-bold hover:bg-white/20"
+                            >
+                              كامل التبويب
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCropRect({ x: 0.05, y: 0.14, w: 0.9, h: 0.78 })}
+                              className="rounded-md bg-white/10 px-2 py-1 text-[10px] font-bold hover:bg-white/20"
+                            >
+                              إزالة الشريط العلوي
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCropRect({ x: 0.12, y: 0.14, w: 0.76, h: 0.72 })}
+                              className="rounded-md bg-white/10 px-2 py-1 text-[10px] font-bold hover:bg-white/20"
+                            >
+                              مربع الفلم بالوسط
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                          <label className="space-y-1">
+                            <span className="text-slate-300">قص من الأعلى ({Math.round(cropRect.y * 100)}%)</span>
+                            <input
+                              type="range"
+                              min={0}
+                              max={60}
+                              value={Math.round(cropRect.y * 100)}
+                              onChange={(e) => {
+                                const top = Number(e.target.value) / 100;
+                                setCropRect((p) => ({
+                                  ...p,
+                                  y: top,
+                                  h: Math.max(0.2, Math.min(p.h, 1 - top)),
+                                }));
+                              }}
+                              className="w-full accent-emerald-400"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="text-slate-300">ارتفاع الفلم ({Math.round(cropRect.h * 100)}%)</span>
+                            <input
+                              type="range"
+                              min={20}
+                              max={100}
+                              value={Math.round(cropRect.h * 100)}
+                              onChange={(e) => {
+                                const h = Number(e.target.value) / 100;
+                                setCropRect((p) => ({
+                                  ...p,
+                                  h: Math.max(0.2, Math.min(h, 1 - p.y)),
+                                }));
+                              }}
+                              className="w-full accent-emerald-400"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="text-slate-300">قص من اليسار ({Math.round(cropRect.x * 100)}%)</span>
+                            <input
+                              type="range"
+                              min={0}
+                              max={60}
+                              value={Math.round(cropRect.x * 100)}
+                              onChange={(e) => {
+                                const left = Number(e.target.value) / 100;
+                                setCropRect((p) => ({
+                                  ...p,
+                                  x: left,
+                                  w: Math.max(0.2, Math.min(p.w, 1 - left)),
+                                }));
+                              }}
+                              className="w-full accent-emerald-400"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="text-slate-300">عرض الفلم ({Math.round(cropRect.w * 100)}%)</span>
+                            <input
+                              type="range"
+                              min={20}
+                              max={100}
+                              value={Math.round(cropRect.w * 100)}
+                              onChange={(e) => {
+                                const w = Number(e.target.value) / 100;
+                                setCropRect((p) => ({
+                                  ...p,
+                                  w: Math.max(0.2, Math.min(w, 1 - p.x)),
+                                }));
+                              }}
+                              className="w-full accent-emerald-400"
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      {renderRelayConfigBar()}
 
                       <div className="flex flex-col sm:flex-row gap-2.5">
                         <input
@@ -2035,17 +2241,21 @@ export function WatchPartyWidget({
                           maxLength={120}
                           value={mediaTitle}
                           onChange={(e) => setMediaTitle(e.target.value)}
-                          placeholder="عنوان البث (مثال: سهرة الفيلم المباشرة)"
+                          placeholder="عنوان الفلم"
                           className="flex-1 rounded-xl border border-white/15 bg-slate-900 px-3 py-2.5 text-xs font-bold text-white outline-none focus:border-amber-400"
                         />
                         <button
                           type="button"
                           disabled={starting}
-                          onClick={() => void handlePublishTabPreview()}
+                          onClick={() => void handlePublishTabRelay()}
                           className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-amber-500 to-rose-500 px-6 py-2.5 text-sm font-extrabold text-white hover:opacity-95 disabled:opacity-50"
                         >
                           <Radio className="h-4 w-4" />
-                          <span>{starting ? 'جاري النشر...' : 'شارك البث مع الجلسة الآن'}</span>
+                          <span>
+                            {starting
+                              ? 'جاري النشر...'
+                              : `شارك مربع الفيديو الآن (تأخير ${relayDelaySec}ث)`}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -2053,27 +2263,42 @@ export function WatchPartyWidget({
                 </div>
               )}
 
-              {/* === TAB 3: Local Video/Audio File Broadcast with Mandatory Preview === */}
+              {/* === TAB 3: Local Device Video File -> Cloud Relay === */}
               {launchTab === 'local_file' && (
                 <div className="space-y-3.5">
                   <div className="rounded-xl border border-purple-400/30 bg-purple-500/10 p-3.5 text-xs leading-relaxed text-purple-100">
-                    اختر أي فيلم أو مقطع فيديو/صوت محفوظ على جهازك (MP4 / WebM / MP3) — ستشاهده في المعاينة أولاً ثم يُبث مباشرة بصورة وصوت صافي بدون أي إعلانات أو مواقع خارجية!
+                    اختر أي فيلم أو مقطع فيديو/صوت من جهازك (MP4 / WebM / MP3) مع إمكانية إرفاق ملف ترجمة عربية (.SRT / .VTT) — سيُبث عبر السيرفر المؤقت بصورة وصوت صافي لجميع الدول!
                   </div>
 
-                  <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-amber-400/50 bg-slate-950/75 px-4 py-4 text-xs font-extrabold text-amber-200 hover:bg-slate-950">
-                    <FileVideo className="h-5 w-5 text-amber-400" />
-                    <span>
-                      {localFileName
-                        ? `تغيير الملف المختار (${localFileName})`
-                        : 'اضغط لاختيار ملف فيلم أو فيديو/صوت من جهازك للمعاينة'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="video/*,audio/*"
-                      onChange={handleLocalFileSelect}
-                      className="hidden"
-                    />
-                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-amber-400/50 bg-slate-950/75 px-4 py-3.5 text-xs font-extrabold text-amber-200 hover:bg-slate-950">
+                      <FileVideo className="h-5 w-5 text-amber-400" />
+                      <span className="truncate">
+                        {localFileName || 'اختيار فيلم / فيديو من جهازك'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="video/*,audio/*"
+                        onChange={handleLocalFileSelect}
+                        className="hidden"
+                      />
+                    </label>
+
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-sky-400/45 bg-slate-950/75 px-4 py-3.5 text-xs font-bold text-sky-200 hover:bg-slate-950">
+                      <Subtitles className="h-5 w-5 text-sky-400" />
+                      <span>
+                        {previewSubCues.length > 0
+                          ? `تم إرفاق ترجمة (${previewSubCues.length} سطر)`
+                          : 'إرفاق ملف ترجمة .SRT / .VTT (اختياري)'}
+                      </span>
+                      <input
+                        type="file"
+                        accept=".srt,.vtt,text/vtt,text/plain"
+                        onChange={(e) => void handleLocalSubtitleSelect(e)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
 
                   {localFileObjectUrl && (
                     <div className="space-y-3 rounded-2xl border border-emerald-400/35 bg-slate-950/80 p-3.5">
@@ -2087,23 +2312,29 @@ export function WatchPartyWidget({
                         />
                       </div>
 
+                      {renderRelayConfigBar()}
+
                       <div className="flex flex-col sm:flex-row gap-2.5">
                         <input
                           type="text"
                           maxLength={120}
                           value={mediaTitle}
                           onChange={(e) => setMediaTitle(e.target.value)}
-                          placeholder="اسم الفلم / المقطع"
+                          placeholder="اسم الفلم"
                           className="flex-1 rounded-xl border border-white/15 bg-slate-900 px-3 py-2.5 text-xs font-bold text-white outline-none focus:border-amber-400"
                         />
                         <button
                           type="button"
                           disabled={starting}
-                          onClick={() => void handlePublishLocalFile()}
+                          onClick={() => void handlePublishLocalFileRelay()}
                           className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-amber-500 to-emerald-500 px-6 py-2.5 text-sm font-extrabold text-slate-950 hover:opacity-95 disabled:opacity-50"
                         >
-                          <Play className="h-4 w-4" />
-                          <span>{starting ? 'جاري بدء البث...' : 'شارك الفيلم مع الجلسة الآن'}</span>
+                          <Radio className="h-4 w-4" />
+                          <span>
+                            {starting
+                              ? 'جاري بدء البث...'
+                              : `شارك الفيلم الآن (تأخير ${relayDelaySec}ث)`}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -2115,13 +2346,12 @@ export function WatchPartyWidget({
         </div>
       )}
 
-      {/* === 2. FULL THEATER CINEMA MODE OVERLAY (Feature #1) === */}
+      {/* === 2. FULL THEATER CINEMA MODE OVERLAY === */}
       {activeSession && cinemaMode && (
         <div
           data-testid="watch-cinema-overlay"
           className="fixed inset-0 z-[75] flex flex-col bg-slate-950 text-white"
         >
-          {/* Cinema Header */}
           <header className="shrink-0 flex items-center justify-between gap-2 border-b border-white/10 bg-[#0d1016] px-4 py-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-600/25 text-rose-400">
@@ -2175,14 +2405,12 @@ export function WatchPartyWidget({
             </div>
           </header>
 
-          {/* Cinema Main Split: Giant Screen + Live Side Chat */}
           <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
             <div className="flex-1 min-h-0 flex flex-col">
               {renderMediaStage(true)}
               {renderControlsFooter()}
             </div>
 
-            {/* Live Room Chat Sidebar inside Cinema Mode */}
             {activeSession.scopeType === 'room' && (
               <aside className="flex h-56 lg:h-auto lg:w-80 xl:w-96 shrink-0 flex-col border-t lg:border-t-0 lg:border-r border-white/10 bg-slate-900/95">
                 <div className="shrink-0 border-b border-white/10 px-3 py-2 text-xs font-extrabold text-amber-300">
@@ -2231,7 +2459,7 @@ export function WatchPartyWidget({
         </div>
       )}
 
-      {/* === 3. FLOATING NON-BLOCKING PLAYER (when not in full Cinema Mode) === */}
+      {/* === 3. FLOATING NON-BLOCKING PLAYER === */}
       {activeSession && !cinemaMode && (
         <div
           data-testid="watch-party-player"
@@ -2241,14 +2469,13 @@ export function WatchPartyWidget({
               : 'bottom-[68px] left-3 w-[min(95vw,440px)] rounded-2xl'
           }`}
         >
-          {/* Floating Compact Header */}
           <div className="flex items-center justify-between gap-2 bg-gradient-to-l from-slate-900 via-[#161922] to-slate-900 px-3 py-2 border-b border-white/10">
             <div className="flex items-center gap-2 min-w-0">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400">
-                {activeSession.mode === 'url' ? (
-                  <Tv className="h-3.5 w-3.5" />
-                ) : (
+                {activeSession.embedType === 'cloud_relay' ? (
                   <Radio className="h-3.5 w-3.5 animate-pulse" />
+                ) : (
+                  <Tv className="h-3.5 w-3.5" />
                 )}
               </span>
               <div className="min-w-0">
@@ -2271,7 +2498,7 @@ export function WatchPartyWidget({
                   setCinemaMode(true);
                 }}
                 className="flex h-7 items-center gap-1 rounded-lg bg-amber-500/20 border border-amber-400/40 px-2 text-[10px] font-extrabold text-amber-200 hover:bg-amber-500/30"
-                title="وضع السينما الكامل مع الدردشة"
+                title="وضع السينما الكامل"
               >
                 <Maximize className="h-3 w-3" />
                 <span className="hidden sm:inline">سينما</span>
@@ -2292,7 +2519,7 @@ export function WatchPartyWidget({
                 type="button"
                 onClick={() => setMinimized((v) => !v)}
                 className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
-                title={minimized ? 'توسيع المشغل' : 'تصغير (استمر بالدردشة)'}
+                title={minimized ? 'توسيع المشغل' : 'تصغير'}
               >
                 {minimized ? (
                   <Maximize2 className="h-3.5 w-3.5" />
@@ -2306,7 +2533,6 @@ export function WatchPartyWidget({
                   disabled={busyControl}
                   onClick={() => void handleStopSession(activeSession)}
                   className="flex h-7 items-center gap-1 rounded-lg bg-rose-600 px-2 text-[10px] font-extrabold text-white hover:bg-rose-500 disabled:opacity-50"
-                  title="إنهاء الجلسة للجميع"
                 >
                   <Square className="h-3 w-3" />
                   <span>إنهاء</span>
@@ -2314,12 +2540,11 @@ export function WatchPartyWidget({
               ) : (
                 <button
                   type="button"
-                  onClick={() => {
-                    cleanupInbound();
-                    setDismissedSessionIds((prev) => [...prev, activeSession.id]);
-                  }}
+                  onClick={() =>
+                    setDismissedSessionIds((prev) => [...prev, activeSession.id])
+                  }
                   className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-600/80 text-white hover:bg-rose-500"
-                  title="إخفاء المشغل عن شاشتي (يمكنك العودة له من شريط المايكات)"
+                  title="إخفاء المشغل (يمكنك العودة له من شريط المايكات)"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -2327,7 +2552,6 @@ export function WatchPartyWidget({
             </div>
           </div>
 
-          {/* Multi-Session Switcher (Room + PM simultaneously) */}
           {visibleSessions.length > 1 && !minimized && (
             <div className="flex items-center gap-1 overflow-x-auto bg-slate-900/90 px-2.5 py-1.5 border-b border-white/10">
               {visibleSessions.map((s) => (
@@ -2347,7 +2571,6 @@ export function WatchPartyWidget({
             </div>
           )}
 
-          {/* Player Body (kept mounted when minimized so audio keeps playing smoothly) */}
           <div className={minimized ? 'hidden' : 'block'}>
             {renderMediaStage(false)}
             {renderControlsFooter()}

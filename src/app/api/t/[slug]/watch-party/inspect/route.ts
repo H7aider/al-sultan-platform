@@ -159,6 +159,22 @@ export async function POST(
       );
     }
 
+    // 0. Fast path: Cinemana (Shabakaty private ISP VOD — must be extracted on Host's own browser & relayed via Cloud Relay!)
+    const lowerHost = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+    if (lowerHost.includes('cinemana') && lowerHost.includes('shabakaty')) {
+      const idMatch = /\/video\/(?:ar|en|ku)?\/?(\d+)/i.exec(parsed.pathname) || /\/(\d+)(?:\/|$)/.exec(parsed.pathname);
+      if (idMatch?.[1]) {
+        return NextResponse.json({
+          pageTitle: 'فيلم من سيرفر سينمانا',
+          frameBlockedWarning: false,
+          clientSideExtractor: 'cinemana',
+          extractorVideoId: idMatch[1],
+          isPrivateIspSource: true,
+          candidates: [] satisfies InspectedWatchCandidate[],
+        });
+      }
+    }
+
     // 1. Fast path: YouTube
     const ytId = extractYoutubeId(parsed);
     if (ytId) {
@@ -437,32 +453,23 @@ export async function POST(
       // Target site unreachable from server or timed out — still allow direct iframe preview fallback if https
     }
 
-    // 5. Fallback: Original page itself (for full browsing if host wants, only HTTPS)
-    if (parsed.protocol === 'https:' && !seenUrls.has(parsed.toString())) {
-      addCandidate({
-        label: frameBlockedWarning
-          ? 'الصفحة الأصلية (قد يمنع الموقع فتحها داخل إطار — جرّب بث التبويب)'
-          : 'تصفح الصفحة الأصلية كاملة',
-        embedType: 'embed',
-        url: parsed.toString(),
-        isVideoOnly: false,
-        recommended: candidates.length === 0,
-      });
-    }
-
+    // 5. Never expose raw full websites to viewers!
+    // If no pure video / isolated player was found, direct Host to Tab Capture + Video-Only Crop Box -> Cloud Relay!
     if (candidates.length === 0) {
-      return NextResponse.json(
-        {
-          error:
-            'تعذر استخراج فيديو قابل للتضمين من هذا الرابط — استخدم خيار «بث تبويب الفلم مباشرة» أو رابط يوتيوب/MP4.',
-        },
-        { status: 400 }
-      );
+      return NextResponse.json({
+        pageTitle,
+        frameBlockedWarning,
+        suggestTabCapture: true,
+        candidates: [] satisfies InspectedWatchCandidate[],
+        notice:
+          'هذا الموقع لا يتيح رابط فيديو مباشر خارجي (أو يتطلب شبكتك الخاصة). لضمان ظهور الفيديو فقط للمشاهدين بدون أي متصفح أو موقع، افتح الفلم في تبويب عادي ثم استخدم «التقاط الفيديو من التبويب + أداة قص الفيديو فقط» للبث عبر السيرفر المؤقت.',
+      });
     }
 
     return NextResponse.json({
       pageTitle,
       frameBlockedWarning,
+      suggestTabCapture: false,
       candidates,
     });
   } catch (err) {
