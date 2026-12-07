@@ -50,19 +50,17 @@ export async function POST(
     }
 
     let member = await scope.getMemberByUsername(username);
+    let authenticatedLocally = false;
     let authenticatedViaPlatform = false;
     let platformUserRow: typeof platformUsers.$inferSelect | null = null;
 
     if (member && member.isActive && !member.isGuest && member.passwordHash) {
-      const validPassword = await verifyPassword(password, member.passwordHash);
-      if (!validPassword) {
-        return NextResponse.json(
-          { error: 'بيانات الدخول غير صحيحة', code: 'INVALID_CREDENTIALS' },
-          { status: 401 }
-        );
-      }
-    } else {
-      // Also allow chat Owners / Super Admin / Support to log in directly from the regular Member Login tab!
+      authenticatedLocally = await verifyPassword(password, member.passwordHash);
+    }
+
+    if (!authenticatedLocally) {
+      // Also allow chat Owners / Super Admin / Support to log in directly from the regular Member Login tab
+      // using their platform password (even if their local member row has a legacy/different hash or null hash)!
       const [pu] = await db
         .select()
         .from(platformUsers)
