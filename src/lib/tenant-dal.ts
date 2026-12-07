@@ -1229,11 +1229,12 @@ export function createTenantScope(tenantId: number) {
         );
         return rows.reverse();
       }
+      const recentEditCutoff = new Date(Date.now() - 25_000);
       const conds: SQL[] = [
         eq(messages.tenantId, tid),
         eq(messages.roomId, roomId),
         eq(messages.isDeleted, false),
-        gt(messages.id, afterId),
+        or(gt(messages.id, afterId), gte(messages.editedAt, recentEditCutoff))!,
       ];
       if (whisperFilter) conds.push(whisperFilter);
       if (opts?.minCreatedAt) {
@@ -1245,6 +1246,27 @@ export function createTenantScope(tenantId: number) {
           .from(messages)
           .where(and(...conds))
           .orderBy(asc(messages.id))
+          .limit(limit)
+      );
+    },
+
+    async listRecentRoomReactions(roomId: number, limit = 25) {
+      return withDbRetry(() =>
+        db
+          .select({
+            id: messages.id,
+            reactionsJson: messages.reactionsJson,
+          })
+          .from(messages)
+          .where(
+            and(
+              eq(messages.tenantId, tid),
+              eq(messages.roomId, roomId),
+              eq(messages.isDeleted, false),
+              isNotNull(messages.reactionsJson)
+            )
+          )
+          .orderBy(desc(messages.id))
           .limit(limit)
       );
     },

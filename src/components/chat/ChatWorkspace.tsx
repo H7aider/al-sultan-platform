@@ -843,6 +843,10 @@ export function ChatWorkspace({
           rooms: ChatRoomDTO[];
           activeRoomState: { room: ChatRoomDTO | null; mics: RoomMicDTO[] };
           messages: ChatMessageDTO[];
+          recentReactions?: Array<{
+            id: number;
+            reactionsJson: Record<string, number[]> | null;
+          }>;
           privateMessages: PrivateMessageDTO[];
           signals: WebRtcSignalDTO[];
           alerts: AlertDTO[];
@@ -956,7 +960,10 @@ export function ChatWorkspace({
               afterMessageIdRef.current
             );
           } else {
-            if (clearedWatermark > 0 || data.messages.length > 0) {
+            const reactionsPatchMap = new Map<number, Record<string, number[]> | null>(
+              (data.recentReactions ?? []).map((r) => [r.id, r.reactionsJson ?? null])
+            );
+            if (clearedWatermark > 0 || data.messages.length > 0 || reactionsPatchMap.size > 0) {
               setMessages((prev) => {
                 const base =
                   clearedWatermark > 0
@@ -964,7 +971,6 @@ export function ChatWorkspace({
                         (m) => m.roomId !== serverRoomId || m.id > clearedWatermark
                       )
                     : prev;
-                if (data.messages.length === 0) return base;
                 const map = new Map(base.map((m) => [m.id, m]));
                 for (const m of data.messages) {
                   if (clearedWatermark > 0 && m.roomId === serverRoomId && m.id <= clearedWatermark) {
@@ -972,18 +978,33 @@ export function ChatWorkspace({
                   }
                   map.set(m.id, m);
                 }
+                if (reactionsPatchMap.size > 0) {
+                  for (const [msgId, rJson] of reactionsPatchMap.entries()) {
+                    const existing = map.get(msgId);
+                    if (existing) {
+                      map.set(msgId, { ...existing, reactionsJson: rJson });
+                    }
+                  }
+                }
                 const next = Array.from(map.values());
                 next.sort((a, b) => a.id - b.id);
                 return next.slice(-50);
               });
             }
             if (data.messages.length > 0) {
-              afterMessageIdRef.current =
-                data.messages[data.messages.length - 1].id;
-              const newGifts = data.messages.filter(
+              const prevAfterId = afterMessageIdRef.current;
+              const maxIncomingId = data.messages.reduce(
+                (acc, m) => (m.id > acc ? m.id : acc),
+                prevAfterId
+              );
+              afterMessageIdRef.current = maxIncomingId;
+              const genuinelyNewMessages = data.messages.filter(
+                (m) => m.id > prevAfterId
+              );
+              const newGifts = genuinelyNewMessages.filter(
                 (m) => m.kind === 'gift' && m.id > lastCelebratedGiftIdRef.current
               );
-              const hasRoyalSoundJoin = data.messages.some((m) => {
+              const hasRoyalSoundJoin = genuinelyNewMessages.some((m) => {
                 if (m.kind !== 'system' || m.senderMemberId === data.self.memberId) return false;
                 const meta = m.metadataJson as { royalEntranceSound?: boolean } | null;
                 return Boolean(meta?.royalEntranceSound);
@@ -1002,7 +1023,7 @@ export function ChatWorkspace({
                 const myNick = data.self.nickname.trim().toLowerCase();
                 const myDec = data.self.decoratedNick.trim().toLowerCase();
                 const myNumToken = data.self.memberNumber ? `#${data.self.memberNumber}` : '';
-                const gotMention = data.messages.some((m) => {
+                const gotMention = genuinelyNewMessages.some((m) => {
                   if (m.senderMemberId === data.self.memberId || m.kind === 'system') return false;
                 const txt = (m.content || '').toLowerCase();
                 return (

@@ -250,6 +250,7 @@ export async function GET(
       watchSessionsRows,
       activePurchases,
       tenantSettingsRow,
+      recentReactionsRows,
     ] = await Promise.all([
       scope.listRanks(),
       getEnrichedOnlineMembers(scope, {
@@ -285,6 +286,9 @@ export async function GET(
       scope.listActiveWatchSessionsForViewer(effectiveRoomId, authCtx.memberId),
       scope.listActivePurchasesForMember(member.id),
       scope.getSettings(),
+      effectiveRoomId
+        ? scope.listRecentRoomReactions(effectiveRoomId, 25)
+        : Promise.resolve([]),
     ]);
 
     const roomsList = buildSanitizedRoomsWithCounts(allRooms, onlineMembers);
@@ -388,6 +392,10 @@ export async function GET(
       messages: rawMessages
         .filter((m) => !ignoredSet.has(m.senderMemberId))
         .map(mapMessageToDTO),
+      recentReactions: recentReactionsRows.map((r) => ({
+        id: Number(r.id),
+        reactionsJson: r.reactionsJson ?? null,
+      })),
       privateMessages: rawPms
         .filter((pm) => {
           if (pm.fromMemberId === authCtx.memberId) return true;
