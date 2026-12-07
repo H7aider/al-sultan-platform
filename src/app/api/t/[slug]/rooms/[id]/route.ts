@@ -33,19 +33,24 @@ export async function PATCH(
     const isManager =
       authCtx.platformRole === 'super_admin' ||
       hasPermission(authCtx, 'MANAGE_ROOMS');
+    const canSlowMode = isManager || hasPermission(authCtx, 'FREEZE_ROOM');
     const isTempCreator =
       existing.isTemporary &&
       existing.createdByMemberId !== null &&
       existing.createdByMemberId === authCtx.memberId;
 
-    if (!isManager && !isTempCreator) {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const bodyKeys = Object.keys(body);
+    const isSlowModeOnly =
+      bodyKeys.length > 0 && bodyKeys.every((k) => k === 'slowModeSeconds');
+
+    if (!isManager && !isTempCreator && !(isSlowModeOnly && canSlowMode)) {
       return NextResponse.json(
         { error: 'لا تملك صلاحية تعديل هذه الغرفة', code: 'FORBIDDEN' },
         { status: 403 }
       );
     }
 
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
 
     if (body.name !== undefined) {
@@ -127,6 +132,17 @@ export async function PATCH(
       patch.color = body.color.trim();
     }
 
+    if (canSlowMode && body.slowModeSeconds !== undefined) {
+      const sm = Math.trunc(Number(body.slowModeSeconds));
+      if (!Number.isFinite(sm) || sm < 0 || sm > 120) {
+        return NextResponse.json(
+          { error: 'الوضع البطيء يجب أن يكون بين 0 و 120 ثانية' },
+          { status: 400 }
+        );
+      }
+      patch.slowModeSeconds = sm;
+    }
+
     if (isManager) {
       if (typeof body.isFrozen === 'boolean') patch.isFrozen = body.isFrozen;
       if (typeof body.isTemporary === 'boolean' && !existing.isDefault) {
@@ -145,6 +161,23 @@ export async function PATCH(
     const updated = await scope.updateRoom(roomId, patch);
     if (!updated) {
       return NextResponse.json({ error: 'تعذر تحديث الغرفة' }, { status: 500 });
+    }
+
+    if (
+      patch.slowModeSeconds !== undefined &&
+      patch.slowModeSeconds !== existing.slowModeSeconds
+    ) {
+      const sec = Number(patch.slowModeSeconds);
+      await scope.insertMessage({
+        roomId,
+        senderMemberId: authCtx.memberId,
+        senderNickSnapshot: authCtx.decoratedNick,
+        kind: 'system',
+        content:
+          sec > 0
+            ? `🐢 تم تفعيل الوضع البطيء (${sec} ثوانٍ بين الرسائل) بواسطة ${authCtx.decoratedNick}`
+            : `⚡ تم إيقاف الوضع البطيء في الغرفة بواسطة ${authCtx.decoratedNick}`,
+      });
     }
 
     await scope.writeAuditLog({
@@ -173,6 +206,7 @@ export async function PATCH(
         micMinLikes: updated.micMinLikes,
         isTemporary: updated.isTemporary,
         isFrozen: updated.isFrozen,
+        slowModeSeconds: Number(updated.slowModeSeconds ?? 0),
         isDefault: updated.isDefault,
         iconMediaId: updated.iconMediaId,
         color: updated.color,

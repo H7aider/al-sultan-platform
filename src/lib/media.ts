@@ -1,13 +1,16 @@
 import crypto from 'node:crypto';
 import { normalizeSlug, type TenantScope } from './tenant-dal';
 
-export const MAX_MEDIA_BYTES = 2 * 1024 * 1024; // 2 MiB hard cap
+export const MAX_MEDIA_BYTES = 2 * 1024 * 1024; // 2 MiB image hard cap
+export const MAX_VIDEO_MEDIA_BYTES = 4 * 1024 * 1024; // 4 MiB short video cap (Vercel safe)
 
 export type AllowedMimeType =
   | 'image/png'
   | 'image/jpeg'
   | 'image/webp'
-  | 'image/gif';
+  | 'image/gif'
+  | 'video/mp4'
+  | 'video/webm';
 
 export type MediaKind =
   | 'avatar'
@@ -19,7 +22,8 @@ export type MediaKind =
   | 'logo'
   | 'gift'
   | 'smiley'
-  | 'announcement';
+  | 'announcement'
+  | 'moment';
 
 export class MediaError extends Error {
   constructor(
@@ -92,35 +96,84 @@ export function detectImageMimeType(bytes: Uint8Array): AllowedMimeType | null {
   return null;
 }
 
-export function validateMediaUpload(input: Buffer | Uint8Array): {
+export function detectVideoMimeType(bytes: Uint8Array): 'video/mp4' | 'video/webm' | null {
+  // MP4 / MOV ISO BMFF: bytes[4..7] === 'ftyp'
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    return 'video/mp4';
+  }
+  // WebM / Matroska EBML header: 1A 45 DF A3
+  if (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  ) {
+    return 'video/webm';
+  }
+  return null;
+}
+
+export function validateMediaUpload(
+  input: Buffer | Uint8Array,
+  opts?: { allowVideo?: boolean }
+): {
   mimeType: AllowedMimeType;
   sizeBytes: number;
   buffer: Buffer;
+  mediaCategory: 'image' | 'video';
 } {
   const buffer = Buffer.isBuffer(input) ? input : Buffer.from(input);
   if (buffer.byteLength === 0) {
     throw new MediaError(400, 'EMPTY_FILE', 'الملف المرفوع فارغ');
   }
-  if (buffer.byteLength > MAX_MEDIA_BYTES) {
-    throw new MediaError(
-      413,
-      'FILE_TOO_LARGE',
-      'حجم الصورة يتجاوز الحد الأقصى المسموح (2 ميغابايت)'
-    );
+  const imgMime = detectImageMimeType(buffer);
+  if (imgMime) {
+    if (buffer.byteLength > MAX_MEDIA_BYTES) {
+      throw new MediaError(
+        413,
+        'FILE_TOO_LARGE',
+        'حجم الصورة يتجاوز الحد الأقصى المسموح (2 ميغابايت)'
+      );
+    }
+    return {
+      mimeType: imgMime,
+      sizeBytes: buffer.byteLength,
+      buffer,
+      mediaCategory: 'image',
+    };
   }
-  const mimeType = detectImageMimeType(buffer);
-  if (!mimeType) {
-    throw new MediaError(
-      415,
-      'UNSUPPORTED_MEDIA_TYPE',
-      'صيغة الملف غير مدعومة (المسموح فقط: PNG, JPEG, WEBP, GIF)'
-    );
+  if (opts?.allowVideo) {
+    const vidMime = detectVideoMimeType(buffer);
+    if (vidMime) {
+      if (buffer.byteLength > MAX_VIDEO_MEDIA_BYTES) {
+        throw new MediaError(
+          413,
+          'FILE_TOO_LARGE',
+          'حجم الفيديو يتجاوز الحد الأقصى المسموح للحظات (4 ميغابايت)'
+        );
+      }
+      return {
+        mimeType: vidMime,
+        sizeBytes: buffer.byteLength,
+        buffer,
+        mediaCategory: 'video',
+      };
+    }
   }
-  return {
-    mimeType,
-    sizeBytes: buffer.byteLength,
-    buffer,
-  };
+  throw new MediaError(
+    415,
+    'UNSUPPORTED_MEDIA_TYPE',
+    opts?.allowVideo
+      ? 'صيغة الملف غير مدعومة (المسموح: PNG, JPEG, WEBP, GIF أو فيديو MP4 / WebM)'
+      : 'صيغة الملف غير مدعومة (المسموح فقط: PNG, JPEG, WEBP, GIF)'
+  );
 }
 
 export async function uploadTenantMedia(

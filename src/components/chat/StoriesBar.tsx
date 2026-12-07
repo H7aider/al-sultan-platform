@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Eye, ImagePlus, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { hasPermission } from '@/lib/permissions';
 import { getAvatarInitial } from '@/lib/avatar-initial';
+import { buildMotivationalUnlockMessage } from '@/lib/unlock-guidance';
 import { buildTenantFetchHeaders } from './fingerprint';
 import { uploadTenantMediaClient } from './media-client';
 import type { SerializableViewer, StoryDTO } from './types';
@@ -45,7 +46,10 @@ export function StoriesBar({ slug, viewer, isClassic = false }: StoriesBarProps)
     'POST_STORY'
   );
 
+  const viewerMemberId = viewer.memberId;
+
   const loadStoriesList = useCallback(async (): Promise<StoryDTO[] | null> => {
+    if (!viewerMemberId) return null;
     try {
       const res = await fetch(`/api/t/${encodeURIComponent(slug)}/stories`, {
         headers: buildTenantFetchHeaders(),
@@ -57,7 +61,7 @@ export function StoriesBar({ slug, viewer, isClassic = false }: StoriesBarProps)
     } catch {
       return null;
     }
-  }, [slug]);
+  }, [slug, viewerMemberId]);
 
   const fetchStories = useCallback(async () => {
     const list = await loadStoriesList();
@@ -157,15 +161,13 @@ export function StoriesBar({ slug, viewer, isClassic = false }: StoriesBarProps)
     }
   }
 
-  if (!canPostStory && stories.length === 0) {
-    return null;
-  }
+  const [storyHint, setStoryHint] = useState<string | null>(null);
 
   return (
     <>
       <div
         data-testid="stories-bar"
-        className={`shrink-0 flex items-center gap-2 overflow-x-auto border-b px-2.5 py-1.5 ${
+        className={`shrink-0 flex items-center gap-2 overflow-x-auto no-scrollbar border-b px-2.5 py-1.5 ${
           isClassic
             ? 'border-slate-200 bg-slate-50 text-slate-900'
             : 'border-white/10 bg-slate-900 text-white'
@@ -176,20 +178,39 @@ export function StoriesBar({ slug, viewer, isClassic = false }: StoriesBarProps)
           قصص 24س
         </span>
 
-        {canPostStory && (
-          <button
-            type="button"
-            data-testid="add-story-btn"
-            onClick={() => setCreating(true)}
-            className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border border-dashed px-2.5 py-1 text-[11px] font-bold transition ${
-              isClassic
-                ? 'border-amber-500 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                : 'border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-            }`}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>أضف ستوري</span>
-          </button>
+        <button
+          type="button"
+          data-testid="add-story-btn"
+          onClick={() => {
+            if (canPostStory) {
+              setStoryHint(null);
+              setCreating(true);
+            } else {
+              setStoryHint(
+                buildMotivationalUnlockMessage({
+                  feature: 'moments',
+                  isGuest: viewer.isGuest,
+                  currentLikes: viewer.likesCount,
+                  missingPermission: true,
+                })
+              );
+              window.setTimeout(() => setStoryHint(null), 5000);
+            }
+          }}
+          className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border border-dashed px-2.5 py-1 text-[11px] font-bold transition ${
+            isClassic
+              ? 'border-amber-500 bg-amber-50 text-amber-900 hover:bg-amber-100'
+              : 'border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+          }`}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>أضف قصتك</span>
+        </button>
+
+        {stories.length === 0 && (
+          <span className="shrink-0 text-[10px] text-slate-400">
+            كن أول من يشارك قصة يومية تختفي بعد 24 ساعة ✨
+          </span>
         )}
 
         {stories.map((st) => (
@@ -228,6 +249,23 @@ export function StoriesBar({ slug, viewer, isClassic = false }: StoriesBarProps)
           </button>
         ))}
       </div>
+
+      {storyHint && (
+        <div
+          data-testid="story-unlock-hint"
+          className="shrink-0 flex items-center justify-between gap-2 border-b border-amber-400/35 bg-amber-950/90 px-3 py-1.5 text-[11px] font-bold text-amber-100"
+        >
+          <span>{storyHint}</span>
+          <button
+            type="button"
+            aria-label="إغلاق الرسالة"
+            onClick={() => setStoryHint(null)}
+            className="text-amber-300 hover:text-white shrink-0"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Story Viewer Modal */}
       {viewing && (

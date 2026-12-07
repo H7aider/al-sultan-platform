@@ -91,14 +91,25 @@ export async function uploadTenantMediaClient(
   mimeType: string;
   sizeBytes: number;
 }> {
-  const prepared = await prepareImageForUpload(file);
+  let fileToSend: File;
+  if (kind === 'moment' && file.type.startsWith('video/')) {
+    if (file.size === 0) {
+      throw new Error('ملف الفيديو المحدد فارغ');
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      throw new Error('حجم الفيديو يتجاوز الحد الأقصى للحظات (4 ميغابايت)');
+    }
+    fileToSend = file;
+  } else {
+    const prepared = await prepareImageForUpload(file);
+    fileToSend =
+      prepared instanceof File
+        ? prepared
+        : new File([prepared], file.name || 'image.jpg', {
+            type: prepared.type || 'image/jpeg',
+          });
+  }
   const formData = new FormData();
-  const fileToSend =
-    prepared instanceof File
-      ? prepared
-      : new File([prepared], file.name || 'image.jpg', {
-          type: prepared.type || 'image/jpeg',
-        });
   formData.append('file', fileToSend);
   formData.append('kind', kind);
 

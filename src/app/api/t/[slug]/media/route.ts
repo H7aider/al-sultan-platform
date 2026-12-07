@@ -21,6 +21,7 @@ const ALLOWED_KINDS = new Set<MediaKind>([
   'room',
   'logo',
   'gift',
+  'moment',
 ]);
 
 export async function POST(
@@ -78,7 +79,9 @@ export async function POST(
     }
 
     const bytes = new Uint8Array(await fileEntry.arrayBuffer());
-    const validated = validateMediaUpload(bytes);
+    const validated = validateMediaUpload(bytes, {
+      allowVideo: rawKind === 'moment',
+    });
 
     const quotaBytes = Math.max(1, tenant.maxStorageMb) * 1024 * 1024;
     const usedBytes = await getTenantStorageUsageBytes(tenant.id);

@@ -138,13 +138,18 @@ export function EventsPanel({
         }
         setRecentGiftTxs(data.recentGiftTransactions ?? []);
       }
+    } catch {
+      // ignore transient network error so loading state clears cleanly
     } finally {
       setLoading(false);
     }
   }, [slug, activeRoomId]);
 
   useEffect(() => {
-    void loadEvents();
+    const t = window.setTimeout(() => {
+      void loadEvents();
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [loadEvents, activeEvent?.id, activeEvent?.status]);
 
   useEffect(() => {

@@ -15,9 +15,11 @@ import {
   Settings,
   Shield,
   ShoppingBag,
+  Smartphone,
   Sparkles,
   Trash2,
   Type,
+  Volume2,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -37,7 +39,15 @@ import { buildTenantFetchHeaders } from './fingerprint';
 import { uploadTenantMediaClient } from './media-client';
 import type { SerializableViewer } from './types';
 
-export type ChatStyleOverride = 'auto' | 'classic-banoota' | 'khaleej-classic' | 'royal-dark';
+export type ChatStyleOverride =
+  | 'auto'
+  | 'classic-banoota'
+  | 'khaleej-classic'
+  | 'royal-dark'
+  | 'royal-gold'
+  | 'rose-banoota'
+  | 'tech-blue'
+  | 'emerald-night';
 
 interface SettingsDrawerProps {
   slug: string;
@@ -52,10 +62,14 @@ interface SettingsDrawerProps {
   fontSize?: number;
   uiZoom?: number;
   tapToRevealMedia?: boolean;
+  keepScreenAwake?: boolean;
+  soundsMuted?: boolean;
   onChangeFontFamily?: (fontId: string) => void;
   onChangeFontSize?: (sizePx: number) => void;
   onChangeUiZoom?: (zoomPct: number) => void;
   onChangeTapToRevealMedia?: (enabled: boolean) => void;
+  onChangeKeepScreenAwake?: (enabled: boolean) => void;
+  onChangeSoundsMuted?: (muted: boolean) => void;
   onOpenStore?: () => void;
   onClose: () => void;
   onRefreshSync: () => Promise<void>;
@@ -75,10 +89,14 @@ export function SettingsDrawer({
   fontSize = 14,
   uiZoom = 100,
   tapToRevealMedia = false,
+  keepScreenAwake = false,
+  soundsMuted = false,
   onChangeFontFamily,
   onChangeFontSize,
   onChangeUiZoom,
   onChangeTapToRevealMedia,
+  onChangeKeepScreenAwake,
+  onChangeSoundsMuted,
   onOpenStore,
   onClose,
   onRefreshSync,
@@ -96,6 +114,7 @@ export function SettingsDrawer({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
   const isLight = isClassic || isKhaleej;
   const canUseGradient = Boolean(viewer.canUseAnimatedGradient);
 
@@ -250,19 +269,30 @@ export function SettingsDrawer({
   return (
     <div
       onClick={onClose}
-      className="absolute inset-0 z-30 flex justify-end bg-black/50"
+      className="absolute inset-0 z-30 flex justify-end bg-black/45"
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        onTouchStart={(e) => {
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          const startX = touchStartXRef.current;
+          const endX = e.changedTouches[0]?.clientX ?? null;
+          touchStartXRef.current = null;
+          if (startX !== null && endX !== null && Math.abs(endX - startX) > 75) {
+            onClose();
+          }
+        }}
         data-testid="settings-drawer"
-        className={`flex h-full w-full max-w-md flex-col shadow-2xl ${
+        className={`alsultan-drawer-enter flex h-full w-[88vw] max-w-md flex-col shadow-2xl ${
           isLight
             ? 'border-r border-slate-300 bg-white text-slate-900'
-            : 'border-r border-white/15 bg-slate-900'
+            : 'border-r border-white/15 bg-slate-900 text-slate-100'
         }`}
       >
         <header
-          className={`flex items-center justify-between border-b px-4 py-3 ${
+          className={`flex items-center justify-between border-b px-4 py-3 shrink-0 ${
             isKhaleej
               ? 'border-[#1e293b] bg-[#2d3b4e] text-white'
               : isClassic
@@ -276,9 +306,10 @@ export function SettingsDrawer({
           </div>
           <button
             type="button"
+            aria-label="إغلاق الإعدادات"
             onClick={onClose}
             className={`rounded-lg p-1 ${
-              isClassic
+              isLight
                 ? 'bg-rose-600 text-white hover:bg-rose-500'
                 : 'text-slate-400 hover:bg-white/10 hover:text-white'
             }`}
@@ -287,11 +318,11 @@ export function SettingsDrawer({
           </button>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div className="flex-1 overflow-y-auto p-4 pb-24 lg:pb-6 space-y-4">
           {notice && (
             <div
               className={`rounded-xl border px-3 py-2 text-xs ${
-                isClassic
+                isLight
                   ? 'border-amber-300 bg-amber-50 text-amber-900 font-semibold'
                   : 'border-amber-500/40 bg-amber-950/60 text-amber-200'
               }`}
@@ -300,18 +331,18 @@ export function SettingsDrawer({
             </div>
           )}
 
-          {/* Chat Style Switcher */}
+          {/* Chat Style Switcher (Unified 7 Presets + Default) */}
           {onChangeStyleOverride && (
             <div
               className={`rounded-2xl border p-3 space-y-2 ${
-                isClassic
+                isLight
                   ? 'border-slate-200 bg-slate-50'
                   : 'border-white/10 bg-slate-950/60'
               }`}
             >
               <div className="flex items-center gap-1.5 text-xs font-extrabold">
-                <Palette className={`h-4 w-4 ${isClassic ? 'text-slate-900' : 'text-amber-400'}`} />
-                <span className={isClassic ? 'text-slate-900' : 'text-white'}>
+                <Palette className={`h-4 w-4 ${isLight ? 'text-slate-900' : 'text-amber-400'}`} />
+                <span className={isLight ? 'text-slate-900' : 'text-white'}>
                   ستايل الشات (المظهر)
                 </span>
               </div>
@@ -320,7 +351,11 @@ export function SettingsDrawer({
                   [
                     { id: 'khaleej-classic', label: 'خليج كلاسيك أنيق ✨' },
                     { id: 'classic-banoota', label: 'كلاسيك أبيض وأسود' },
-                    { id: 'royal-dark', label: 'الداكن الملكي' },
+                    { id: 'royal-dark', label: 'الداكن الملكي 🌙' },
+                    { id: 'royal-gold', label: 'ذهبي سلطاني 👑' },
+                    { id: 'rose-banoota', label: 'وردي بنوتة 🌸' },
+                    { id: 'tech-blue', label: 'الأزرق التقني 💎' },
+                    { id: 'emerald-night', label: 'الليل الزمردي 🌿' },
                     { id: 'auto', label: 'افتراضي الشات' },
                   ] as const
                 ).map((opt) => {
@@ -349,8 +384,8 @@ export function SettingsDrawer({
                 })}
               </div>
 
-              {/* UI Zoom + Tap-to-Reveal Media */}
-              {(onChangeUiZoom || onChangeTapToRevealMedia) && (
+              {/* UI Zoom + Tap-to-Reveal Media + Wake Lock + Sounds */}
+              {(onChangeUiZoom || onChangeTapToRevealMedia || onChangeKeepScreenAwake || onChangeSoundsMuted) && (
                 <div className="mt-2.5 space-y-2 border-t border-slate-300/25 pt-2.5">
                   {onChangeUiZoom && (
                     <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -393,7 +428,51 @@ export function SettingsDrawer({
                         data-testid="settings-tap-media-toggle"
                         checked={tapToRevealMedia}
                         onChange={(e) => onChangeTapToRevealMedia(e.target.checked)}
-                        className="h-4 w-4 accent-amber-500"
+                        className="alsultan-checkbox"
+                      />
+                    </label>
+                  )}
+
+                  {onChangeKeepScreenAwake && (
+                    <label
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-[11px] cursor-pointer ${
+                        isLight
+                          ? 'border-slate-200 bg-white text-slate-800'
+                          : 'border-white/10 bg-slate-900/70 text-slate-200'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Smartphone className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                        <span>إبقاء شاشة الهاتف نشطة أثناء المايكات والبث</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        data-testid="settings-wakelock-toggle"
+                        checked={keepScreenAwake}
+                        onChange={(e) => onChangeKeepScreenAwake(e.target.checked)}
+                        className="alsultan-checkbox"
+                      />
+                    </label>
+                  )}
+
+                  {onChangeSoundsMuted && (
+                    <label
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-[11px] cursor-pointer ${
+                        isLight
+                          ? 'border-slate-200 bg-white text-slate-800'
+                          : 'border-white/10 bg-slate-900/70 text-slate-200'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Volume2 className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                        <span>أصوات التنبيه الذكية (المنشن، الخاص، الهدايا)</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        data-testid="settings-sounds-toggle"
+                        checked={!soundsMuted}
+                        onChange={(e) => onChangeSoundsMuted(!e.target.checked)}
+                        className="alsultan-checkbox"
                       />
                     </label>
                   )}
@@ -407,15 +486,15 @@ export function SettingsDrawer({
             <div
               data-testid="settings-font-controls"
               className={`rounded-2xl border p-3 space-y-2.5 ${
-                isClassic
+                isLight
                   ? 'border-slate-200 bg-slate-50'
                   : 'border-white/10 bg-slate-950/60'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-extrabold">
-                  <Type className={`h-4 w-4 ${isClassic ? 'text-slate-900' : 'text-amber-400'}`} />
-                  <span className={isClassic ? 'text-slate-900' : 'text-white'}>
+                  <Type className={`h-4 w-4 ${isLight ? 'text-slate-900' : 'text-amber-400'}`} />
+                  <span className={isLight ? 'text-slate-900' : 'text-white'}>
                     نوع الخط وحجم الخط
                   </span>
                 </div>
@@ -436,10 +515,10 @@ export function SettingsDrawer({
                         style={{ fontFamily: opt.cssFamily }}
                         className={`rounded-xl border px-2.5 py-1.5 text-right text-xs font-bold transition ${
                           active
-                            ? isClassic
+                            ? isLight
                               ? 'border-slate-900 bg-[#111318] text-white shadow'
                               : 'border-amber-400 bg-amber-500/20 text-amber-200 shadow'
-                            : isClassic
+                            : isLight
                               ? 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
                               : 'border-white/10 bg-slate-900 text-slate-300 hover:bg-slate-800'
                         }`}
@@ -454,7 +533,7 @@ export function SettingsDrawer({
               {onChangeFontSize && (
                 <div className="space-y-1.5 pt-1">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className={isClassic ? 'text-slate-600' : 'text-slate-400'}>
+                    <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>
                       حجم الخط (كلما صغر زادت الرسائل الظاهرة)
                     </span>
                     <div className="flex items-center gap-1">
@@ -466,7 +545,7 @@ export function SettingsDrawer({
                           className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                             fontSize === sz
                               ? 'bg-amber-500 text-slate-950'
-                              : isClassic
+                              : isLight
                                 ? 'bg-slate-200 text-slate-700'
                                 : 'bg-slate-800 text-slate-300'
                           }`}
@@ -487,7 +566,7 @@ export function SettingsDrawer({
                   />
                   <p
                     className={`rounded-lg border px-2.5 py-1.5 text-center font-semibold ${
-                      isClassic
+                      isLight
                         ? 'border-slate-200 bg-white text-slate-800'
                         : 'border-white/10 bg-slate-900 text-slate-100'
                     }`}
@@ -506,7 +585,7 @@ export function SettingsDrawer({
           {/* Avatar Section */}
           <div
             className={`flex items-center justify-between rounded-2xl border p-3 ${
-              isClassic
+              isLight
                 ? 'border-slate-200 bg-slate-50'
                 : 'border-white/10 bg-slate-950/60'
             }`}
@@ -527,10 +606,10 @@ export function SettingsDrawer({
                 </div>
               )}
               <div>
-                <p className={`text-xs font-bold ${isClassic ? 'text-slate-900' : 'text-white'}`}>
+                <p className={`text-xs font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
                   {viewer.decoratedNick}
                 </p>
-                <p className={`text-[11px] ${isClassic ? 'text-slate-500' : 'text-slate-400'}`}>
+                <p className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
                   {viewer.rankNameAr}
                 </p>
               </div>
@@ -542,7 +621,7 @@ export function SettingsDrawer({
                 disabled={saving}
                 onClick={() => avatarInputRef.current?.click()}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
-                  isClassic
+                  isLight
                     ? 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
                     : 'border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800'
                 }`}
@@ -553,6 +632,7 @@ export function SettingsDrawer({
               {viewer.avatarMediaId && (
                 <button
                   type="button"
+                  aria-label="حذف الصورة الرمزية"
                   disabled={saving}
                   onClick={handleDeleteAvatar}
                   className="rounded-lg border border-rose-500/30 bg-rose-500/15 p-1.5 text-rose-500 hover:bg-rose-500/25"
@@ -575,7 +655,7 @@ export function SettingsDrawer({
             <div>
               <label
                 className={`mb-1 block text-xs font-semibold ${
-                  isClassic ? 'text-slate-700' : 'text-slate-300'
+                  isLight ? 'text-slate-700' : 'text-slate-300'
                 }`}
               >
                 الزخرفة / الاسم المعروض
@@ -586,7 +666,7 @@ export function SettingsDrawer({
                 value={decoratedNick}
                 onChange={(e) => setDecoratedNick(e.target.value)}
                 className={`w-full rounded-xl border px-3 py-2 text-xs ${
-                  isClassic
+                  isLight
                     ? 'border-slate-300 bg-white text-slate-900'
                     : 'border-white/10 bg-slate-950 text-white'
                 }`}
@@ -596,7 +676,7 @@ export function SettingsDrawer({
             <div>
               <label
                 className={`mb-1 block text-xs font-semibold ${
-                  isClassic ? 'text-slate-700' : 'text-slate-300'
+                  isLight ? 'text-slate-700' : 'text-slate-300'
                 }`}
               >
                 الحالة الشخصية
@@ -608,7 +688,7 @@ export function SettingsDrawer({
                 onChange={(e) => setStatusBio(e.target.value)}
                 placeholder="اكتب حالتك..."
                 className={`w-full rounded-xl border px-3 py-2 text-xs ${
-                  isClassic
+                  isLight
                     ? 'border-slate-300 bg-white text-slate-900'
                     : 'border-white/10 bg-slate-950 text-white'
                 }`}
@@ -781,29 +861,29 @@ export function SettingsDrawer({
                 data-testid="settings-away-toggle"
                 checked={isAway}
                 onChange={(e) => setIsAway(e.target.checked)}
-                className="h-4 w-4 accent-amber-500"
+                className="alsultan-checkbox"
               />
             </label>
 
             <label
               className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs cursor-pointer ${
-                isClassic
+                isLight
                   ? 'border-slate-200 bg-slate-50 text-slate-800'
                   : 'border-white/10 bg-slate-950/60 text-slate-200'
               }`}
             >
-              <span>تعطيل الرسائل الخاصة (nopm)</span>
+              <span>تعطيل الرسائل الخاصة</span>
               <input
                 type="checkbox"
                 checked={pmDisabled}
                 onChange={(e) => setPmDisabled(e.target.checked)}
-                className="h-4 w-4 accent-amber-500"
+                className="alsultan-checkbox"
               />
             </label>
 
             <label
               className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs cursor-pointer ${
-                isClassic
+                isLight
                   ? 'border-slate-200 bg-slate-50 text-slate-800'
                   : 'border-white/10 bg-slate-950/60 text-slate-200'
               }`}
@@ -813,15 +893,16 @@ export function SettingsDrawer({
                 type="checkbox"
                 checked={alertsDisabled}
                 onChange={(e) => setAlertsDisabled(e.target.checked)}
-                className="h-4 w-4 accent-amber-500"
+                className="alsultan-checkbox"
               />
             </label>
 
             <button
               type="submit"
               disabled={saving}
-              className="w-full rounded-xl py-2.5 text-xs font-bold text-white"
-              style={{ backgroundColor: isClassic ? '#111318' : primaryColor }}
+              data-testid="settings-save-btn"
+              className="w-full rounded-xl py-2.5 text-xs font-bold text-white shadow"
+              style={{ backgroundColor: isKhaleej ? '#2d3b4e' : isClassic ? '#111318' : primaryColor }}
             >
               {saving ? 'جاري الحفظ...' : 'حفظ التغييرات'}
             </button>
@@ -833,14 +914,14 @@ export function SettingsDrawer({
               onSubmit={handlePublishQuickAnnouncement}
               data-testid="settings-quick-announce-form"
               className={`rounded-2xl border p-3 space-y-2.5 ${
-                isClassic
+                isLight
                   ? 'border-sky-300 bg-sky-50'
                   : 'border-sky-500/35 bg-sky-950/30'
               }`}
             >
               <div className="flex items-center gap-1.5 text-xs font-extrabold">
                 <Megaphone className="h-4 w-4 text-sky-500" />
-                <span className={isClassic ? 'text-slate-900' : 'text-sky-200'}>
+                <span className={isLight ? 'text-slate-900' : 'text-sky-200'}>
                   نشر إعلان مباشر في الشات
                 </span>
               </div>
@@ -852,7 +933,7 @@ export function SettingsDrawer({
                   onChange={(e) => setAnnTitle(e.target.value)}
                   placeholder="عنوان الإعلان (مثل: إعلان)"
                   className={`rounded-xl border px-2.5 py-1.5 text-xs ${
-                    isClassic
+                    isLight
                       ? 'border-slate-300 bg-white text-slate-900'
                       : 'border-white/10 bg-slate-950 text-white'
                   }`}
@@ -861,7 +942,7 @@ export function SettingsDrawer({
                   value={annScope}
                   onChange={(e) => setAnnScope(e.target.value as 'current' | 'all')}
                   className={`rounded-xl border px-2 py-1.5 text-xs ${
-                    isClassic
+                    isLight
                       ? 'border-slate-300 bg-white text-slate-900'
                       : 'border-white/10 bg-slate-950 text-white'
                   }`}
@@ -878,7 +959,7 @@ export function SettingsDrawer({
                 onChange={(e) => setAnnContent(e.target.value)}
                 placeholder="اكتب نص الإعلان هنا..."
                 className={`w-full rounded-xl border px-2.5 py-1.5 text-xs ${
-                  isClassic
+                  isLight
                     ? 'border-slate-300 bg-white text-slate-900'
                     : 'border-white/10 bg-slate-950 text-white'
                 }`}
@@ -929,14 +1010,14 @@ export function SettingsDrawer({
               disabled={saving}
               onClick={handleToggleStealth}
               className={`w-full flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-bold ${
-                isClassic
+                isLight
                   ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                   : 'border-amber-500/30 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
               }`}
             >
               {viewer.isStealth ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
               <span>
-                {viewer.isStealth ? 'الخروج من الوضع المخفي' : 'تفعيل الوضع المخفي (#stealth)'}
+                {viewer.isStealth ? 'الخروج من الوضع المخفي' : 'تفعيل الوضع المخفي'}
               </span>
             </button>
           )}
@@ -947,7 +1028,7 @@ export function SettingsDrawer({
               target="_blank"
               rel="noopener noreferrer"
               className={`w-full flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-bold ${
-                isClassic
+                isLight
                   ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
                   : 'border-indigo-500/30 bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25'
               }`}
@@ -959,9 +1040,10 @@ export function SettingsDrawer({
 
           <button
             type="button"
+            data-testid="settings-logout-btn"
             onClick={onLogout}
             className={`w-full flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-bold ${
-              isClassic
+              isLight
                 ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100'
                 : 'border-rose-500/30 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
             }`}

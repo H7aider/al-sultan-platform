@@ -118,6 +118,8 @@ export function PrivateMessagesDrawer({
     );
   }, [hiddenSet, memberMap, privateMessages, viewer.memberId]);
 
+  const touchStartXRef = useRef<number | null>(null);
+
   return (
     <div
       onClick={onClose}
@@ -125,8 +127,19 @@ export function PrivateMessagesDrawer({
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        onTouchStart={(e) => {
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          const sx = touchStartXRef.current;
+          const ex = e.changedTouches[0]?.clientX ?? null;
+          touchStartXRef.current = null;
+          if (sx !== null && ex !== null && Math.abs(ex - sx) > 75) {
+            onClose();
+          }
+        }}
         data-testid="pm-inbox-drawer"
-        className={`flex h-full w-[88%] max-w-md flex-col shadow-2xl border-r ${
+        className={`alsultan-drawer-enter flex h-full w-[86vw] max-w-md flex-col shadow-2xl border-r ${
           isClassic
             ? 'border-slate-300 bg-white text-slate-900'
             : 'border-white/15 bg-slate-900 text-white'
@@ -147,6 +160,7 @@ export function PrivateMessagesDrawer({
           </div>
           <button
             type="button"
+            aria-label="إغلاق المحادثات الخاصة"
             onClick={onClose}
             className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-600 text-white hover:bg-rose-500"
             title="إغلاق"

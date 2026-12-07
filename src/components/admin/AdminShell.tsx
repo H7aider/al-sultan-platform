@@ -17,6 +17,7 @@ import {
   Menu,
   MessageSquare,
   Palette,
+  Search,
   ShieldAlert,
   ShieldBan,
   ShieldCheck,
@@ -88,8 +89,22 @@ export function AdminShell({
   actor: AdminActorSummary;
 }) {
   const [activeTab, setActiveTab] = useState<AdminTabKey>('analytics');
+  const [sidebarQuery, setSidebarQuery] = useState('');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
+
+  const actorRoleLabelAr = (roleKey: string): string => {
+    const map: Record<string, string> = {
+      super_admin: 'إدارة المنصة',
+      support: 'الدعم الفني',
+      owner: 'مالك الشات',
+      super: 'سوبر مراقب',
+      moderator: 'مراقب',
+      vip: 'عضو مميز',
+      member: 'عضو مسجّل',
+    };
+    return map[roleKey] ?? roleKey;
+  };
 
   const onNotify = useCallback((msg: string, type: 'success' | 'error' = 'success') => {
     setToast({ msg, type });
@@ -98,8 +113,13 @@ export function AdminShell({
     }, 4000);
   }, []);
 
-  const r4Items = NAV_ITEMS.filter((i) => i.group === 'r4');
-  const tenXItems = NAV_ITEMS.filter((i) => i.group === '10x');
+  const normQuery = sidebarQuery.trim().toLowerCase();
+  const r4Items = NAV_ITEMS.filter(
+    (i) => i.group === 'r4' && (!normQuery || i.label.toLowerCase().includes(normQuery))
+  );
+  const tenXItems = NAV_ITEMS.filter(
+    (i) => i.group === '10x' && (!normQuery || i.label.toLowerCase().includes(normQuery))
+  );
 
   const selectTab = (key: AdminTabKey) => {
     setActiveTab(key);
@@ -107,7 +127,26 @@ export function AdminShell({
   };
 
   const renderSidebarLinks = () => (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <div className="relative">
+        <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+        <input
+          type="text"
+          data-testid="admin-sidebar-search"
+          value={sidebarQuery}
+          onChange={(e) => setSidebarQuery(e.target.value)}
+          placeholder="ابحث عن أداة..."
+          className="w-full rounded-xl border border-slate-700/80 bg-slate-950/90 py-2 ps-9 pe-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+        />
+      </div>
+
+      {r4Items.length === 0 && tenXItems.length === 0 ? (
+        <p className="py-4 text-center text-xs text-slate-400">
+          لا توجد أداة مطابقة للبحث
+        </p>
+      ) : (
+      <div className="space-y-5">
+      {r4Items.length > 0 && (
       <div>
         <div className="mb-2 px-3 text-[11px] font-bold tracking-wider text-amber-400">
           وحدات الإدارة الأساسية
@@ -121,7 +160,7 @@ export function AdminShell({
                 key={item.key}
                 type="button"
                 onClick={() => selectTab(item.key)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${
                   active
                     ? 'bg-amber-500 text-slate-950 font-bold shadow-sm'
                     : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
@@ -134,7 +173,9 @@ export function AdminShell({
           })}
         </div>
       </div>
+      )}
 
+      {tenXItems.length > 0 && (
       <div>
         <div className="mb-2 px-3 text-[11px] font-bold tracking-wider text-indigo-400">
           أدوات التحكم المتقدمة
@@ -148,7 +189,7 @@ export function AdminShell({
                 key={item.key}
                 type="button"
                 onClick={() => selectTab(item.key)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${
                   active
                     ? 'bg-indigo-500 text-white font-bold shadow-sm'
                     : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
@@ -161,6 +202,9 @@ export function AdminShell({
           })}
         </div>
       </div>
+      )}
+      </div>
+      )}
     </div>
   );
 
@@ -187,7 +231,7 @@ export function AdminShell({
               </h1>
               <p className="text-xs text-slate-400">
                 المشرف: <span className="text-amber-300 font-semibold">{actor.label}</span> •{' '}
-                <span>{actor.roleKey}</span>
+                <span>{actorRoleLabelAr(actor.roleKey)}</span>
               </p>
             </div>
           </div>
@@ -244,7 +288,7 @@ export function AdminShell({
       {/* Main Content Layout */}
       <div className="mx-auto flex max-w-7xl gap-6 px-4 py-6">
         <aside className="hidden w-68 shrink-0 lg:block">
-          <div className="sticky top-20 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+          <div className="sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
             {renderSidebarLinks()}
           </div>
         </aside>

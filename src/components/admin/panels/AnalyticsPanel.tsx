@@ -190,14 +190,29 @@ export function AnalyticsPanel({
         </div>
         {data.storageByKind.length > 0 && (
           <div className="mt-4 flex flex-wrap gap-2">
-            {data.storageByKind.map((item) => (
-              <span
-                key={item.kind}
-                className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1 text-xs text-slate-300"
-              >
-                {item.kind}: {item.count} ملف ({formatBytesAr(item.bytes)})
-              </span>
-            ))}
+            {data.storageByKind.map((item) => {
+              const kindLabelsAr: Record<string, string> = {
+                avatar: 'صور شخصية',
+                cover: 'أغلفة',
+                banner: 'بنرات',
+                chat: 'صور الدردشة',
+                wall: 'صور الحائط',
+                room: 'أيقونات الغرف',
+                logo: 'شعار الشات',
+                gift: 'الهدايا',
+                smiley: 'السمايلات',
+                announcement: 'الإعلانات',
+                moment: 'اللحظات والمعرض',
+              };
+              return (
+                <span
+                  key={item.kind}
+                  className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1 text-xs text-slate-300"
+                >
+                  {kindLabelsAr[item.kind] ?? item.kind}: {item.count} ملف ({formatBytesAr(item.bytes)})
+                </span>
+              );
+            })}
           </div>
         )}
       </div>
@@ -272,15 +287,38 @@ export function AnalyticsPanel({
           <p className="text-sm text-slate-400">لا توجد عمليات مسجلة حتى الآن.</p>
         ) : (
           <div className="space-y-2">
-            {data.recentAuditLogs.map((log) => (
+            {data.recentAuditLogs.map((log) => {
+              const actionLabelsAr: Record<string, string> = {
+                'admin.member.update': 'تحديث بيانات عضو',
+                'admin.member.delete': 'حذف عضو',
+                'admin.rank.create': 'إنشاء رتبة',
+                'admin.rank.update': 'تعديل رتبة',
+                'admin.room.create': 'إنشاء غرفة',
+                'admin.room.update': 'تعديل غرفة',
+                'admin.theme.update': 'تحديث المظهر والهوية',
+                create_name_gift: 'إضافة هدية اسم',
+                delete_name_gift: 'حذف هدية اسم',
+                award_name_gift: 'منح هدية اسم',
+                freeze_room: 'تجميد/فك تجميد غرفة',
+                clear_room_messages: 'مسح رسائل غرفة',
+                chat_update_room: 'تعديل إعدادات غرفة',
+                chat_delete_room: 'حذف غرفة',
+                bulk_mute: 'كتم جماعي',
+                bulk_unmute: 'فك كتم جماعي',
+                bulk_ban: 'حظر جماعي',
+                bulk_kick_guests: 'طرد الزوار',
+                bulk_grant_points: 'منح نقاط جماعي',
+                bulk_assign_rank: 'تعيين رتبة جماعي',
+              };
+              return (
               <div
                 key={log.id}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2 text-xs"
               >
                 <div className="flex items-center gap-2">
                   <span className="font-semibold text-amber-300">{log.actorLabel}</span>
-                  <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-slate-300">
-                    {log.action}
+                  <span className="rounded bg-slate-800 px-2 py-0.5 font-bold text-slate-200">
+                    {actionLabelsAr[log.action] ?? log.action}
                   </span>
                   {log.targetLabel && (
                     <span className="text-slate-300">← {log.targetLabel}</span>
@@ -288,7 +326,8 @@ export function AnalyticsPanel({
                 </div>
                 <span className="text-slate-500">{formatDateAr(log.createdAt)}</span>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

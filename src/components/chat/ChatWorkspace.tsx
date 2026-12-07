@@ -18,6 +18,7 @@ import {
   ChevronUp,
   Crown,
   DoorOpen,
+  Eraser,
   Headphones,
   Heart,
   LogOut,
@@ -30,12 +31,24 @@ import {
   Shield,
   Snowflake,
   Sparkles,
+  Timer,
   Trophy,
   Tv,
   Users,
+  Volume2,
+  VolumeX,
   Wand2,
+  WifiOff,
   X,
 } from 'lucide-react';
+import {
+  activateBackgroundAudioSession,
+  deactivateBackgroundAudioSession,
+  releaseScreenWakeLock,
+  requestScreenWakeLock,
+} from '@/lib/background-audio';
+import { playChatNotificationSound } from '@/lib/chat-sounds';
+import { startResilientTicker } from '@/lib/heartbeat-worker';
 import {
   normalizeChatFontId,
   normalizeChatFontSize,
@@ -183,7 +196,13 @@ export function ChatWorkspace({
   const isIntentionalUpdateReloadRef = useRef(false);
   const [giftModalTarget, setGiftModalTarget] = useState<ChatMemberDTO | null>(null);
   const [giftToast, setGiftToast] = useState<ChatMessageDTO | null>(null);
-  const [disconnectedState, setDisconnectedState] = useState<'none' | 'offline' | 'reloading'>('none');
+  const [reconnectState, setReconnectState] = useState<'connected' | 'reconnecting' | 'expired'>('connected');
+  const [reconnectSecondsLeft, setReconnectSecondsLeft] = useState<number>(300);
+  const [reconnectAttempt, setReconnectAttempt] = useState<number>(0);
+  const [keepScreenAwake, setKeepScreenAwake] = useState<boolean>(false);
+  const [soundsMuted, setSoundsMuted] = useState<boolean>(false);
+  const [quickModBusy, setQuickModBusy] = useState<boolean>(false);
+  const [clearConfirmPending, setClearConfirmPending] = useState<boolean>(false);
   const [effectsMenuOpen, setEffectsMenuOpen] = useState(false);
   const [effectsBusy, setEffectsBusy] = useState(false);
   const [effectsError, setEffectsError] = useState<string | null>(null);
@@ -208,7 +227,11 @@ export function ChatWorkspace({
           saved === 'auto' ||
           saved === 'classic-banoota' ||
           saved === 'khaleej-classic' ||
-          saved === 'royal-dark'
+          saved === 'royal-dark' ||
+          saved === 'royal-gold' ||
+          saved === 'rose-banoota' ||
+          saved === 'tech-blue' ||
+          saved === 'emerald-night'
         ) {
           return saved;
         }
@@ -232,17 +255,42 @@ export function ChatWorkspace({
     [styleStorageKey]
   );
 
-  const isKhaleej =
-    styleOverride === 'khaleej-classic' ||
-    (styleOverride === 'auto' && tenant.settings.themePreset === 'khaleej-classic');
+  const effectiveThemePreset =
+    styleOverride === 'auto' ? tenant.settings.themePreset : styleOverride;
+
+  const isKhaleej = effectiveThemePreset === 'khaleej-classic';
 
   const isClassic =
-    styleOverride === 'classic-banoota' ||
-    (styleOverride === 'auto' &&
-      (tenant.settings.themePreset === 'classic-banoota' ||
-        tenant.settings.themePreset === 'light-classic'));
+    effectiveThemePreset === 'classic-banoota' ||
+    effectiveThemePreset === 'light-classic';
 
   const isLightTheme = isClassic || isKhaleej;
+
+  const darkThemeShellClass =
+    effectiveThemePreset === 'royal-gold'
+      ? 'bg-[#120e06] text-amber-50'
+      : effectiveThemePreset === 'rose-banoota'
+        ? 'bg-[#160814] text-pink-50'
+        : effectiveThemePreset === 'tech-blue'
+          ? 'bg-[#06111f] text-sky-50'
+          : effectiveThemePreset === 'emerald-night'
+            ? 'bg-[#051410] text-emerald-50'
+            : effectiveThemePreset === 'royal-dark'
+              ? 'bg-[#090812] text-slate-100'
+              : 'bg-slate-950 text-slate-100';
+
+  const darkThemeHeaderClass =
+    effectiveThemePreset === 'royal-gold'
+      ? 'border-amber-500/25 bg-[#1b1408] text-amber-50'
+      : effectiveThemePreset === 'rose-banoota'
+        ? 'border-pink-500/25 bg-[#230c1f] text-pink-50'
+        : effectiveThemePreset === 'tech-blue'
+          ? 'border-sky-500/25 bg-[#0a1b30] text-sky-50'
+          : effectiveThemePreset === 'emerald-night'
+            ? 'border-emerald-500/25 bg-[#09211a] text-emerald-50'
+            : effectiveThemePreset === 'royal-dark'
+              ? 'border-purple-500/25 bg-[#120f24] text-white'
+              : 'border-white/10 bg-slate-900 text-white';
 
   // Incremental cursors (start strictly from session join / latest room cursor)
   const afterMessageIdRef = useRef<number>(
@@ -271,11 +319,17 @@ export function ChatWorkspace({
   const syncInFlightRef = useRef<boolean>(false);
   const ejectedRef = useRef<boolean>(false);
   const networkFailCountRef = useRef<number>(0);
+  const disconnectedSinceRef = useRef<number | null>(null);
+  const hiddenSinceRef = useRef<number | null>(null);
+  const autoAwaySentRef = useRef<boolean>(false);
+  const soundsMutedRef = useRef<boolean>(false);
+  const drawerTouchStartXRef = useRef<number | null>(null);
   const syncEpochRef = useRef<number>(0);
   const workspaceRootRef = useRef<HTMLDivElement | null>(null);
   const pendingSyncOptsRef = useRef<{
     forceRoomId?: number | null;
     resetMessages?: boolean;
+    autoAway?: '1' | '0';
   } | null>(null);
 
   useEffect(() => {
@@ -321,11 +375,50 @@ export function ChatWorkspace({
       if (savedTapMedia === '1') {
         window.setTimeout(() => setTapToRevealMedia(true), 0);
       }
+      const savedWakeLock = window.localStorage.getItem(`alsultan_wakelock_${tenant.slug}`);
+      if (savedWakeLock === '1') {
+        window.setTimeout(() => setKeepScreenAwake(true), 0);
+      }
+      const savedSoundsMuted = window.localStorage.getItem(`alsultan_sounds_muted_${tenant.slug}`);
+      if (savedSoundsMuted === '1') {
+        soundsMutedRef.current = true;
+        window.setTimeout(() => setSoundsMuted(true), 0);
+      }
     } catch {
       // ignore storage errors
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenant.slug]);
+
+  const handleChangeKeepScreenAwake = useCallback(
+    (enabled: boolean) => {
+      setKeepScreenAwake(enabled);
+      try {
+        window.localStorage.setItem(`alsultan_wakelock_${tenant.slug}`, enabled ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      if (enabled) {
+        void requestScreenWakeLock();
+      } else {
+        void releaseScreenWakeLock();
+      }
+    },
+    [tenant.slug]
+  );
+
+  const handleChangeSoundsMuted = useCallback(
+    (muted: boolean) => {
+      soundsMutedRef.current = muted;
+      setSoundsMuted(muted);
+      try {
+        window.localStorage.setItem(`alsultan_sounds_muted_${tenant.slug}`, muted ? '1' : '0');
+      } catch {
+        // ignore
+      }
+    },
+    [tenant.slug]
+  );
 
   const handleChangeUiZoom = useCallback(
     (zoomPct: number) => {
@@ -535,6 +628,15 @@ export function ChatWorkspace({
   const canAdminPanel = hasPermission(viewerActor, 'ADMIN_PANEL');
   const canAmbiance = hasPermission(viewerActor, 'ROOM_AMBIANCE');
   const canSpotlight = hasPermission(viewerActor, 'PIN_ROOM_SPOTLIGHT');
+  const canFreezeRoom =
+    viewer.platformRole === 'super_admin' ||
+    hasPermission(viewerActor, 'FREEZE_ROOM') ||
+    hasPermission(viewerActor, 'MANAGE_ROOMS');
+  const canClearRoom =
+    viewer.platformRole === 'super_admin' ||
+    hasPermission(viewerActor, 'DELETE_MESSAGES') ||
+    hasPermission(viewerActor, 'MANAGE_ROOMS') ||
+    hasPermission(viewerActor, 'FREEZE_ROOM');
 
   const triggerRoomEffect = useCallback(
     async (payload: {
@@ -642,12 +744,12 @@ export function ChatWorkspace({
   }, [onlineMembers, selectedMember]);
 
   const runSync = useCallback(
-    async (opts?: { forceRoomId?: number | null; resetMessages?: boolean }) => {
+    async (opts?: { forceRoomId?: number | null; resetMessages?: boolean; autoAway?: '1' | '0' }) => {
       if (ejectedRef.current) {
         return;
       }
       if (syncInFlightRef.current) {
-        if (opts?.forceRoomId !== undefined || opts?.resetMessages) {
+        if (opts?.forceRoomId !== undefined || opts?.resetMessages || opts?.autoAway !== undefined) {
           pendingSyncOptsRef.current = opts;
         }
         return;
@@ -668,6 +770,9 @@ export function ChatWorkspace({
           afterAlertId: String(afterAlertIdRef.current),
           afterWallPostId: String(lastSeenWallPostIdRef.current),
         });
+        if (opts?.autoAway === '1' || opts?.autoAway === '0') {
+          qs.set('autoAway', opts.autoAway);
+        }
 
         const res = await fetch(
           `/api/t/${encodeURIComponent(tenant.slug)}/sync?${qs.toString()}`,
@@ -706,7 +811,15 @@ export function ChatWorkspace({
         }
 
         if (!res.ok) return;
+        const wasReconnecting = disconnectedSinceRef.current !== null;
         networkFailCountRef.current = 0;
+        if (wasReconnecting) {
+          disconnectedSinceRef.current = null;
+          setReconnectState('connected');
+          setReconnectSecondsLeft(300);
+          setReconnectAttempt(0);
+          setSystemToast('✅ تمت استعادة الاتصال تلقائياً بنجاح!');
+        }
 
         const data = (await res.json()) as {
           appVersion?: string;
@@ -845,6 +958,26 @@ export function ChatWorkspace({
               const latestGift = newGifts[newGifts.length - 1];
               lastCelebratedGiftIdRef.current = latestGift.id;
               setGiftToast(latestGift);
+              if (!soundsMutedRef.current) {
+                playChatNotificationSound('gift');
+              }
+            } else if (!soundsMutedRef.current) {
+              // Play soft chime if any incoming message mentions the viewer by nick or #memberNumber
+              const myNick = data.self.nickname.trim().toLowerCase();
+              const myDec = data.self.decoratedNick.trim().toLowerCase();
+              const myNumToken = data.self.memberNumber ? `#${data.self.memberNumber}` : '';
+              const gotMention = data.messages.some((m) => {
+                if (m.senderMemberId === data.self.memberId || m.kind === 'system') return false;
+                const txt = (m.content || '').toLowerCase();
+                return (
+                  (myNumToken && txt.includes(myNumToken)) ||
+                  (myNick.length >= 2 && txt.includes(myNick)) ||
+                  (myDec.length >= 2 && txt.includes(myDec))
+                );
+              });
+              if (gotMention) {
+                playChatNotificationSound('mention');
+              }
             }
           }
         }
@@ -853,6 +986,14 @@ export function ChatWorkspace({
           const openPeer = dockedPmPeerIdRef.current;
           const activePeers = new Set<number>();
           let needsMarkOpenPeer = false;
+          const hasNewIncomingPm =
+            afterPmIdRef.current > 0 &&
+            data.privateMessages.some(
+              (pm) => pm.toMemberId === data.self.memberId && pm.id > afterPmIdRef.current
+            );
+          if (hasNewIncomingPm && !soundsMutedRef.current) {
+            playChatNotificationSound('pm');
+          }
 
           setPrivateMessages((prev) => {
             const seen = new Set(prev.map((p) => p.id));
@@ -913,23 +1054,25 @@ export function ChatWorkspace({
           afterAlertIdRef.current = data.alerts[data.alerts.length - 1].id;
         }
       } catch {
-        // Network error / internet drop
+        // Resilient auto-reconnect (NEVER force-logout on Wi-Fi switch or brief blip!)
         networkFailCountRef.current += 1;
-        if (
-          !ejectedRef.current &&
-          (networkFailCountRef.current >= 5 ||
-            (typeof navigator !== 'undefined' && navigator.onLine === false))
-        ) {
-          ejectedRef.current = true;
-          try {
-            window.sessionStorage.setItem(
-              `alsultan_exited_sid_${tenant.slug}`,
-              initialData.sessionId
-            );
-          } catch {
-            // ignore storage errors
+        if (!ejectedRef.current) {
+          const nowMs = Date.now();
+          if (disconnectedSinceRef.current === null) {
+            disconnectedSinceRef.current = nowMs;
           }
-          setDisconnectedState('offline');
+          const elapsedMs = nowMs - disconnectedSinceRef.current;
+          const remainingSec = Math.max(0, Math.ceil((300_000 - elapsedMs) / 1000));
+          setReconnectSecondsLeft(remainingSec);
+          setReconnectAttempt((a) => a + 1);
+          if (elapsedMs >= 300_000) {
+            setReconnectState('expired');
+          } else if (
+            networkFailCountRef.current >= 2 ||
+            (typeof navigator !== 'undefined' && navigator.onLine === false)
+          ) {
+            setReconnectState('reconnecting');
+          }
         }
       } finally {
         syncInFlightRef.current = false;
@@ -943,16 +1086,21 @@ export function ChatWorkspace({
     [initialData.appVersion, initialData.sessionId, router, tenant.slug]
   );
 
-  // Auto-logout on tab close, reload, or internet disconnect (and force login screen on return)
+  // Resilient lifecycle:
+  // - Registered Members & Staff STAY logged in on F5 / pull-to-refresh; Guests keep intentional F5 logout
+  // - NEVER logout on Wi-Fi switch (`offline`/`online`) or mobile bfcache (`pagehide` with `e.persisted`)
+  // - On real non-persisted tab close, notify `/auth/closing` (10-min server grace window)
   useEffect(() => {
     const sid = initialData.sessionId;
+    const isGuestSession = initialData.viewer.isGuest;
     const activeSidKey = `alsultan_active_sid_${tenant.slug}`;
     const exitedSidKey = `alsultan_exited_sid_${tenant.slug}`;
     const updateReloadKey = `alsultan_app_update_reload_${tenant.slug}`;
+    const closingUrl = `/api/t/${encodeURIComponent(tenant.slug)}/auth/closing`;
     const logoutUrl = `/api/t/${encodeURIComponent(tenant.slug)}/auth/logout`;
     const loginPageUrl = `/c/${encodeURIComponent(tenant.slug)}`;
 
-    const forceLogoutToLoginPage = () => {
+    const forceGuestReloadLogout = () => {
       ejectedRef.current = true;
       try {
         window.sessionStorage.removeItem(activeSidKey);
@@ -971,48 +1119,53 @@ export function ChatWorkspace({
         });
     };
 
-    // If this exact sessionId already existed before a full page reload (sendBeacon race),
-    // immediately log out and redirect to the login page — UNLESS triggered by the in-chat Auto-Update Banner!
     if (!mountedSessionsInRuntime.has(sid)) {
-      let wasReloadedSameSession = false;
+      let wasGuestReloaded = false;
       try {
         const intentionalReloadSid = window.sessionStorage.getItem(updateReloadKey);
         if (intentionalReloadSid === sid) {
           window.sessionStorage.removeItem(updateReloadKey);
           window.sessionStorage.removeItem(exitedSidKey);
           window.sessionStorage.setItem(activeSidKey, sid);
-        } else {
+        } else if (isGuestSession) {
           const prevActive = window.sessionStorage.getItem(activeSidKey);
           const prevExited = window.sessionStorage.getItem(exitedSidKey);
           if (prevExited === sid || prevActive === sid) {
-            wasReloadedSameSession = true;
+            wasGuestReloaded = true;
           } else {
             window.sessionStorage.setItem(activeSidKey, sid);
           }
+        } else {
+          window.sessionStorage.removeItem(exitedSidKey);
+          window.sessionStorage.setItem(activeSidKey, sid);
         }
       } catch {
         // ignore
       }
-      if (wasReloadedSameSession) {
-        forceLogoutToLoginPage();
+      if (wasGuestReloaded) {
+        forceGuestReloadLogout();
         return;
       }
       mountedSessionsInRuntime.add(sid);
     }
 
-    const handlePageExit = () => {
-      if (ejectedRef.current || isIntentionalUpdateReloadRef.current) return;
-      ejectedRef.current = true;
+    const handlePageHide = (e: PageTransitionEvent) => {
+      // Ignore mobile bfcache / background freeze transitions!
+      if (e.persisted || ejectedRef.current || isIntentionalUpdateReloadRef.current) {
+        return;
+      }
       try {
-        window.sessionStorage.setItem(exitedSidKey, sid);
+        if (isGuestSession) {
+          window.sessionStorage.setItem(exitedSidKey, sid);
+        }
       } catch {
         // ignore
       }
       try {
         if (typeof navigator.sendBeacon === 'function') {
-          navigator.sendBeacon(logoutUrl);
+          navigator.sendBeacon(closingUrl);
         } else {
-          void fetch(logoutUrl, {
+          void fetch(closingUrl, {
             method: 'POST',
             keepalive: true,
             headers: buildTenantFetchHeaders(),
@@ -1025,61 +1178,243 @@ export function ChatWorkspace({
 
     const handleOffline = () => {
       if (ejectedRef.current) return;
-      ejectedRef.current = true;
-      try {
-        window.sessionStorage.setItem(exitedSidKey, sid);
-      } catch {
-        // ignore
+      if (disconnectedSinceRef.current === null) {
+        disconnectedSinceRef.current = Date.now();
       }
-      setDisconnectedState('offline');
+      setReconnectState('reconnecting');
     };
 
     const handleOnline = () => {
-      if (!ejectedRef.current) return;
-      setDisconnectedState('reloading');
-      forceLogoutToLoginPage();
+      if (ejectedRef.current) return;
+      // Network is back (e.g., Wi-Fi switched or 4G restored) — immediately reconnect seamlessly!
+      void runSync();
     };
 
-    window.addEventListener('pagehide', handlePageExit);
-    window.addEventListener('beforeunload', handlePageExit);
+    window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('online', handleOnline);
 
     return () => {
-      window.removeEventListener('pagehide', handlePageExit);
-      window.removeEventListener('beforeunload', handlePageExit);
+      window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
     };
-  }, [initialData.sessionId, tenant.slug]);
+  }, [initialData.sessionId, initialData.viewer.isGuest, runSync, tenant.slug]);
 
-  // 1s active sync loop + 5s background-tab heartbeat + visibilitychange catch-up
+  // Resilient Web Worker ticker (active 1s / background 4s / reconnect retry 2.5s) + Smart Auto-Away (60s hidden -> away, instant online on return!)
   useEffect(() => {
-    let hiddenTick = 0;
-    const timer = window.setInterval(() => {
+    let tickCount = 0;
+    const stopTicker = startResilientTicker(() => {
       if (ejectedRef.current) return;
+      tickCount += 1;
+
+      if (disconnectedSinceRef.current !== null) {
+        const elapsedMs = Date.now() - disconnectedSinceRef.current;
+        const rem = Math.max(0, Math.ceil((300_000 - elapsedMs) / 1000));
+        setReconnectSecondsLeft(rem);
+        if (elapsedMs >= 300_000) {
+          setReconnectState('expired');
+          return;
+        }
+        // Retry every 2s while offline/reconnecting
+        if (tickCount % 2 === 0) {
+          void runSync();
+        }
+        return;
+      }
+
       if (!document.hidden) {
-        hiddenTick = 0;
+        hiddenSinceRef.current = null;
         void runSync();
       } else {
-        hiddenTick += 1;
-        if (hiddenTick % 5 === 0) {
-          void runSync();
+        if (hiddenSinceRef.current === null) {
+          hiddenSinceRef.current = Date.now();
+        }
+        const hiddenMs = Date.now() - hiddenSinceRef.current;
+        // Background heartbeat every 4s (keeps audio & connection alive on lock screen)
+        if (tickCount % 4 === 0) {
+          if (hiddenMs >= 60_000 && !autoAwaySentRef.current) {
+            autoAwaySentRef.current = true;
+            void runSync({ autoAway: '1' });
+          } else {
+            void runSync();
+          }
         }
       }
     }, 1000);
 
     const onVisibility = () => {
-      if (!document.hidden && !ejectedRef.current) {
-        void runSync();
+      if (ejectedRef.current) return;
+      if (document.hidden) {
+        hiddenSinceRef.current = Date.now();
+      } else {
+        hiddenSinceRef.current = null;
+        if (keepScreenAwake) {
+          void requestScreenWakeLock();
+        }
+        if (autoAwaySentRef.current) {
+          autoAwaySentRef.current = false;
+          void runSync({ autoAway: '0' });
+        } else {
+          void runSync();
+        }
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.clearInterval(timer);
+      stopTicker();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [runSync]);
+  }, [keepScreenAwake, runSync]);
+
+  // Background Audio Session (Media Session API) when listening to active mics or Watch Party
+  const hasActiveRoomAudio = useMemo(
+    () =>
+      Boolean(
+        activeRoomWatchSession ||
+          mics.some((m) => m.holderMemberId !== null)
+      ),
+    [activeRoomWatchSession, mics]
+  );
+
+  useEffect(() => {
+    if (hasActiveRoomAudio) {
+      activateBackgroundAudioSession({
+        title: tenant.settings.chatTitle,
+        roomName: activeRoom?.name || 'الغرفة العامة',
+        artworkUrl: tenant.logoMediaId
+          ? `/api/t/${encodeURIComponent(tenant.slug)}/media/${tenant.logoMediaId}`
+          : null,
+      });
+    } else {
+      deactivateBackgroundAudioSession();
+    }
+    return () => {
+      deactivateBackgroundAudioSession();
+    };
+  }, [activeRoom?.name, hasActiveRoomAudio, tenant.logoMediaId, tenant.settings.chatTitle, tenant.slug]);
+
+  // Manage Screen Wake Lock cleanly
+  useEffect(() => {
+    if (keepScreenAwake) {
+      void requestScreenWakeLock();
+    } else {
+      void releaseScreenWakeLock();
+    }
+    return () => {
+      void releaseScreenWakeLock();
+    };
+  }, [keepScreenAwake]);
+
+  // Global Escape key handler to close any open modal or side drawer cleanly
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (selectedMember) {
+        setSelectedMember(null);
+      } else if (giftModalTarget) {
+        setGiftModalTarget(null);
+      } else if (effectsMenuOpen) {
+        setEffectsMenuOpen(false);
+      } else if (settingsOpen) {
+        setSettingsOpen(false);
+      } else if (wallOpen) {
+        setWallOpen(false);
+      } else if (pmInboxOpen) {
+        setPmInboxOpen(false);
+      } else if (mobileTab === 'members' || mobileTab === 'rooms') {
+        setMobileTab('chat');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [effectsMenuOpen, giftModalTarget, mobileTab, pmInboxOpen, selectedMember, settingsOpen, wallOpen]);
+
+  // 1-Click Quick Room Moderation Handlers (Freeze / Clear / Slow Mode)
+  const handleQuickToggleFreeze = useCallback(async () => {
+    if (!activeRoom || quickModBusy) return;
+    setQuickModBusy(true);
+    try {
+      const res = await fetch(
+        `/api/t/${encodeURIComponent(tenant.slug)}/rooms/${activeRoom.id}/freeze`,
+        {
+          method: 'POST',
+          headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+          body: JSON.stringify({ isFrozen: !activeRoom.isFrozen }),
+        }
+      );
+      if (res.ok) {
+        const nextFrozen = !activeRoom.isFrozen;
+        setRooms((prev) =>
+          prev.map((r) => (r.id === activeRoom.id ? { ...r, isFrozen: nextFrozen } : r))
+        );
+        setSystemToast(nextFrozen ? '❄️ تم تجميد الغرفة مؤقتاً' : '✅ تم فك تجميد الغرفة');
+        void runSync();
+      }
+    } finally {
+      setQuickModBusy(false);
+    }
+  }, [activeRoom, quickModBusy, runSync, tenant.slug]);
+
+  const handleQuickClearRoom = useCallback(async () => {
+    if (!activeRoom || quickModBusy) return;
+    if (!clearConfirmPending) {
+      setClearConfirmPending(true);
+      window.setTimeout(() => setClearConfirmPending(false), 4000);
+      return;
+    }
+    setClearConfirmPending(false);
+    setQuickModBusy(true);
+    try {
+      const res = await fetch(
+        `/api/t/${encodeURIComponent(tenant.slug)}/rooms/${activeRoom.id}/clear`,
+        {
+          method: 'POST',
+          headers: buildTenantFetchHeaders(),
+        }
+      );
+      if (res.ok) {
+        setMessages([]);
+        afterMessageIdRef.current = 0;
+        setSystemToast('🧹 تم مسح رسائل الغرفة بنجاح');
+        void runSync({ resetMessages: true });
+      }
+    } finally {
+      setQuickModBusy(false);
+    }
+  }, [activeRoom, clearConfirmPending, quickModBusy, runSync, tenant.slug]);
+
+  const handleQuickCycleSlowMode = useCallback(async () => {
+    if (!activeRoom || quickModBusy) return;
+    const steps = [0, 5, 15, 30];
+    const curr = Number(activeRoom.slowModeSeconds ?? 0);
+    const idx = steps.indexOf(curr);
+    const nextSec = steps[(idx + 1) % steps.length];
+    setQuickModBusy(true);
+    try {
+      const res = await fetch(
+        `/api/t/${encodeURIComponent(tenant.slug)}/rooms/${activeRoom.id}`,
+        {
+          method: 'PATCH',
+          headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+          body: JSON.stringify({ slowModeSeconds: nextSec }),
+        }
+      );
+      if (res.ok) {
+        setRooms((prev) =>
+          prev.map((r) => (r.id === activeRoom.id ? { ...r, slowModeSeconds: nextSec } : r))
+        );
+        setSystemToast(
+          nextSec > 0
+            ? `🐢 الوضع البطيء مفعّل (${nextSec} ثوانٍ بين الرسائل)`
+            : '⚡ تم إيقاف الوضع البطيء في الغرفة'
+        );
+        void runSync();
+      }
+    } finally {
+      setQuickModBusy(false);
+    }
+  }, [activeRoom, quickModBusy, runSync, tenant.slug]);
 
   async function handleJoinRoom(roomId: number, password?: string) {
     if (roomId === activeRoomIdRef.current) {
@@ -1280,7 +1615,7 @@ export function ChatWorkspace({
   return (
     <div
       ref={workspaceRootRef}
-      data-theme-preset={isKhaleej ? 'khaleej-classic' : isClassic ? 'classic-banoota' : 'royal-dark'}
+      data-theme-preset={effectiveThemePreset}
       style={{
         fontFamily: resolveChatFontCss(chatFontFamily),
         zoom: uiZoom !== 100 ? `${uiZoom}%` : undefined,
@@ -1290,7 +1625,7 @@ export function ChatWorkspace({
           ? 'bg-[#f4f6f9] text-slate-900'
           : isClassic
             ? 'bg-white text-slate-900'
-            : 'bg-slate-950'
+            : darkThemeShellClass
       }`}
     >
       {/* Top Header */}
@@ -1300,7 +1635,7 @@ export function ChatWorkspace({
             ? 'border-[#1e293b] bg-[#2d3b4e] text-white'
             : isClassic
               ? 'border-slate-800 bg-[#111318] text-white'
-              : 'border-white/10 bg-slate-900'
+              : darkThemeHeaderClass
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
@@ -1486,56 +1821,27 @@ export function ChatWorkspace({
             </button>
           )}
 
+          {/* Quick Sound Alerts Mute/Unmute Toggle */}
           <button
             type="button"
-            onClick={() => openOrToggleWall()}
-            data-testid="header-wall-btn"
-            className={`hidden lg:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
-              wallOpen || wallUnreadCount > 0
-                ? 'border-amber-400/60 bg-amber-500/20 text-amber-300'
-                : 'border-white/10 bg-slate-950/70 text-slate-200 hover:text-white'
+            data-testid="header-sound-toggle-btn"
+            aria-label={soundsMuted ? 'تفعيل صوت التنبيهات' : 'كتم صوت التنبيهات'}
+            onClick={() => handleChangeSoundsMuted(!soundsMuted)}
+            title={soundsMuted ? 'صوت التنبيهات مكتوم — اضغط للتفعيل' : 'كتم أصوات التنبيه'}
+            className={`inline-flex items-center justify-center rounded-xl border p-2 transition ${
+              soundsMuted
+                ? 'border-rose-400/40 bg-rose-500/15 text-rose-300'
+                : 'border-white/10 bg-slate-950/70 text-slate-300 hover:text-white'
             }`}
-            title="الحائط"
           >
-            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            <span>الحائط</span>
-            {wallUnreadCount > 0 && (
-              <span
-                data-testid="header-wall-unread-badge"
-                className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950"
-              >
-                {wallUnreadCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={openPmInbox}
-            data-testid="header-pm-btn"
-            className={`relative hidden lg:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
-              unreadPmCount > 0
-                ? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
-                : 'border-white/10 bg-slate-950/70 text-slate-200 hover:text-white'
-            }`}
-            title="الرسائل الخاصة"
-          >
-            <MessageCircle className="h-3.5 w-3.5" />
-            <span>خاص</span>
-            {unreadPmCount > 0 && (
-              <span
-                data-testid="unread-pm-badge"
-                className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950"
-              >
-                {unreadPmCount}
-              </span>
-            )}
+            {soundsMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
           </button>
 
           <Link
             href={`/c/${tenant.slug}/rules`}
             target="_blank"
             rel="noopener noreferrer"
+            aria-label="قوانين الشات"
             className="hidden sm:inline-flex items-center justify-center rounded-xl border border-white/10 bg-slate-950/70 p-2 text-slate-300 hover:text-white"
             title="قوانين الشات"
           >
@@ -1547,6 +1853,7 @@ export function ChatWorkspace({
               href={`/c/${tenant.slug}/admin`}
               target="_blank"
               rel="noopener noreferrer"
+              aria-label="لوحة الإدارة"
               data-testid="admin-panel-link"
               className="inline-flex items-center gap-1 rounded-xl border border-indigo-500/40 bg-indigo-500/20 px-2.5 py-1.5 text-xs font-bold text-indigo-200 hover:bg-indigo-500/30"
             >
@@ -1557,6 +1864,7 @@ export function ChatWorkspace({
 
           <button
             type="button"
+            aria-label="الضبط"
             onClick={() => {
               setSettingsOpen(true);
               setWallOpen(false);
@@ -1570,6 +1878,7 @@ export function ChatWorkspace({
 
           <button
             type="button"
+            aria-label="تسجيل الخروج"
             onClick={handleLogout}
             className="inline-flex items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/15 p-2 text-rose-300 hover:bg-rose-500/25"
             title="تسجيل الخروج"
@@ -1578,6 +1887,31 @@ export function ChatWorkspace({
           </button>
         </div>
       </header>
+
+      {/* Calm Non-Blocking Auto-Reconnect Banner (Wi-Fi switch / brief drop — ZERO forced logout!) */}
+      {reconnectState === 'reconnecting' && (
+        <div
+          data-testid="reconnect-banner"
+          className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/40 bg-amber-950/95 px-4 py-2 text-xs text-amber-100 shadow"
+        >
+          <div className="flex items-center gap-2 min-w-0 font-bold">
+            <WifiOff className="h-4 w-4 shrink-0 text-amber-400 animate-pulse" />
+            <span className="truncate">
+              انقطع الاتصال بالشبكة — جاري إعادة المحاولة تلقائياً (المحاولة {Math.max(1, reconnectAttempt)} • متبقي{' '}
+              {Math.floor(reconnectSecondsLeft / 60)}:{String(reconnectSecondsLeft % 60).padStart(2, '0')})...
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="reconnect-retry-now-btn"
+            onClick={() => void runSync()}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-amber-300 transition"
+          >
+            <RefreshCw className="h-3 w-3" />
+            <span>أعد المحاولة الآن</span>
+          </button>
+        </div>
+      )}
 
       {/* Auto-Update Banner (detects new production deploys for open cached tabs!) */}
       {updateAvailable && (
@@ -1667,12 +2001,8 @@ export function ChatWorkspace({
       {/* Middle Workspace Area: 3-Column Grid + Slide-Over Drawers strictly ABOVE Bottom Tab Bar */}
       <div className="relative flex-1 min-h-0 overflow-hidden">
         <div className="flex h-full min-h-0 flex-col lg:grid lg:grid-cols-[260px_minmax(0,1fr)_280px] xl:grid-cols-[280px_minmax(0,1fr)_310px]">
-        {/* Right in RTL (Start): Room Sidebar */}
-        <div
-          className={`${
-            mobileTab === 'rooms' ? 'flex-1 min-h-0 overflow-hidden' : 'hidden'
-          } lg:block lg:flex-none lg:min-h-0 lg:overflow-hidden`}
-        >
+        {/* Right in RTL (Start): Room Sidebar (Desktop inline column; Mobile uses side slide-over drawer!) */}
+        <div className="hidden lg:block lg:flex-none lg:min-h-0 lg:overflow-hidden">
           <RoomSidebar
             slug={tenant.slug}
             viewer={viewer}
@@ -1706,12 +2036,10 @@ export function ChatWorkspace({
           />
         </div>
 
-        {/* Center: Chat / Events (Wall & PM Inbox slide cleanly over the chat!) */}
+        {/* Center: Live Chat / Events (ALWAYS mounted on mobile so chat stays live behind side drawers!) */}
         <main
-          className={`${
-            mobileTab === 'rooms' || mobileTab === 'members' ? 'hidden' : 'flex flex-1'
-          } lg:flex lg:flex-none min-h-0 flex-col ${
-            isKhaleej ? 'bg-[#f4f6f9]' : isClassic ? 'bg-white' : 'bg-slate-950'
+          className={`flex flex-1 lg:flex lg:flex-none min-h-0 flex-col ${
+            isKhaleej ? 'bg-[#f4f6f9]' : isClassic ? 'bg-white' : darkThemeShellClass
           }`}
         >
           <div
@@ -1726,6 +2054,84 @@ export function ChatWorkspace({
                 viewer={viewer}
                 isClassic={isLightTheme}
               />
+
+              {/* 1-Click Quick Room Moderation Toolbar (Owner / Moderators) */}
+              {activeRoom && (canFreezeRoom || canClearRoom) && (
+                <div
+                  data-testid="room-quick-mod-toolbar"
+                  className={`flex flex-wrap items-center justify-between gap-1.5 border-b px-3 py-1 text-[11px] ${
+                    isLightTheme
+                      ? 'border-slate-200 bg-slate-100/90 text-slate-700'
+                      : 'border-white/10 bg-slate-900/75 text-slate-300'
+                  }`}
+                >
+                  <span className="font-extrabold text-[10px] opacity-80">
+                    ⚡ تحكم سريع بالغرفة:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {canFreezeRoom && (
+                      <button
+                        type="button"
+                        disabled={quickModBusy}
+                        data-testid="quick-room-freeze-btn"
+                        onClick={() => void handleQuickToggleFreeze()}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-extrabold transition ${
+                          activeRoom.isFrozen
+                            ? 'border-cyan-400 bg-cyan-500/20 text-cyan-500'
+                            : isLightTheme
+                              ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-200'
+                              : 'border-white/10 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                        }`}
+                      >
+                        <Snowflake className="h-3 w-3" />
+                        <span>{activeRoom.isFrozen ? 'فك التجميد' : 'تجميد الغرفة'}</span>
+                      </button>
+                    )}
+
+                    {canFreezeRoom && (
+                      <button
+                        type="button"
+                        disabled={quickModBusy}
+                        data-testid="quick-room-slowmode-btn"
+                        onClick={() => void handleQuickCycleSlowMode()}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-extrabold transition ${
+                          (activeRoom.slowModeSeconds ?? 0) > 0
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-500'
+                            : isLightTheme
+                              ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-200'
+                              : 'border-white/10 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                        }`}
+                      >
+                        <Timer className="h-3 w-3" />
+                        <span>
+                          {(activeRoom.slowModeSeconds ?? 0) > 0
+                            ? `بطيء (${activeRoom.slowModeSeconds}ث)`
+                            : 'الوضع البطيء'}
+                        </span>
+                      </button>
+                    )}
+
+                    {canClearRoom && (
+                      <button
+                        type="button"
+                        disabled={quickModBusy}
+                        data-testid="quick-room-clear-btn"
+                        onClick={() => void handleQuickClearRoom()}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-extrabold transition ${
+                          clearConfirmPending
+                            ? 'border-rose-500 bg-rose-600 text-white animate-pulse'
+                            : isLightTheme
+                              ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                              : 'border-rose-500/35 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
+                        }`}
+                      >
+                        <Eraser className="h-3 w-3" />
+                        <span>{clearConfirmPending ? 'اضغط للتأكيد!' : 'مسح الدردشة'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Collapsible Mobile Mic Bar Toggle (Maximizes Phone Chat Reading Area!) */}
               {activeRoom && activeRoom.voiceEnabled && (
@@ -1918,12 +2324,8 @@ export function ChatWorkspace({
           )}
         </main>
 
-        {/* Left in RTL (End): Members Sidebar */}
-        <div
-          className={`${
-            mobileTab === 'members' ? 'flex-1 min-h-0 overflow-hidden' : 'hidden'
-          } lg:block lg:flex-none lg:min-h-0 lg:overflow-hidden`}
-        >
+        {/* Left in RTL (End): Members Sidebar (Desktop inline column; Mobile uses side slide-over drawer!) */}
+        <div className="hidden lg:block lg:flex-none lg:min-h-0 lg:overflow-hidden">
           <MembersSidebar
             slug={tenant.slug}
             viewer={viewer}
@@ -1939,6 +2341,108 @@ export function ChatWorkspace({
         </div>
         </div>
 
+        {/* Mobile Slide-Over Side Drawer: Members (~86% width, leaving live chat peeking on edge!) */}
+        {mobileTab === 'members' && (
+          <div
+            data-testid="mobile-members-drawer-backdrop"
+            onClick={() => setMobileTab('chat')}
+            className="lg:hidden absolute inset-0 z-30 flex justify-end bg-black/30"
+          >
+            <div
+              data-testid="mobile-members-drawer"
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => {
+                drawerTouchStartXRef.current = e.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(e) => {
+                const sx = drawerTouchStartXRef.current;
+                const ex = e.changedTouches[0]?.clientX ?? null;
+                drawerTouchStartXRef.current = null;
+                if (sx !== null && ex !== null && Math.abs(ex - sx) > 75) {
+                  setMobileTab('chat');
+                }
+              }}
+              className="alsultan-drawer-enter h-full w-[86vw] max-w-[360px] shadow-2xl overflow-hidden"
+            >
+              <MembersSidebar
+                slug={tenant.slug}
+                viewer={viewer}
+                members={onlineMembers}
+                rooms={rooms}
+                activeRoomId={activeRoomId}
+                unreadPmCount={unreadPmCount}
+                isClassic={isClassic}
+                isKhaleej={isKhaleej}
+                onSelectMember={(m) => {
+                  setSelectedMember(m);
+                }}
+                onOpenPmDrawer={() => {
+                  setMobileTab('chat');
+                  openPmInbox();
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Mobile Slide-Over Side Drawer: Rooms (~86% width, leaving live chat peeking on edge!) */}
+        {mobileTab === 'rooms' && (
+          <div
+            data-testid="mobile-rooms-drawer-backdrop"
+            onClick={() => setMobileTab('chat')}
+            className="lg:hidden absolute inset-0 z-30 flex justify-end bg-black/30"
+          >
+            <div
+              data-testid="mobile-rooms-drawer"
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => {
+                drawerTouchStartXRef.current = e.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(e) => {
+                const sx = drawerTouchStartXRef.current;
+                const ex = e.changedTouches[0]?.clientX ?? null;
+                drawerTouchStartXRef.current = null;
+                if (sx !== null && ex !== null && Math.abs(ex - sx) > 75) {
+                  setMobileTab('chat');
+                }
+              }}
+              className="alsultan-drawer-enter h-full w-[86vw] max-w-[360px] shadow-2xl overflow-hidden"
+            >
+              <RoomSidebar
+                slug={tenant.slug}
+                viewer={viewer}
+                rooms={rooms}
+                activeRoomId={activeRoomId}
+                activeCenterTab={wallOpen ? 'wall' : centerTab}
+                wallUnreadCount={wallUnreadCount}
+                sidebarBanners={sidebarBanners}
+                primaryColor={tenant.settings.primaryColor}
+                isClassic={isClassic}
+                isKhaleej={isKhaleej}
+                onSelectCenterTab={(tab) => {
+                  if (tab === 'wall') {
+                    openOrToggleWall(true);
+                    return;
+                  }
+                  setWallOpen(false);
+                  setCenterTab(tab);
+                  setMobileTab('chat');
+                }}
+                onJoinRoom={async (id, pwd) => {
+                  const res = await handleJoinRoom(id, pwd);
+                  if (res.ok) {
+                    setWallOpen(false);
+                    setCenterTab('chat');
+                    setMobileTab('chat');
+                  }
+                  return res;
+                }}
+                onRoomCreated={() => runSync()}
+              />
+            </div>
+          </div>
+        )}
+
         {/* Slide-Over Wall Drawer (stays strictly above mobile tab bar & keyboard!) */}
         {wallOpen && (
           <div
@@ -1947,7 +2451,18 @@ export function ChatWorkspace({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="h-full w-[90%] sm:w-[440px] md:w-[500px] shadow-2xl"
+              onTouchStart={(e) => {
+                drawerTouchStartXRef.current = e.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(e) => {
+                const sx = drawerTouchStartXRef.current;
+                const ex = e.changedTouches[0]?.clientX ?? null;
+                drawerTouchStartXRef.current = null;
+                if (sx !== null && ex !== null && Math.abs(ex - sx) > 75) {
+                  setWallOpen(false);
+                }
+              }}
+              className="alsultan-drawer-enter h-full w-[88vw] sm:w-[440px] md:w-[500px] shadow-2xl"
             >
               {slots?.wallTabSlot ?? (
                 <WallPanel
@@ -2004,10 +2519,14 @@ export function ChatWorkspace({
             fontSize={chatFontSize}
             uiZoom={uiZoom}
             tapToRevealMedia={tapToRevealMedia}
+            keepScreenAwake={keepScreenAwake}
+            soundsMuted={soundsMuted}
             onChangeFontFamily={handleChangeFontFamily}
             onChangeFontSize={handleChangeFontSize}
             onChangeUiZoom={handleChangeUiZoom}
             onChangeTapToRevealMedia={handleChangeTapToRevealMedia}
+            onChangeKeepScreenAwake={handleChangeKeepScreenAwake}
+            onChangeSoundsMuted={handleChangeSoundsMuted}
             onOpenStore={() => {
               setCenterTab('events');
               setMobileTab('events');
@@ -2260,6 +2779,7 @@ export function ChatWorkspace({
           gifts={initialData.gifts}
           nameGifts={nameGifts}
           ignoredIds={ignoredIds}
+          likeRequirements={tenant.settings.likeRequirements}
           onQuickMention={(target) => {
             setInsertTextSignal({
               text: `@${target.nickname}${target.memberNumber ? ` (#${target.memberNumber})` : ''} `,
@@ -2494,33 +3014,41 @@ export function ChatWorkspace({
         onToast={(msg) => setSystemToast(msg)}
       />
 
-      {/* Disconnected / Offline Overlay -> redirects to login page upon reconnect */}
-      {disconnectedState !== 'none' && (
+      {/* Reconnect Expired Overlay (ONLY appears after full 5-minute continuous drop!) */}
+      {reconnectState === 'expired' && (
         <div
           data-testid="disconnected-overlay"
           className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-sm rounded-2xl border border-rose-500/40 bg-slate-900 p-6 text-center text-white shadow-2xl space-y-4">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-500/20 text-rose-400">
-              <LogOut className="h-6 w-6" />
+          <div className="w-full max-w-sm rounded-2xl border border-amber-500/40 bg-slate-900 p-6 text-center text-white shadow-2xl space-y-4">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-500/20 text-amber-400">
+              <WifiOff className="h-6 w-6" />
             </div>
-            <h3 className="text-base font-extrabold">
-              {disconnectedState === 'reloading'
-                ? 'تمت استعادة الاتصال — جاري التحويل...'
-                : 'انقطع الاتصال بالإنترنت'}
-            </h3>
+            <h3 className="text-base font-extrabold">انتهت محاولات إعادة الاتصال (5 دقائق)</h3>
             <p className="text-xs leading-relaxed text-slate-300">
-              {disconnectedState === 'reloading'
-                ? 'جاري تسجيل خروجك وتحويلك تلقائياً إلى صفحة تسجيل الدخول.'
-                : 'تم تسجيل خروجك من الشات تلقائياً بسبب انقطاع الاتصال. عند عودة الإنترنت سيتم تحويلك لصفحة تسجيل الدخول.'}
+              استمر انقطاع الإنترنت لأكثر من 5 دقائق متواصلة. تأكد من اتصالك بالشبكة واضغط أدناه لاستئناف جلستك فوراً.
             </p>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="w-full rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400 transition"
-            >
-              العودة إلى صفحة تسجيل الدخول
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  disconnectedSinceRef.current = Date.now();
+                  setReconnectSecondsLeft(300);
+                  setReconnectState('reconnecting');
+                  void runSync();
+                }}
+                className="w-full rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400 transition"
+              >
+                محاولة إعادة الاتصال الآن
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full rounded-xl border border-white/15 bg-slate-800 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-slate-700 transition"
+              >
+                إعادة تحميل الشات
+              </button>
+            </div>
           </div>
         </div>
       )}

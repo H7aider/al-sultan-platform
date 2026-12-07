@@ -83,6 +83,7 @@ export interface TenantAuthContext {
   sessionId: string;
   sessionCreatedAt: Date;
   sessionLastActiveAt: Date;
+  sessionClosingAt: Date | null;
   memberId: number;
   username: string;
   nickname: string;
@@ -415,6 +416,7 @@ export async function requireTenantAuth(
     sessionId: session.id,
     sessionCreatedAt: session.createdAt,
     sessionLastActiveAt: session.lastActiveAt,
+    sessionClosingAt: session.closingAt ?? null,
     memberId: member.id,
     username: member.username,
     nickname: member.nickname,

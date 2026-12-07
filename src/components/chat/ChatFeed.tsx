@@ -471,7 +471,7 @@ export function ChatFeed({
                             <img
                               src={sender.activeNameGiftSrc}
                               alt={sender.activeNameGiftName || 'هدية'}
-                              className="h-4 w-4 shrink-0 object-contain"
+                              className="h-7 w-7 shrink-0 object-contain drop-shadow-sm"
                             />
                           )}
                           <button
@@ -493,7 +493,7 @@ export function ChatFeed({
                               <img
                                 src={`/api/t/${slug}/media/${sender.bannerMediaId}`}
                                 alt={msg.senderNickSnapshot}
-                                className="h-6 max-w-[175px] object-contain"
+                                className="h-8 max-w-[200px] object-contain"
                               />
                             ) : (
                               msg.senderNickSnapshot
@@ -518,7 +518,7 @@ export function ChatFeed({
                             isLight ? 'font-bold text-slate-800' : 'text-slate-300'
                           }`}
                         >
-                          <span>{presence.prefix}</span>
+                          <span>{presence.prefix}&nbsp;</span>
                           {presence.roomBadge &&
                             (targetRoomId && onJoinRoom ? (
                               <button
@@ -777,7 +777,7 @@ export function ChatFeed({
                           src={sender.activeNameGiftSrc}
                           alt={sender.activeNameGiftName || 'هدية'}
                           title={sender.activeNameGiftName || 'هدية اسم'}
-                          className="h-5 w-5 shrink-0 object-contain"
+                          className="h-7 w-7 shrink-0 object-contain drop-shadow-sm"
                         />
                       )}
                       <button
@@ -800,7 +800,7 @@ export function ChatFeed({
                             src={`/api/t/${slug}/media/${sender.bannerMediaId}`}
                             alt={msg.senderNickSnapshot}
                             title={msg.senderNickSnapshot}
-                            className="h-7 max-w-[190px] object-contain"
+                            className="h-8 max-w-[205px] object-contain"
                           />
                         ) : (
                           msg.senderNickSnapshot

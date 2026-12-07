@@ -58,10 +58,30 @@ export function TenantLoginGate({
   // Guest form (country auto-detected by server from visitor IP)
   const [guestNick, setGuestNick] = useState('');
 
-  // Member login form
+  // Member login form (auto-restores remembered credentials for effortless return)
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [rememberLogin, setRememberLogin] = useState(true);
   const [isStealth, setIsStealth] = useState(false);
+
+  // Hydrate saved credentials cleanly on client mount (zero SSR hydration mismatch)
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try {
+        const savedGuest = window.localStorage.getItem(`alsultan_guest_nick_${tenant.slug}`);
+        if (savedGuest) setGuestNick(savedGuest);
+        const raw = window.localStorage.getItem(`alsultan_saved_login_${tenant.slug}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { u?: string; p?: string };
+          if (parsed.u) setLoginUsername(parsed.u);
+          if (parsed.p) setLoginPassword(parsed.p);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [tenant.slug]);
 
   // Register form (country auto-detected by server from visitor IP)
   const [regUsername, setRegUsername] = useState('');
@@ -125,6 +145,11 @@ export function TenantLoginGate({
         setErrorMsg(data.error || 'تعذر الدخول كزائر');
         return;
       }
+      try {
+        window.localStorage.setItem(`alsultan_guest_nick_${tenant.slug}`, guestNick.trim());
+      } catch {
+        // ignore
+      }
       router.refresh();
     } catch {
       setErrorMsg('حدث خطأ في الاتصال، حاول مرة أخرى');
@@ -155,6 +180,19 @@ export function TenantLoginGate({
       if (!res.ok) {
         setErrorMsg(data.error || 'بيانات الدخول غير صحيحة');
         return;
+      }
+      try {
+        const key = `alsultan_saved_login_${tenant.slug}`;
+        if (rememberLogin) {
+          window.localStorage.setItem(
+            key,
+            JSON.stringify({ u: loginUsername.trim(), p: loginPassword })
+          );
+        } else {
+          window.localStorage.removeItem(key);
+        }
+      } catch {
+        // ignore
       }
       router.refresh();
     } catch {
@@ -444,10 +482,12 @@ export function TenantLoginGate({
                   </label>
                   <input
                     type="text"
+                    name="username"
+                    autoComplete="username"
                     required
                     value={loginUsername}
                     onChange={(e) => setLoginUsername(e.target.value)}
-                    placeholder="username"
+                    placeholder="اكتب اسم المستخدم المسجّل"
                     dir="ltr"
                     className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none text-left"
                   />
@@ -458,6 +498,8 @@ export function TenantLoginGate({
                   </label>
                   <input
                     type="password"
+                    name="password"
+                    autoComplete="current-password"
                     required
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
@@ -467,7 +509,31 @@ export function TenantLoginGate({
                   />
                 </div>
 
-                {/* #stealth toggle */}
+                {/* Remember credentials toggle */}
+                <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 cursor-pointer">
+                  <span className="text-xs font-bold text-slate-200">
+                    تذكر بيانات الدخول تلقائياً على هذا الجهاز
+                  </span>
+                  <input
+                    type="checkbox"
+                    data-testid="remember-login-checkbox"
+                    checked={rememberLogin}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setRememberLogin(next);
+                      if (!next) {
+                        try {
+                          window.localStorage.removeItem(`alsultan_saved_login_${tenant.slug}`);
+                        } catch {
+                          // ignore
+                        }
+                      }
+                    }}
+                    className="alsultan-checkbox"
+                  />
+                </label>
+
+                {/* Stealth login toggle */}
                 <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/60 px-4 py-3 cursor-pointer">
                   <div className="flex items-center gap-2.5">
                     {isStealth ? (
@@ -477,7 +543,7 @@ export function TenantLoginGate({
                     )}
                     <div>
                       <span className="block text-xs font-bold text-white">
-                        دخول بوضع مخفي (#stealth)
+                        دخول بوضع مخفي
                       </span>
                       <span className="block text-[11px] text-slate-400">
                         متاح للمراقبين والسوابر والمالك فقط
@@ -489,7 +555,7 @@ export function TenantLoginGate({
                     type="checkbox"
                     checked={isStealth}
                     onChange={(e) => setIsStealth(e.target.checked)}
-                    className="h-4 w-4 accent-amber-500"
+                    className="alsultan-checkbox"
                   />
                 </label>
 
@@ -667,13 +733,13 @@ export function TenantLoginGate({
                         </div>
                       )}
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           {m.activeNameGiftSrc && (
                             /* eslint-disable-next-line @next/next/no-img-element */
                             <img
                               src={m.activeNameGiftSrc}
                               alt={m.activeNameGiftName || 'هدية'}
-                              className="h-4 w-4 shrink-0 object-contain"
+                              className="h-6 w-6 shrink-0 object-contain"
                             />
                           )}
                           <p
@@ -683,7 +749,6 @@ export function TenantLoginGate({
                             {m.decoratedNick}
                           </p>
                         </div>
-                        <p className="text-[10px] text-slate-400">{m.rankNameAr}</p>
                       </div>
                     </div>
 

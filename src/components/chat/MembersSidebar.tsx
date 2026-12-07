@@ -188,15 +188,18 @@ export function MembersSidebar({
         ? '#111827'
         : m.nickColor || (isLightSurface ? '#111827' : '#ffffff');
 
-    const subtitle =
-      m.statusBio ||
-      (m.presenceStatus === 'disconnected'
-        ? 'انقطع الاتصال مؤقتاً'
-        : m.isAway
-          ? 'بعيد مؤقتاً'
-          : m.isRoomless
-            ? 'يتصفح الدردشة (خارج الغرف)'
-            : roomName || 'متصل الآن');
+    // Default bottom status: user's custom statusBio, otherwise clean default 'زائر' / 'عضو مسجل'
+    const defaultRoleLabel = m.isGuest ? 'زائر' : 'عضو مسجل';
+    const customBio = m.statusBio?.trim() || '';
+    const extraState =
+      m.presenceStatus === 'disconnected'
+        ? 'فاقد اتصال مؤقتاً'
+        : m.isRoomless
+          ? 'خارج الغرف'
+          : effectiveRoomId && m.currentRoomId && m.currentRoomId !== effectiveRoomId && roomName
+            ? roomName
+            : null;
+    const subtitle = customBio || (extraState ? `${defaultRoleLabel} • ${extraState}` : defaultRoleLabel);
 
     return (
       <button
@@ -206,14 +209,18 @@ export function MembersSidebar({
         data-presence-status={m.presenceStatus || 'online'}
         onClick={() => onSelectMember(m)}
         style={rowTint ? { backgroundColor: rowTint } : undefined}
-        className={`relative overflow-hidden w-full rounded-xl border py-2 pr-3 pl-2 text-right transition flex items-center justify-between gap-2 ${
+        className={`relative overflow-hidden w-full rounded-xl border py-2 pr-3 pl-2.5 text-right transition flex items-center gap-2.5 ${
           isLightSurface
             ? m.isFeaturedVip
               ? 'border-amber-300 bg-amber-50/75 hover:bg-amber-50'
-              : 'border-slate-200/90 bg-white hover:bg-slate-50'
+              : isSelf
+                ? 'border-emerald-300/80 bg-emerald-50/35 hover:bg-emerald-50/60'
+                : 'border-slate-200/90 bg-white hover:bg-slate-50'
             : m.isFeaturedVip
               ? 'border-amber-400/40 bg-gradient-to-l from-amber-500/15 to-pink-500/10 shadow-[0_0_12px_-4px_rgba(245,158,11,0.45)]'
-              : 'border-white/5 bg-slate-950/55 hover:border-white/20 hover:bg-slate-900'
+              : isSelf
+                ? 'border-emerald-500/35 bg-slate-900/80 hover:bg-slate-900'
+                : 'border-white/5 bg-slate-950/55 hover:border-white/20 hover:bg-slate-900'
         }`}
       >
         {/* 4px Vertical Status Bar Flush on Right Edge (Green / Yellow / Red / Gray) */}
@@ -225,134 +232,97 @@ export function MembersSidebar({
           style={{ backgroundColor: status.color }}
         />
 
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          {m.avatarMediaId ? (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img
-              src={`/api/t/${slug}/media/${m.avatarMediaId}`}
-              alt={m.nickname}
-              className={`h-9 w-9 shrink-0 rounded-lg object-cover border ${
-                m.isFeaturedVip
-                  ? 'border-amber-400 ring-2 ring-amber-400/40'
-                  : isLightSurface
-                    ? 'border-slate-300'
-                    : 'border-white/15'
-              }`}
-            />
-          ) : (
-            <div
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white ${
-                m.isFeaturedVip ? 'ring-2 ring-amber-400/50' : ''
-              }`}
-              style={{ backgroundColor: m.nickColor || '#38bdf8' }}
-            >
-              {getAvatarInitial(m.nickname)}
-            </div>
-          )}
+        {/* Avatar */}
+        {m.avatarMediaId ? (
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img
+            src={`/api/t/${slug}/media/${m.avatarMediaId}`}
+            alt={m.nickname}
+            className={`h-10 w-10 shrink-0 rounded-lg object-cover border ${
+              m.isFeaturedVip
+                ? 'border-amber-400 ring-2 ring-amber-400/40'
+                : isLightSurface
+                  ? 'border-slate-300'
+                  : 'border-white/15'
+            }`}
+          />
+        ) : (
+          <div
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-sm font-extrabold text-white ${
+              m.isFeaturedVip ? 'ring-2 ring-amber-400/50' : ''
+            }`}
+            style={{ backgroundColor: m.nickColor || '#38bdf8' }}
+          >
+            {getAvatarInitial(m.nickname)}
+          </div>
+        )}
 
-          <div className="min-w-0 flex-1">
-            {hasBanner ? (
-              <div className="flex items-center gap-1">
-                {m.activeNameGiftSrc && (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={m.activeNameGiftSrc}
-                    alt={m.activeNameGiftName || 'هدية'}
-                    title={m.activeNameGiftName || 'هدية اسم'}
-                    className="h-5 w-5 shrink-0 object-contain"
-                  />
-                )}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
+        {/* Right-to-left 2 clean rows:
+            Row 1 (single bold line): [Large 28px Name Gift] [Name OR Big Clear Banner] ... [#Number] [Flag]
+            Row 2 (clean subtle line): [Status phrase / زائر / عضو مسجل] */}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              {m.activeNameGiftSrc && (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={m.activeNameGiftSrc}
+                  alt={m.activeNameGiftName || 'هدية'}
+                  title={m.activeNameGiftName || 'هدية اسم'}
+                  data-testid={`member-name-gift-${m.id}`}
+                  className="h-7 w-7 shrink-0 object-contain drop-shadow-sm"
+                />
+              )}
+              {hasBanner ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
                 <img
                   src={`/api/t/${slug}/media/${m.bannerMediaId}`}
                   alt={m.decoratedNick}
                   title={`${m.decoratedNick} • ${m.rankNameAr}`}
-                  className="h-7 max-w-[160px] object-contain rounded"
+                  className="h-8 max-w-[175px] object-contain rounded"
                 />
-                {m.isStealth && (
-                  <span title="وضع مخفي">
-                    <EyeOff className="h-3 w-3 text-amber-400 shrink-0" />
-                  </span>
-                )}
-              </div>
-            ) : (
-              <div className="flex items-center gap-1 min-w-0">
-                {m.activeNameGiftSrc && (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={m.activeNameGiftSrc}
-                    alt={m.activeNameGiftName || 'هدية'}
-                    title={m.activeNameGiftName || 'هدية اسم'}
-                    data-testid={`member-name-gift-${m.id}`}
-                    className="h-4 w-4 shrink-0 object-contain"
-                  />
-                )}
+              ) : (
                 <span
-                  className={`truncate text-xs font-bold ${gradClass}`}
+                  className={`truncate text-[13px] font-extrabold leading-tight ${gradClass}`}
                   style={gradClass ? undefined : { color: safeNickColor }}
                 >
                   {m.decoratedNick}
                 </span>
-                {isSelf && (
-                  <span className="text-[10px] text-emerald-500 font-bold shrink-0">(أنت)</span>
-                )}
-                {m.isStealth && (
-                  <span title="وضع مخفي">
-                    <EyeOff className="h-3 w-3 text-amber-400 shrink-0" />
-                  </span>
-                )}
-              </div>
-            )}
+              )}
+              {m.isStealth && (
+                <span title="وضع مخفي">
+                  <EyeOff className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                </span>
+              )}
+            </div>
 
-            <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
-              {!hasBanner &&
-                (m.platformBadge === 'super_admin' ? (
-                  <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.2 text-[9px] font-bold bg-amber-500/20 text-amber-500 border border-amber-400/40 shrink-0">
-                    <Crown className="h-2.5 w-2.5" />
-                    إدارة المنصة
-                  </span>
-                ) : m.platformBadge === 'support' ? (
-                  <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.2 text-[9px] font-bold bg-cyan-500/20 text-cyan-500 border border-cyan-400/40 shrink-0">
-                    <Headphones className="h-2.5 w-2.5" />
-                    دعم فني
-                  </span>
-                ) : m.rankWeight >= 20 ? (
-                  <span
-                    className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.2 text-[9px] font-bold border shrink-0"
-                    style={{
-                      color: m.rankColor,
-                      borderColor: `${m.rankColor}50`,
-                      backgroundColor: `${m.rankColor}15`,
-                    }}
-                  >
-                    <RankIcon icon={m.rankBadgeIcon} />
-                    <span>{m.rankNameAr}</span>
-                  </span>
-                ) : null)}
-              <p
-                className={`truncate text-[10px] ${
-                  isLightSurface ? 'text-slate-500' : 'text-slate-400'
-                }`}
-              >
-                {subtitle}
-              </p>
+            {/* Inline Left End on SAME Top Line: [#Number] then [Flag] */}
+            <div
+              data-testid={`member-meta-inline-${m.id}`}
+              className="flex items-center gap-1.5 shrink-0"
+            >
+              {m.memberNumber && (
+                <span
+                  data-testid={`member-number-${m.id}`}
+                  className={`font-mono text-[11px] font-extrabold leading-none ${
+                    isLightSurface ? 'text-slate-600' : 'text-slate-300'
+                  }`}
+                >
+                  #{m.memberNumber}
+                </span>
+              )}
+              <CountryFlag code={m.country} size={18} />
             </div>
           </div>
-        </div>
 
-        {/* Left compact stack: Auto-IP Country Flag + #MemberNumber */}
-        <div className="flex flex-col items-end justify-center gap-0.5 shrink-0">
-          <CountryFlag code={m.country} size={18} />
-          {m.memberNumber && (
-            <span
-              data-testid={`member-number-${m.id}`}
-              className={`font-mono text-[10px] font-extrabold leading-none ${
-                isLightSurface ? 'text-slate-500' : 'text-slate-400'
-              }`}
-            >
-              #{m.memberNumber}
-            </span>
-          )}
+          <p
+            data-testid={`member-status-subtitle-${m.id}`}
+            className={`mt-0.5 truncate text-[11px] leading-snug ${
+              isLightSurface ? 'text-slate-500' : 'text-slate-400'
+            }`}
+          >
+            {subtitle}
+          </p>
         </div>
       </button>
     );
@@ -412,10 +382,10 @@ export function MembersSidebar({
         />
       </div>
 
-      {/* Quick 1-Tap Filter Pills */}
+      {/* Quick 1-Tap Filter Pills (clean wrap — zero horizontal scrollbar!) */}
       <div
         data-testid="members-filter-pills"
-        className="mb-2.5 flex items-center gap-1 overflow-x-auto pb-1 no-scrollbar"
+        className="mb-2.5 flex flex-wrap items-center gap-1"
       >
         {(
           [

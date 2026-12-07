@@ -58,7 +58,19 @@ export function RoomSidebar({
   onRoomCreated,
 }: RoomSidebarProps) {
   const isLight = isClassic || isKhaleej;
-  // Create modal state (full Room Manager options)
+  const viewerActor = {
+    memberId: viewer.memberId,
+    rankWeight: viewer.rankWeight,
+    permissionsMask: viewer.permissionsMask,
+    platformRole: viewer.platformRole,
+  };
+  const canManageRooms =
+    viewer.platformRole === 'super_admin' ||
+    hasPermission(viewerActor, 'MANAGE_ROOMS');
+  const canCreateTemp =
+    hasPermission(viewerActor, 'CREATE_TEMP_ROOM') || canManageRooms;
+
+  // Create modal state (full Room Manager options — default to PERMANENT for Owners/Managers!)
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [roomName, setRoomName] = useState('');
   const [roomDesc, setRoomDesc] = useState('');
@@ -70,7 +82,7 @@ export function RoomSidebar({
   const [roomMaxMics, setRoomMaxMics] = useState(5);
   const [roomMicMinLikes, setRoomMicMinLikes] = useState(0);
   const [roomColor, setRoomColor] = useState('#d97706');
-  const [isTemporary, setIsTemporary] = useState(true);
+  const [isTemporary, setIsTemporary] = useState(!canManageRooms);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -95,18 +107,6 @@ export function RoomSidebar({
   const [passwordPromptRoom, setPasswordPromptRoom] = useState<ChatRoomDTO | null>(null);
   const [promptPassword, setPromptPassword] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
-
-  const viewerActor = {
-    memberId: viewer.memberId,
-    rankWeight: viewer.rankWeight,
-    permissionsMask: viewer.permissionsMask,
-    platformRole: viewer.platformRole,
-  };
-  const canManageRooms =
-    viewer.platformRole === 'super_admin' ||
-    hasPermission(viewerActor, 'MANAGE_ROOMS');
-  const canCreateTemp =
-    hasPermission(viewerActor, 'CREATE_TEMP_ROOM') || canManageRooms;
 
   function canEditRoom(room: ChatRoomDTO): boolean {
     if (canManageRooms) return true;

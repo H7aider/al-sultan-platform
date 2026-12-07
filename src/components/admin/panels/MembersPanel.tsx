@@ -49,6 +49,73 @@ export function MembersPanel({
   const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // Bulk selection & toolbar state
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkRankId, setBulkRankId] = useState<string>('');
+  const [bulkPointsDelta, setBulkPointsDelta] = useState<number>(50);
+
+  const toggleRowSelect = (id: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const allVisibleSelected =
+    members.length > 0 && members.every((m) => selectedIds.includes(m.id));
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(members.map((m) => m.id));
+    }
+  };
+
+  const runBulkAction = async (
+    action: 'mute' | 'ban' | 'kick_guests' | 'grant_points' | 'assign_rank'
+  ) => {
+    if (selectedIds.length === 0 || bulkBusy) return;
+    if (
+      action === 'ban' &&
+      !window.confirm(`هل أنت متأكد من حظر ${selectedIds.length} عضو لمدة 24 ساعة؟`)
+    ) {
+      return;
+    }
+    if (
+      action === 'kick_guests' &&
+      !window.confirm(`هل تريد طرد الزوار المحددين من الشات فوراً؟`)
+    ) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const res = await adminFetch<{ affected: number; skipped: number }>(
+        `/api/t/${slug}/admin/members/bulk`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            action,
+            memberIds: selectedIds,
+            minutes: action === 'ban' ? 1440 : 30,
+            pointsDelta: action === 'grant_points' ? bulkPointsDelta : undefined,
+            rankId: action === 'assign_rank' ? (bulkRankId ? Number(bulkRankId) : null) : undefined,
+          }),
+        }
+      );
+      onNotify(
+        `تم تنفيذ الإجراء الجماعي بنجاح على ${res.affected} عضو${res.skipped > 0 ? ` (تجاوز ${res.skipped})` : ''}`,
+        'success'
+      );
+      setSelectedIds([]);
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر تنفيذ الإجراء الجماعي', 'error');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   const fetchMembers = useCallback(async () => {
     const qs = new URLSearchParams();
     if (search.trim()) qs.set('search', search.trim());
@@ -251,10 +318,108 @@ export function MembersPanel({
         </select>
       </div>
 
+      {/* Sticky Bulk Selection Toolbar */}
+      {selectedIds.length > 0 && (
+        <div
+          data-testid="members-bulk-toolbar"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/40 bg-amber-950/50 px-4 py-3 text-xs shadow-lg"
+        >
+          <div className="flex items-center gap-2 font-extrabold text-amber-200">
+            <span>تم تحديد {selectedIds.length} عضو</span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="rounded-lg border border-white/15 px-2 py-0.5 text-[11px] font-bold text-slate-300 hover:bg-white/10"
+            >
+              إلغاء التحديد
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={bulkBusy}
+              data-testid="bulk-action-mute"
+              onClick={() => void runBulkAction('mute')}
+              className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1.5 font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+            >
+              كتم جماعي (30د)
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              data-testid="bulk-action-ban"
+              onClick={() => void runBulkAction('ban')}
+              className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-2.5 py-1.5 font-bold text-rose-200 hover:bg-rose-500/30 disabled:opacity-50"
+            >
+              حظر جماعي (24س)
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              data-testid="bulk-action-kick-guests"
+              onClick={() => void runBulkAction('kick_guests')}
+              className="rounded-lg border border-orange-400/40 bg-orange-500/20 px-2.5 py-1.5 font-bold text-orange-200 hover:bg-orange-500/30 disabled:opacity-50"
+            >
+              طرد الزوار
+            </button>
+            <div className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-slate-950/60 px-2 py-1">
+              <input
+                type="number"
+                value={bulkPointsDelta}
+                onChange={(e) => setBulkPointsDelta(Number(e.target.value || 0))}
+                className="w-14 bg-transparent text-center font-bold text-emerald-300 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={bulkBusy}
+                data-testid="bulk-action-points"
+                onClick={() => void runBulkAction('grant_points')}
+                className="rounded bg-emerald-500 px-2 py-0.5 font-extrabold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              >
+                منح نقاط
+              </button>
+            </div>
+            <div className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-slate-950/60 px-2 py-1">
+              <select
+                value={bulkRankId}
+                onChange={(e) => setBulkRankId(e.target.value)}
+                className="bg-slate-950 text-xs text-slate-200 focus:outline-none"
+              >
+                <option value="">بدون رتبة</option>
+                {ranks.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.nameAr}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                data-testid="bulk-action-rank"
+                onClick={() => void runBulkAction('assign_rank')}
+                className="rounded bg-indigo-500 px-2 py-0.5 font-extrabold text-white hover:bg-indigo-400 disabled:opacity-50"
+              >
+                تعيين رتبة
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/70">
         <table className="w-full text-start text-sm">
           <thead className="border-b border-slate-800 bg-slate-950/70 text-xs text-slate-400">
             <tr>
+              <th className="w-10 px-3 py-3 text-center">
+                <input
+                  type="checkbox"
+                  aria-label="تحديد جميع الأعضاء الظاهرين"
+                  data-testid="members-select-all-checkbox"
+                  checked={allVisibleSelected}
+                  onChange={toggleSelectAll}
+                  className="h-4 w-4 rounded accent-amber-500 cursor-pointer"
+                />
+              </th>
               <th className="px-4 py-3 font-semibold">العضو</th>
               <th className="px-4 py-3 font-semibold">الرتبة</th>
               <th className="px-4 py-3 font-semibold">الإحصائيات</th>
@@ -266,21 +431,35 @@ export function MembersPanel({
           <tbody className="divide-y divide-slate-800/70">
             {loading ? (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
                   جاري تحميل قائمة الأعضاء...
                 </td>
               </tr>
             ) : members.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
                   لا توجد نتائج مطابقة للبحث.
                 </td>
               </tr>
             ) : (
               members.map((m) => {
                 const isMuted = Boolean(m.isMutedUntil && new Date(m.isMutedUntil) > new Date());
+                const isChecked = selectedIds.includes(m.id);
                 return (
-                  <tr key={m.id} className="hover:bg-slate-800/40">
+                  <tr
+                    key={m.id}
+                    className={isChecked ? 'bg-amber-500/10' : 'hover:bg-slate-800/40'}
+                  >
+                    <td className="px-3 py-3 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`تحديد ${m.nickname}`}
+                        data-testid={`member-select-${m.id}`}
+                        checked={isChecked}
+                        onChange={() => toggleRowSelect(m.id)}
+                        className="h-4 w-4 rounded accent-amber-500 cursor-pointer"
+                      />
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         {m.isFeaturedVip && (
@@ -356,9 +535,11 @@ export function MembersPanel({
                           type="button"
                           onClick={() => void openInspect(m)}
                           title="إدارة وفحص العضو"
-                          className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700"
+                          aria-label={`تعديل وفحص ${m.nickname}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-700"
                         >
-                          <UserCog className="h-4 w-4" />
+                          <UserCog className="h-3.5 w-3.5" />
+                          <span>تعديل</span>
                         </button>
                         <button
                           type="button"
@@ -366,25 +547,32 @@ export function MembersPanel({
                             void handleQuickAction(m, isMuted ? 'unmute' : 'mute')
                           }
                           title={isMuted ? 'فك الكتم' : 'كتم 30 دقيقة'}
-                          className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-1.5 text-amber-300 hover:bg-amber-500/20"
+                          aria-label={isMuted ? `فك الكتم عن ${m.nickname}` : `كتم ${m.nickname}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20"
                         >
-                          <VolumeX className="h-4 w-4" />
+                          <VolumeX className="h-3.5 w-3.5" />
+                          <span>{isMuted ? 'فك كتم' : 'كتم'}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleQuickAction(m, 'ban')}
                           title="حظر العضو"
-                          className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                          aria-label={`حظر ${m.nickname}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500/20"
                         >
-                          <Ban className="h-4 w-4" />
+                          <Ban className="h-3.5 w-3.5" />
+                          <span>حظر</span>
                         </button>
+                        <span className="mx-1 h-4 w-px bg-slate-700/80" aria-hidden="true" />
                         <button
                           type="button"
                           onClick={() => void handleQuickAction(m, 'delete')}
-                          title="حذف العضو"
-                          className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-rose-400 hover:bg-rose-950"
+                          title="حذف العضو نهائياً"
+                          aria-label={`حذف ${m.nickname}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-900/60 bg-slate-950 px-2 py-1 text-[11px] font-bold text-rose-400 hover:bg-rose-950"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>حذف</span>
                         </button>
                       </div>
                     </td>

@@ -207,6 +207,7 @@ export const tenantSessions = mysqlTable(
     isRevoked: boolean('is_revoked').notNull().default(false),
     expiresAt: datetime('expires_at', { fsp: 3, mode: 'date' }).notNull(),
     lastActiveAt: datetime('last_active_at', { fsp: 3, mode: 'date' }).notNull(),
+    closingAt: datetime('closing_at', { fsp: 3, mode: 'date' }),
     createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
   },
   (t) => [
@@ -235,6 +236,7 @@ export const rooms = mysqlTable(
     micMinLikes: int('mic_min_likes').notNull().default(0),
     isTemporary: boolean('is_temporary').notNull().default(false),
     isFrozen: boolean('is_frozen').notNull().default(false),
+    slowModeSeconds: int('slow_mode_seconds').notNull().default(0),
     isDefault: boolean('is_default').notNull().default(false),
     iconMediaId: char('icon_media_id', { length: 36 }),
     color: varchar('color', { length: 32 }).notNull().default('#d97706'),
@@ -569,6 +571,7 @@ export const tenantMedia = mysqlTable(
       'gift',
       'smiley',
       'announcement',
+      'moment',
     ]).notNull(),
     mimeType: varchar('mime_type', { length: 64 }).notNull(),
     sizeBytes: int('size_bytes').notNull(),
@@ -939,6 +942,68 @@ export const tenantNameGifts = mysqlTable(
   (t) => [index('idx_tenant_name_gifts_tenant').on(t.tenantId, t.isActive, t.sortOrder)]
 );
 
+// 39. member_moments (profile social moments: photo/video + caption)
+export const memberMoments = mysqlTable(
+  'member_moments',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    authorMemberId: bigint('author_member_id', { mode: 'number', unsigned: true }).notNull(),
+    caption: text('caption'),
+    mediaId: char('media_id', { length: 36 }),
+    mediaType: mysqlEnum('media_type', ['image', 'video']),
+    likesCount: int('likes_count').notNull().default(0),
+    commentsCount: int('comments_count').notNull().default(0),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [index('idx_member_moments_author').on(t.tenantId, t.authorMemberId, t.id)]
+);
+
+// 40. member_moment_likes
+export const memberMomentLikes = mysqlTable(
+  'member_moment_likes',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    momentId: bigint('moment_id', { mode: 'number', unsigned: true }).notNull(),
+    memberId: bigint('member_id', { mode: 'number', unsigned: true }).notNull(),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_moment_likes_pair').on(t.momentId, t.memberId),
+    index('idx_moment_likes_tenant').on(t.tenantId, t.momentId),
+  ]
+);
+
+// 41. member_moment_comments
+export const memberMomentComments = mysqlTable(
+  'member_moment_comments',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    momentId: bigint('moment_id', { mode: 'number', unsigned: true }).notNull(),
+    authorMemberId: bigint('author_member_id', { mode: 'number', unsigned: true }).notNull(),
+    content: varchar('content', { length: 500 }).notNull(),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [index('idx_moment_comments_moment').on(t.tenantId, t.momentId, t.id)]
+);
+
+// 42. member_moment_blocks (per-member privacy block for Moments & Gallery)
+export const memberMomentBlocks = mysqlTable(
+  'member_moment_blocks',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    ownerMemberId: bigint('owner_member_id', { mode: 'number', unsigned: true }).notNull(),
+    blockedMemberId: bigint('blocked_member_id', { mode: 'number', unsigned: true }).notNull(),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_moment_blocks_pair').on(t.tenantId, t.ownerMemberId, t.blockedMemberId),
+  ]
+);
+
 export const schema = {
   platformUsers,
   tenants,
@@ -978,4 +1043,8 @@ export const schema = {
   storeItems,
   memberPurchases,
   watchStreamChunks,
+  memberMoments,
+  memberMomentLikes,
+  memberMomentComments,
+  memberMomentBlocks,
 };

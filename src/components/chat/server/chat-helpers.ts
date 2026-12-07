@@ -211,7 +211,7 @@ export function computeMemberPresenceStatus(
   const lastActMs = member.lastActivityAt
     ? member.lastActivityAt.getTime()
     : lastSeenMs;
-  const isDisconnected = lastSeenMs > 0 && nowMs - lastSeenMs > 12_000;
+  const isDisconnected = lastSeenMs > 0 && nowMs - lastSeenMs > 15_000;
   const autoAway =
     !member.isAway && lastActMs > 0 && nowMs - lastActMs > 5 * 60_000;
   const isAway = Boolean(member.isAway || autoAway);
@@ -398,6 +398,7 @@ export function buildSanitizedRoomsWithCounts(
     micMinLikes: r.micMinLikes,
     isTemporary: r.isTemporary,
     isFrozen: r.isFrozen,
+    slowModeSeconds: Number(r.slowModeSeconds ?? 0),
     isDefault: r.isDefault,
     iconMediaId: r.iconMediaId,
     color: r.color,
@@ -559,7 +560,8 @@ export async function cleanupStaleWebrtcAndMics(tenantId: number): Promise<void>
       )
     );
 
-  const micOnlineCutoff = new Date(Date.now() - 45_000);
+  // Release mics swiftly (25s) if holder drops off so nobody hogs a dead mic
+  const micOnlineCutoff = new Date(Date.now() - 25_000);
   const occupiedMics = await db
     .select({ id: roomMics.id, holderMemberId: roomMics.holderMemberId })
     .from(roomMics)

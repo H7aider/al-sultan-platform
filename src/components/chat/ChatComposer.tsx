@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { hasPermission } from '@/lib/permissions';
+import { buildMotivationalUnlockMessage } from '@/lib/unlock-guidance';
 import { uploadTenantMediaClient } from './media-client';
 import { SmileyPickerPanel } from './SmileyText';
 import type {
@@ -228,9 +229,13 @@ export function ChatComposer({
           }`}
         >
           <span>{notice}</span>
-          <button type="button" onClick={() => setNotice(null)}>
-            <X className="h-3.5 w-3.5" />
-          </button>
+            <button
+              type="button"
+              aria-label="إغلاق التنبيه"
+              onClick={() => setNotice(null)}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
         </div>
       )}
 
@@ -278,6 +283,7 @@ export function ChatComposer({
           <button
             type="button"
             data-testid="composer-leave-room-btn"
+            aria-label="الخروج من الغرفة الحالية"
             disabled={leavingRoom}
             onClick={async () => {
               setLeavingRoom(true);
@@ -300,6 +306,7 @@ export function ChatComposer({
 
         <button
           type="button"
+          aria-label="السمايلات"
           disabled={isDisabled}
           onClick={() => setShowEmoji((v) => !v)}
           className={
@@ -344,15 +351,23 @@ export function ChatComposer({
           <button
             type="button"
             data-testid="composer-image-locked-btn"
+            aria-label="رفع صورة مقفل"
             onClick={() =>
-              setNotice('إرسال الصور في الشات العام متاح فقط للرتب المصرح لها بصلاحية إرسال الصور 🔒')
+              setNotice(
+                buildMotivationalUnlockMessage({
+                  feature: 'chatImage',
+                  isGuest: viewer.isGuest,
+                  currentLikes: viewer.likesCount,
+                  missingPermission: true,
+                })
+              )
             }
             className={
               isLight
-                ? 'rounded-lg border border-slate-200 bg-slate-100 p-2 text-slate-400 cursor-not-allowed'
-                : 'rounded-xl border border-white/5 bg-slate-950/40 p-2.5 text-slate-600 cursor-not-allowed'
+                ? 'rounded-lg border border-slate-200 bg-slate-100 p-2 text-slate-400 hover:bg-slate-200'
+                : 'rounded-xl border border-white/5 bg-slate-950/40 p-2.5 text-slate-500 hover:bg-slate-900'
             }
-            title="إرسال الصور في العام متاح للرتب المصرح لها فقط"
+            title="اضغط لمعرفة طريقة فتح إرسال الصور في العام"
           >
             <Lock className="h-4 w-4" />
           </button>

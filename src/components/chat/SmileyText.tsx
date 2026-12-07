@@ -122,9 +122,13 @@ export function SmileyPickerPanel({
   const [tab, setTab] = useState<'animated' | 'emoji'>(
     smileys.length > 0 ? 'animated' : 'emoji'
   );
+  const [brokenIds, setBrokenIds] = useState<number[]>([]);
   const activeSmileys = useMemo(
-    () => smileys.filter((s) => s.isActive && s.src),
-    [smileys]
+    () =>
+      smileys.filter(
+        (s) => s.isActive && Boolean(s.src) && !brokenIds.includes(s.id)
+      ),
+    [brokenIds, smileys]
   );
 
   return (
@@ -192,7 +196,10 @@ export function SmileyPickerPanel({
               <img
                 src={s.src}
                 alt={s.label}
-                loading="lazy"
+                decoding="async"
+                onError={() =>
+                  setBrokenIds((prev) => (prev.includes(s.id) ? prev : [...prev, s.id]))
+                }
                 className="h-8 w-8 object-contain"
               />
               <span

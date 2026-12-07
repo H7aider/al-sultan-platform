@@ -426,7 +426,8 @@ export function createTenantScope(tenantId: number) {
       windowMs?: number;
     }) {
       const includeStealth = opts?.includeStealth ?? false;
-      const cutoff = new Date(Date.now() - (opts?.windowMs ?? 25_000));
+      // 3-minute online/disconnected grace window (0-15s green, 15-180s gray disconnected, >180s removed as ghost)
+      const cutoff = new Date(Date.now() - (opts?.windowMs ?? 180_000));
       const conditions: SQL[] = [
         eq(tenantMembers.tenantId, tid),
         eq(tenantMembers.isActive, true),
@@ -605,7 +606,7 @@ export function createTenantScope(tenantId: number) {
       if (sessionId) {
         await db
           .update(tenantSessions)
-          .set({ lastActiveAt: now })
+          .set({ lastActiveAt: now, closingAt: null })
           .where(
             and(
               eq(tenantSessions.tenantId, tid),
@@ -614,6 +615,20 @@ export function createTenantScope(tenantId: number) {
             )
           );
       }
+    },
+
+    async markSessionClosing(sessionId: string): Promise<void> {
+      const now = new Date();
+      await db
+        .update(tenantSessions)
+        .set({ closingAt: now })
+        .where(
+          and(
+            eq(tenantSessions.tenantId, tid),
+            eq(tenantSessions.id, sessionId),
+            eq(tenantSessions.isRevoked, false)
+          )
+        );
     },
 
     async touchActivity(memberId: number) {
@@ -1299,7 +1314,7 @@ export function createTenantScope(tenantId: number) {
       return res.affectedRows;
     },
 
-    async listStaleRoomOccupants(staleAfterMs = 25_000, limit = 25) {
+    async listStaleRoomOccupants(staleAfterMs = 180_000, limit = 25) {
       const cutoff = new Date(Date.now() - staleAfterMs);
       return db
         .select()
@@ -1485,7 +1500,8 @@ export function createTenantScope(tenantId: number) {
         | 'logo'
         | 'gift'
         | 'smiley'
-        | 'announcement';
+        | 'announcement'
+        | 'moment';
       mimeType: string;
       sizeBytes: number;
       data: Buffer;

@@ -46,6 +46,10 @@ const EXPECTED_TABLES = [
   'member_purchases',
   'watch_stream_chunks',
   'tenant_name_gifts',
+  'member_moments',
+  'member_moment_likes',
+  'member_moment_comments',
+  'member_moment_blocks',
 ] as const;
 
 const TABLE_DDLS: string[] = [
@@ -680,6 +684,44 @@ const TABLE_DDLS: string[] = [
     \`created_at\` DATETIME(3) NOT NULL,
     KEY \`idx_tenant_name_gifts_tenant\` (\`tenant_id\`, \`is_active\`, \`sort_order\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS \`member_moments\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`author_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`caption\` TEXT NULL,
+    \`media_id\` CHAR(36) NULL,
+    \`media_type\` ENUM('image','video') NULL,
+    \`likes_count\` INT NOT NULL DEFAULT 0,
+    \`comments_count\` INT NOT NULL DEFAULT 0,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_member_moments_author\` (\`tenant_id\`, \`author_member_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS \`member_moment_likes\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`moment_id\` BIGINT UNSIGNED NOT NULL,
+    \`member_id\` BIGINT UNSIGNED NOT NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_moment_likes_pair\` (\`moment_id\`, \`member_id\`),
+    KEY \`idx_moment_likes_tenant\` (\`tenant_id\`, \`moment_id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS \`member_moment_comments\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`moment_id\` BIGINT UNSIGNED NOT NULL,
+    \`author_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`content\` VARCHAR(500) NOT NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_moment_comments_moment\` (\`tenant_id\`, \`moment_id\`, \`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS \`member_moment_blocks\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`owner_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`blocked_member_id\` BIGINT UNSIGNED NOT NULL,
+    \`created_at\` DATETIME(3) NOT NULL,
+    UNIQUE KEY \`uq_moment_blocks_pair\` (\`tenant_id\`, \`owner_member_id\`, \`blocked_member_id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 const ALTER_DDLS: string[] = [
@@ -696,7 +738,7 @@ const ALTER_DDLS: string[] = [
   'ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `whisper_target_member_id` BIGINT UNSIGNED NULL',
   'ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `sender_font_snapshot` VARCHAR(40) NULL',
   'ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `metadata_json` JSON NULL',
-  "ALTER TABLE `tenant_media` MODIFY COLUMN `kind` ENUM('avatar','cover','banner','chat','wall','room','logo','gift','smiley','announcement') NOT NULL",
+  "ALTER TABLE `tenant_media` MODIFY COLUMN `kind` ENUM('avatar','cover','banner','chat','wall','room','logo','gift','smiley','announcement','moment') NOT NULL",
   "ALTER TABLE `webrtc_signals` MODIFY COLUMN `call_mode` ENUM('audio','video','mic','watch') NOT NULL DEFAULT 'audio'",
   'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `co_host_member_id` BIGINT UNSIGNED NULL',
   'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `co_host_nick_snapshot` VARCHAR(120) NULL',
@@ -717,6 +759,8 @@ const ALTER_DDLS: string[] = [
   'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `away_since_at` DATETIME(3) NULL',
   'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `is_roomless` BOOLEAN NOT NULL DEFAULT FALSE',
   'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `last_activity_at` DATETIME(3) NULL',
+  'ALTER TABLE `tenant_sessions` ADD COLUMN IF NOT EXISTS `closing_at` DATETIME(3) NULL',
+  'ALTER TABLE `rooms` ADD COLUMN IF NOT EXISTS `slow_mode_seconds` INT NOT NULL DEFAULT 0',
 ];
 
 async function migrate(): Promise<void> {

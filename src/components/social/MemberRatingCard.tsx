@@ -58,11 +58,13 @@ export function MemberRatingCard({
 
   useEffect(() => {
     let active = true;
+    const ctrl = new AbortController();
     fetch(
       `/api/t/${encodeURIComponent(slug)}/ratings?targetMemberId=${target.id}`,
       {
         headers: buildTenantFetchHeaders(),
         cache: 'no-store',
+        signal: ctrl.signal,
       }
     )
       .then(async (res) => {
@@ -78,11 +80,15 @@ export function MemberRatingCard({
           setReview('');
         }
       })
+      .catch(() => {
+        // ignore network/abort error so spinner never hangs
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
+      ctrl.abort();
     };
   }, [slug, target.id]);
 

@@ -177,6 +177,7 @@ export interface ChatRoomDTO {
   micMinLikes: number;
   isTemporary: boolean;
   isFrozen: boolean;
+  slowModeSeconds?: number;
   isDefault: boolean;
   iconMediaId: string | null;
   color: string;
@@ -203,6 +204,49 @@ export interface StoryDTO {
   canDelete: boolean;
   expiresAt: string;
   createdAt: string;
+}
+
+export interface MemberMomentCommentDTO {
+  id: number;
+  momentId: number;
+  authorMemberId: number;
+  authorNickname: string;
+  authorAvatarMediaId: string | null;
+  authorNickColor: string;
+  authorRankNameAr: string;
+  content: string;
+  canDelete: boolean;
+  createdAt: string;
+}
+
+export interface MemberMomentDTO {
+  id: number;
+  authorMemberId: number;
+  caption: string | null;
+  mediaId: string | null;
+  mediaType: 'image' | 'video' | null;
+  likesCount: number;
+  commentsCount: number;
+  likedByMe: boolean;
+  canDelete: boolean;
+  comments: MemberMomentCommentDTO[];
+  createdAt: string;
+}
+
+export interface MemberGalleryItemDTO {
+  id: string;
+  source: 'moment' | 'wall';
+  mediaId: string;
+  mediaType: 'image' | 'video';
+  caption: string | null;
+  createdAt: string;
+}
+
+export interface BlockedMomentViewerDTO {
+  memberId: number;
+  nickname: string;
+  avatarMediaId: string | null;
+  blockedAt: string;
 }
 
 export interface RoomMicDTO {

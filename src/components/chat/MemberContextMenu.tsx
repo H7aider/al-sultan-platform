@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { getAvatarInitial } from '@/lib/avatar-initial';
 import {
   AtSign,
   Ban,
   Bell,
+  Camera,
   Check,
   Copy,
   Crown,
@@ -17,16 +18,19 @@ import {
   Headphones,
   Heart,
   History,
+  Image as ImageIcon,
   Lock,
   Megaphone,
   MessageCircle,
   Mic,
   Phone,
   Shield,
+  ShieldOff,
   Sparkles,
   Star,
   Trash2,
   Upload,
+  User,
   UserCog,
   UserX,
   Video,
@@ -34,15 +38,24 @@ import {
   X,
 } from 'lucide-react';
 import { getCountryInfo } from '@/lib/countries';
+import type { LikeRequirementsConfig } from '@/lib/like-gates';
 import { getNickGradientClass } from '@/lib/name-gradients';
 import { canActOnTarget, getMemberClickMenu, hasPermission } from '@/lib/permissions';
+import {
+  buildMotivationalUnlockMessage,
+  getRequiredLikesForFeature,
+} from '@/lib/unlock-guidance';
 import { CountryFlag } from './CountryFlag';
 import { buildTenantFetchHeaders } from './fingerprint';
 import { uploadTenantMediaClient } from './media-client';
+import { MemberGalleryTab, MemberMomentsTab } from './MemberMomentsGallery';
 import type {
+  BlockedMomentViewerDTO,
   ChatMemberDTO,
   ChatRoomDTO,
   GiftDTO,
+  MemberGalleryItemDTO,
+  MemberMomentDTO,
   NameGiftDTO,
   SerializableViewer,
   TenantRankDTO,
@@ -57,6 +70,7 @@ interface MemberContextMenuProps {
   gifts: GiftDTO[];
   nameGifts?: NameGiftDTO[];
   ignoredIds: number[];
+  likeRequirements?: LikeRequirementsConfig;
   memberCardRatingSlot?: (member: ChatMemberDTO) => React.ReactNode;
   onOpenGiftModal?: (targetMember: ChatMemberDTO) => void;
   onQuickMention?: (target: ChatMemberDTO) => void;
@@ -77,6 +91,7 @@ export function MemberContextMenu({
   gifts,
   nameGifts = [],
   ignoredIds,
+  likeRequirements,
   memberCardRatingSlot,
   onOpenGiftModal,
   onQuickMention,
@@ -91,6 +106,87 @@ export function MemberContextMenu({
   const [busy, setBusy] = useState(false);
   const [copiedNum, setCopiedNum] = useState(false);
   const [silentNameGift, setSilentNameGift] = useState(false);
+  const [profileTab, setProfileTab] = useState<'info' | 'moments' | 'gallery'>('info');
+
+  // Moments & Media Gallery state for this member profile
+  const [momentsLoading, setMomentsLoading] = useState(true);
+  const [moments, setMoments] = useState<MemberMomentDTO[]>([]);
+  const [gallery, setGallery] = useState<MemberGalleryItemDTO[]>([]);
+  const [blockedUsers, setBlockedUsers] = useState<BlockedMomentViewerDTO[]>([]);
+  const [isBlockedFromMoments, setIsBlockedFromMoments] = useState(false);
+  const [isTargetBlockedByMe, setIsTargetBlockedByMe] = useState(false);
+  const [canPostMoments, setCanPostMoments] = useState(false);
+  const [momentsLockReason, setMomentsLockReason] = useState<string | null>(null);
+
+  const isSelf = target.id === viewer.memberId;
+
+  const loadMomentsAndGallery = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `/api/t/${encodeURIComponent(slug)}/members/${target.id}/moments`,
+        {
+          headers: buildTenantFetchHeaders(),
+          cache: 'no-store',
+        }
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        isBlockedViewer?: boolean;
+        isTargetBlockedByMe?: boolean;
+        moments?: MemberMomentDTO[];
+        gallery?: MemberGalleryItemDTO[];
+        blockedUsers?: BlockedMomentViewerDTO[];
+        canPost?: boolean;
+        lockReason?: string | null;
+      };
+      setIsBlockedFromMoments(Boolean(data.isBlockedViewer));
+      setIsTargetBlockedByMe(Boolean(data.isTargetBlockedByMe));
+      setMoments(data.moments ?? []);
+      setGallery(data.gallery ?? []);
+      setBlockedUsers(data.blockedUsers ?? []);
+      setCanPostMoments(Boolean(data.canPost));
+      setMomentsLockReason(data.lockReason ?? null);
+    } catch {
+      // ignore transient fetch errors
+    } finally {
+      setMomentsLoading(false);
+    }
+  }, [slug, target.id]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setMomentsLoading(true);
+      setProfileTab('info');
+      void loadMomentsAndGallery();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [loadMomentsAndGallery]);
+
+  async function handleToggleBlockTargetFromMyMoments() {
+    if (isSelf || busy) return;
+    setBusy(true);
+    try {
+      const nextBlock = !isTargetBlockedByMe;
+      const res = await fetch(
+        `/api/t/${encodeURIComponent(slug)}/members/${viewer.memberId}/moments/block`,
+        {
+          method: 'POST',
+          headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+          body: JSON.stringify({ targetMemberId: target.id, block: nextBlock }),
+        }
+      );
+      if (res.ok) {
+        setIsTargetBlockedByMe(nextBlock);
+        setFeedback(
+          nextBlock
+            ? `🚫 تم حظر ${target.nickname} من مشاهدة لحظاتك ومعرضك`
+            : `✅ تم فك الحظر عن ${target.nickname} — يمكنه مشاهدة لحظاتك مجدداً`
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
 
   // Active sub-dialog inside extended/regular flows
   const [subPanel, setSubPanel] = useState<string | null>(null);
@@ -481,7 +577,7 @@ export function MemberContextMenu({
                 alt={target.activeNameGiftName || 'هدية'}
                 title={target.activeNameGiftName || 'هدية اسم'}
                 data-testid="profile-active-name-gift"
-                className="h-6 w-6 shrink-0 object-contain"
+                className="h-8 w-8 shrink-0 object-contain drop-shadow"
               />
             )}
             {target.bannerMediaId ? (
@@ -619,7 +715,119 @@ export function MemberContextMenu({
               ))}
             </div>
           )}
+
+          {/* Luxury 3-Tab Switcher: الملف • اللحظات • المعرض */}
+          <div
+            data-testid="profile-tabs-bar"
+            className="mt-4 grid grid-cols-3 gap-1.5 rounded-2xl border border-white/10 bg-slate-950/75 p-1"
+          >
+            <button
+              type="button"
+              data-testid="profile-tab-info"
+              onClick={() => setProfileTab('info')}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition ${
+                profileTab === 'info'
+                  ? 'bg-amber-500 text-slate-950 shadow'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <User className="h-3.5 w-3.5" />
+              <span>الملف</span>
+            </button>
+            <button
+              type="button"
+              data-testid="profile-tab-moments"
+              onClick={() => setProfileTab('moments')}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition ${
+                profileTab === 'moments'
+                  ? 'bg-amber-500 text-slate-950 shadow'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <Camera className="h-3.5 w-3.5" />
+              <span>اللحظات</span>
+              {moments.length > 0 && (
+                <span
+                  className={`rounded-full px-1.5 text-[10px] ${
+                    profileTab === 'moments'
+                      ? 'bg-slate-950/20 text-slate-950'
+                      : 'bg-amber-500/20 text-amber-300'
+                  }`}
+                >
+                  {moments.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              data-testid="profile-tab-gallery"
+              onClick={() => setProfileTab('gallery')}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition ${
+                profileTab === 'gallery'
+                  ? 'bg-amber-500 text-slate-950 shadow'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <ImageIcon className="h-3.5 w-3.5" />
+              <span>المعرض</span>
+              {gallery.length > 0 && (
+                <span
+                  className={`rounded-full px-1.5 text-[10px] ${
+                    profileTab === 'gallery'
+                      ? 'bg-slate-950/20 text-slate-950'
+                      : 'bg-sky-500/20 text-sky-300'
+                  }`}
+                >
+                  {gallery.length}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
+
+        {/* Tab 2: اللحظات (Moments Timeline + Comments + Likes + Block Privacy) */}
+        {profileTab === 'moments' && (
+          <MemberMomentsTab
+            slug={slug}
+            targetMemberId={target.id}
+            isSelf={isSelf}
+            loading={momentsLoading}
+            isBlockedViewer={isBlockedFromMoments}
+            moments={moments}
+            blockedUsers={blockedUsers}
+            canPost={canPostMoments}
+            lockReason={momentsLockReason}
+            onMomentsChanged={loadMomentsAndGallery}
+          />
+        )}
+
+        {/* Tab 3: المعرض (Unified Photos & Videos Grid + Fullscreen Lightbox) */}
+        {profileTab === 'gallery' && (
+          <MemberGalleryTab
+            slug={slug}
+            loading={momentsLoading}
+            isBlockedViewer={isBlockedFromMoments}
+            gallery={gallery}
+          />
+        )}
+
+        {/* Tab 1: الملف (Profile Info, Rating, Actions & Staff Moderation) */}
+        {profileTab === 'info' && (
+          <>
+        {/* Clean Self-View Quick CTA */}
+        {isSelf && (
+          <div className="mb-3">
+            <button
+              type="button"
+              data-testid="self-share-moment-cta"
+              onClick={() => setProfileTab('moments')}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/45 bg-gradient-to-l from-amber-500/20 to-rose-500/15 py-2.5 text-xs font-extrabold text-amber-200 hover:from-amber-500/30 hover:to-rose-500/25 transition"
+            >
+              <Camera className="h-4 w-4 text-amber-300" />
+              <span>شارك لحظة جديدة (صورة / فيديو) في ملفك ومعرضك ✨</span>
+            </button>
+          </div>
+        )}
 
         {/* Name Gift Award Picker (for Staff holding SEND_GIFT) */}
         {canAwardNameGift && (
@@ -834,31 +1042,82 @@ export function MemberContextMenu({
           </div>
         )}
 
-        {/* Quick WebRTC Call Buttons */}
-        {target.id !== viewer.memberId && !isIgnored && (
-          <div className="mb-3 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                onStartCall(target, 'audio');
-                onClose();
-              }}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/15 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition"
-            >
-              <Phone className="h-3.5 w-3.5" />
-              <span>اتصال صوتي</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onStartCall(target, 'video');
-                onClose();
-              }}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/15 py-2 text-xs font-bold text-indigo-300 hover:bg-indigo-500/25 transition"
-            >
-              <Video className="h-3.5 w-3.5" />
-              <span>مكالمة فيديو</span>
-            </button>
+        {/* Quick WebRTC Call Buttons (with smart motivational like-gate guidance!) */}
+        {!isSelf && !isIgnored && (
+          <div className="mb-3 space-y-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const reqLikes = getRequiredLikesForFeature(likeRequirements, 'voiceCall');
+                  const bypass =
+                    viewer.platformRole === 'super_admin' || viewer.rankWeight >= 50;
+                  if (!bypass && reqLikes > 0 && viewer.likesCount < reqLikes) {
+                    setFeedback(
+                      buildMotivationalUnlockMessage({
+                        feature: 'voiceCall',
+                        isGuest: viewer.isGuest,
+                        currentLikes: viewer.likesCount,
+                        requiredLikes: reqLikes,
+                      })
+                    );
+                    return;
+                  }
+                  onStartCall(target, 'audio');
+                  onClose();
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/15 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition"
+              >
+                <Phone className="h-3.5 w-3.5" />
+                <span>اتصال صوتي</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const reqLikes = getRequiredLikesForFeature(likeRequirements, 'videoCall');
+                  const bypass =
+                    viewer.platformRole === 'super_admin' || viewer.rankWeight >= 50;
+                  if (!bypass && reqLikes > 0 && viewer.likesCount < reqLikes) {
+                    setFeedback(
+                      buildMotivationalUnlockMessage({
+                        feature: 'videoCall',
+                        isGuest: viewer.isGuest,
+                        currentLikes: viewer.likesCount,
+                        requiredLikes: reqLikes,
+                      })
+                    );
+                    return;
+                  }
+                  onStartCall(target, 'video');
+                  onClose();
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/15 py-2 text-xs font-bold text-indigo-300 hover:bg-indigo-500/25 transition"
+              >
+                <Video className="h-3.5 w-3.5" />
+                <span>مكالمة فيديو</span>
+              </button>
+            </div>
+
+            {!viewer.isGuest && (
+              <button
+                type="button"
+                disabled={busy}
+                data-testid="toggle-block-target-moments-btn"
+                onClick={() => void handleToggleBlockTargetFromMyMoments()}
+                className={`w-full inline-flex items-center justify-center gap-1.5 rounded-xl border py-1.5 text-[11px] font-bold transition ${
+                  isTargetBlockedByMe
+                    ? 'border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                    : 'border-white/10 bg-slate-950/60 text-slate-300 hover:border-amber-400/40 hover:text-amber-200'
+                }`}
+              >
+                <ShieldOff className="h-3.5 w-3.5" />
+                <span>
+                  {isTargetBlockedByMe
+                    ? 'محظور من مشاهدة لحظاتك — اضغط لفك الحظر'
+                    : 'حظر هذا العضو من مشاهدة لحظاتي ومعرضي'}
+                </span>
+              </button>
+            )}
           </div>
         )}
 
@@ -868,7 +1127,8 @@ export function MemberContextMenu({
           </div>
         )}
 
-        {/* STRICTLY 4 BASIC BUTTONS */}
+        {/* STRICTLY 4 BASIC BUTTONS (hidden on clean Self-View!) */}
+        {!isSelf && (
         <div
           data-testid="member-basic-actions"
           className="grid grid-cols-2 gap-2"
@@ -899,6 +1159,7 @@ export function MemberContextMenu({
             );
           })}
         </div>
+        )}
 
         {/* Alert inline form */}
         {subPanel === 'alert' && (
@@ -949,8 +1210,8 @@ export function MemberContextMenu({
           </form>
         )}
 
-        {/* EXTENDED 4x OWNER / ADMIN MENU (ONLY RENDERED WHEN mode === 'extended') */}
-        {menu.mode === 'extended' && (
+        {/* EXTENDED 4x OWNER / ADMIN MENU (ONLY RENDERED WHEN mode === 'extended' AND NOT viewing self!) */}
+        {menu.mode === 'extended' && !isSelf && (
           <div data-testid="member-extended-groups" className="mt-5 space-y-4 border-t border-white/10 pt-4">
             {menu.extendedGroups.map((group) => (
               <div key={group.groupKey} data-testid={`extended-group-${group.groupKey}`}>
@@ -1589,6 +1850,8 @@ export function MemberContextMenu({
               </div>
             )}
           </div>
+        )}
+          </>
         )}
         </div>
       </div>

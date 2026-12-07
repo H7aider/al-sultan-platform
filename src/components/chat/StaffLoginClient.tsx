@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -36,7 +36,24 @@ export function StaffLoginClient({ tenant, roster }: StaffLoginClientProps) {
   const router = useRouter();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberStaff, setRememberStaff] = useState(true);
   const [isStealth, setIsStealth] = useState(false);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try {
+        const raw = window.localStorage.getItem(`alsultan_saved_staff_${tenant.slug}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { u?: string; p?: string };
+          if (parsed.u) setUsername(parsed.u);
+          if (parsed.p) setPassword(parsed.p);
+        }
+      } catch {
+        // ignore
+      }
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [tenant.slug]);
   const [destination, setDestination] = useState<'chat' | 'admin'>('chat');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -75,6 +92,17 @@ export function StaffLoginClient({ tenant, roster }: StaffLoginClientProps) {
       if (!res.ok) {
         setErrorMsg(data.error || 'فشل تسجيل دخول الإدارة');
         return;
+      }
+
+      try {
+        const key = `alsultan_saved_staff_${tenant.slug}`;
+        if (rememberStaff) {
+          window.localStorage.setItem(key, JSON.stringify({ u: username.trim(), p: password }));
+        } else {
+          window.localStorage.removeItem(key);
+        }
+      } catch {
+        // ignore
       }
 
       if (destination === 'admin' && data.canAdminPanel) {
@@ -131,10 +159,12 @@ export function StaffLoginClient({ tenant, roster }: StaffLoginClientProps) {
               </label>
               <input
                 type="text"
+                name="username"
+                autoComplete="username"
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="staff_username"
+                placeholder="اكتب اسم المستخدم الإداري"
                 dir="ltr"
                 className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white focus:border-amber-500 focus:outline-none text-left"
               />
@@ -146,6 +176,8 @@ export function StaffLoginClient({ tenant, roster }: StaffLoginClientProps) {
               </label>
               <input
                 type="password"
+                name="password"
+                autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -155,6 +187,28 @@ export function StaffLoginClient({ tenant, roster }: StaffLoginClientProps) {
               />
             </div>
 
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 cursor-pointer">
+              <span className="text-xs font-bold text-slate-200">
+                تذكر بيانات دخول الإدارة على هذا الجهاز
+              </span>
+              <input
+                type="checkbox"
+                checked={rememberStaff}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setRememberStaff(next);
+                  if (!next) {
+                    try {
+                      window.localStorage.removeItem(`alsultan_saved_staff_${tenant.slug}`);
+                    } catch {
+                      // ignore
+                    }
+                  }
+                }}
+                className="alsultan-checkbox"
+              />
+            </label>
+
             <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/60 px-4 py-3 cursor-pointer">
               <div className="flex items-center gap-2">
                 {isStealth ? (
@@ -163,14 +217,14 @@ export function StaffLoginClient({ tenant, roster }: StaffLoginClientProps) {
                   <Eye className="h-4 w-4 text-slate-400" />
                 )}
                 <span className="text-xs font-bold text-white">
-                  الدخول بوضع مخفي (#stealth)
+                  الدخول بوضع مخفي
                 </span>
               </div>
               <input
                 type="checkbox"
                 checked={isStealth}
                 onChange={(e) => setIsStealth(e.target.checked)}
-                className="h-4 w-4 accent-amber-500"
+                className="alsultan-checkbox"
               />
             </label>
 

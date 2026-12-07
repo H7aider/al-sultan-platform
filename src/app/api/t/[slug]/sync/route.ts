@@ -27,7 +27,15 @@ import {
 } from '@/components/chat/server/chat-helpers';
 
 const SYNC_CLEANUP_TTL_MS = 12_000;
-const CHAT_DISCONNECT_STALE_MS = 25_000;
+// Anti-ghost presence cutoff: remove dead occupants from room & online list after 3 minutes (180s)
+const GHOST_PRESENCE_CUTOFF_MS = 180_000;
+// Decoupled session survival windows:
+// - Guests stay resumable for 5 minutes (300s) during Wi-Fi switches / mobile background
+// - Registered Members & Staff stay resumable for 15 minutes (900s)
+// - True tab close (`closingAt`) gives a 10-minute (600s) grace window to reopen without re-entering credentials
+const GUEST_SESSION_STALE_MS = 300_000;
+const MEMBER_SESSION_STALE_MS = 900_000;
+const TAB_CLOSE_GRACE_MS = 600_000;
 const lastTenantCleanupAt = new Map<number, number>();
 
 function shouldRunPeriodicCleanup(tenantId: number, nowMs = Date.now()): boolean {
@@ -57,8 +65,16 @@ export async function GET(
     const authCtx = await requireTenantAuth(req, slug);
     const { scope, tenant } = authCtx;
 
-    // Auto-logout if the caller's session went offline/disconnected for > 25s
-    if (Date.now() - authCtx.sessionLastActiveAt.getTime() > CHAT_DISCONNECT_STALE_MS) {
+    // Decoupled session revocation:
+    // - Only revoke if tab-close grace (>10m) expired OR inactivity exceeded Guest (5m) / Member (15m) limit
+    const nowMs = Date.now();
+    const maxIdleMs = authCtx.isGuest ? GUEST_SESSION_STALE_MS : MEMBER_SESSION_STALE_MS;
+    const closedExpired =
+      authCtx.sessionClosingAt !== null &&
+      nowMs - authCtx.sessionClosingAt.getTime() > TAB_CLOSE_GRACE_MS;
+    const idleExpired = nowMs - authCtx.sessionLastActiveAt.getTime() > maxIdleMs;
+
+    if (closedExpired || idleExpired) {
       const staleMember = await scope.getMemberById(authCtx.memberId);
       const prevRoomId = staleMember?.currentRoomId ?? null;
       await scope.revokeSession(authCtx.sessionId);
@@ -76,14 +92,14 @@ export async function GET(
         await scope.updateMember(authCtx.memberId, {
           currentRoomId: null,
           isStealth: false,
-          lastSeenAt: new Date(Date.now() - 120_000),
+          lastSeenAt: new Date(Date.now() - 240_000),
         });
         if (prevRoomId) {
           await deleteTempRoomIfEmpty(scope, prevRoomId);
         }
       }
       const res = NextResponse.json(
-        { error: 'تم تسجيل خروجك لانقطاع الاتصال بالشات', code: 'SESSION_REVOKED' },
+        { error: 'انتهت مهلة الاتصال — يرجى الدخول مجدداً', code: 'SESSION_REVOKED' },
         { status: 401 }
       );
       res.cookies.set(clearTenantCookie(tenant.slug));
@@ -97,13 +113,23 @@ export async function GET(
     const afterSignalId = parseCursor(url.searchParams.get('afterSignalId'));
     const afterAlertId = parseCursor(url.searchParams.get('afterAlertId'));
     const afterWallPostId = parseCursor(url.searchParams.get('afterWallPostId'));
+    const autoAwayParam = url.searchParams.get('autoAway');
 
-    // Update caller presence first so cleanupEmptyTempRooms never sees stale lastSeenAt
+    // Update caller presence first (and clear any pending tab-close timestamp!)
     await scope.touchPresence(authCtx.memberId, authCtx.sessionId);
+
+    if (autoAwayParam === '1') {
+      await scope.updateMember(authCtx.memberId, {
+        isAway: true,
+        awaySinceAt: new Date(),
+      });
+    } else if (autoAwayParam === '0') {
+      await scope.touchActivity(authCtx.memberId);
+    }
 
     const runCleanup = shouldRunPeriodicCleanup(tenant.id);
     if (runCleanup) {
-      const staleOccupants = await scope.listStaleRoomOccupants(CHAT_DISCONNECT_STALE_MS);
+      const staleOccupants = await scope.listStaleRoomOccupants(GHOST_PRESENCE_CUTOFF_MS);
       for (const stale of staleOccupants) {
         if (stale.id === authCtx.memberId) continue;
         const staleRoomId = stale.currentRoomId;
@@ -137,7 +163,7 @@ export async function GET(
 
     let effectiveRoomId: number | null = member.isRoomless
       ? null
-      : (member.currentRoomId ?? defaultRoomId);
+      : (member.currentRoomId ?? (queryRoomId > 0 ? queryRoomId : defaultRoomId));
 
     if (effectiveRoomId !== null) {
       const roomExists = await scope.getRoomById(effectiveRoomId);

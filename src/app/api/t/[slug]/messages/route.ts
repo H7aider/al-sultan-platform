@@ -1,4 +1,7 @@
 import { NextResponse } from 'next/server';
+import { and, desc, eq } from 'drizzle-orm';
+import { db } from '@/db';
+import { messages } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth, verifyPassword } from '@/lib/auth';
 import { matchWordFilters } from '@/lib/arabic';
 import { checkLikeRequirement } from '@/lib/like-gates';
@@ -196,6 +199,41 @@ export async function POST(
           { error: 'الغرفة مجمدة مؤقتاً — الكتابة متاحة للإدارة فقط', code: 'ROOM_FROZEN' },
           { status: 403 }
         );
+      }
+
+      const slowSec = Number(room.slowModeSeconds ?? 0);
+      if (
+        slowSec > 0 &&
+        authCtx.rankWeight < 50 &&
+        !hasPermission(authCtx, 'FREEZE_ROOM')
+      ) {
+        const [lastOwn] = await db
+          .select({ createdAt: messages.createdAt })
+          .from(messages)
+          .where(
+            and(
+              eq(messages.tenantId, tenant.id),
+              eq(messages.roomId, roomId),
+              eq(messages.senderMemberId, authCtx.memberId),
+              eq(messages.isDeleted, false)
+            )
+          )
+          .orderBy(desc(messages.id))
+          .limit(1);
+        if (lastOwn) {
+          const elapsedMs = Date.now() - lastOwn.createdAt.getTime();
+          if (elapsedMs < slowSec * 1000) {
+            const waitSec = Math.max(1, Math.ceil((slowSec * 1000 - elapsedMs) / 1000));
+            return NextResponse.json(
+              {
+                error: `🐢 الوضع البطيء مفعّل — يرجى الانتظار ${waitSec} ثانية قبل إرسال رسالتك التالية`,
+                code: 'SLOW_MODE_ACTIVE',
+                details: { retryAfterSeconds: waitSec, slowModeSeconds: slowSec },
+              },
+              { status: 429 }
+            );
+          }
+        }
       }
     }
 
