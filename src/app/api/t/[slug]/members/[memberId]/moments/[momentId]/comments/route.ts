@@ -8,6 +8,13 @@ import {
 } from '@/db/schema';
 import { matchWordFilters } from '@/lib/arabic';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
+import { checkCharLimit } from '@/lib/char-limits';
+import {
+  checkLikeRequirement,
+  getCharBonusFromPurchases,
+  isExemptFromLikeGates,
+} from '@/lib/like-gates';
+import { normalizeProfileMomentsConfig } from '@/lib/profile-moments-config';
 import { getRouteParams } from '@/components/chat/server/chat-helpers';
 import { resolveSocialAuthorsMap } from '@/components/social/server/social-helpers';
 import type { MemberMomentCommentDTO } from '@/components/chat/types';
@@ -71,13 +78,59 @@ export async function POST(
       }
     }
 
+    const [settings, activePurchases] = await Promise.all([
+      scope.getSettings(),
+      scope.listActivePurchasesForMember(authCtx.memberId),
+    ]);
+    const pmCfg = normalizeProfileMomentsConfig(settings?.profileMomentsConfigJson);
+    const isExempt = isExemptFromLikeGates(authCtx);
+
+    if (!isExempt && !pmCfg.enabled) {
+      return NextResponse.json(
+        { error: 'قسم اللحظات والتعليقات متوقف مؤقتاً من إدارة الشات' },
+        { status: 403 }
+      );
+    }
+    if (!isExempt && authCtx.isGuest && !pmCfg.allowGuestsComments) {
+      return NextResponse.json(
+        { error: 'التعليق على اللحظات متاح للأعضاء المسجلين فقط — سجّل عضويتك مجاناً!' },
+        { status: 403 }
+      );
+    }
+
+    const commentGate = checkLikeRequirement({
+      actor: authCtx,
+      currentLikes: member?.likesCount ?? 0,
+      rawRequirements: settings?.likeRequirementsJson,
+      feature: 'momentComment',
+      extraMinimum: pmCfg.minLikesMomentComment,
+      activePurchases,
+    });
+    if (!commentGate.allowed) {
+      return NextResponse.json(
+        { error: commentGate.error, code: 'MIN_LIKES_REQUIRED' },
+        { status: 403 }
+      );
+    }
+
     const body = (await req.json().catch(() => ({}))) as { content?: string };
     let content = typeof body.content === 'string' ? body.content.trim() : '';
     if (!content) {
       return NextResponse.json({ error: 'اكتب تعليقاً قبل الإرسال' }, { status: 400 });
     }
-    if (content.length > 500) {
-      content = content.slice(0, 500);
+    const charCheck = checkCharLimit({
+      text: content,
+      channel: 'comment',
+      likesCount: member?.likesCount ?? 0,
+      isExempt,
+      rawConfig: settings?.charLimitsJson,
+      bonusChars: getCharBonusFromPurchases(activePurchases),
+    });
+    if (!charCheck.ok) {
+      return NextResponse.json(
+        { error: charCheck.error, code: 'CHAR_LIMIT_EXCEEDED', maxChars: charCheck.maxChars },
+        { status: 400 }
+      );
     }
 
     const filters = await scope.listWordFilters();

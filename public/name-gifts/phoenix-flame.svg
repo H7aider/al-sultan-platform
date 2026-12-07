@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+    <defs><linearGradient id="g" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#dc2626"/><stop offset="50%" stop-color="#f97316"/><stop offset="100%" stop-color="#fef08a"/></linearGradient></defs>
+    <path d="M32 6 C42 18 52 25 50 40 C48 52 40 58 32 58 C24 58 14 51 14 38 C14 27 22 20 24 14 C25 22 30 22 32 6 Z" fill="url(#g)">
+      <animate attributeName="d" values="M32 6 C42 18 52 25 50 40 C48 52 40 58 32 58 C24 58 14 51 14 38 C14 27 22 20 24 14 C25 22 30 22 32 6 Z;M32 4 C45 19 53 27 49 41 C47 52 40 58 32 58 C24 58 15 51 15 39 C15 26 21 19 25 12 C27 21 30 20 32 4 Z;M32 6 C42 18 52 25 50 40 C48 52 40 58 32 58 C24 58 14 51 14 38 C14 27 22 20 24 14 C25 22 30 22 32 6 Z" dur="1.3s" repeatCount="indefinite"/>
+    </path>
+    <path d="M32 28 C38 35 41 41 39 48 C37 53 34 55 32 55 C28 55 24 51 25 45 C26 39 29 35 32 28 Z" fill="#fef9c3"/>
+  </svg>

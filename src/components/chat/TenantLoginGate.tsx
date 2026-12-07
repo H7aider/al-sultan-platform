@@ -5,12 +5,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
-  BookOpen,
   Crown,
   Eye,
   EyeOff,
   Headphones,
-  Lock,
   LogIn,
   Shield,
   Sparkles,
@@ -24,6 +22,7 @@ import {
 import { CountryFlag } from './CountryFlag';
 import { getAvatarInitial } from '@/lib/avatar-initial';
 import { getNickGradientClass } from '@/lib/name-gradients';
+import { normalizeLoginDesign } from '@/lib/login-design';
 import type {
   BanNotice,
   BannerDTO,
@@ -50,21 +49,32 @@ export function TenantLoginGate({
   banNotice,
 }: TenantLoginGateProps) {
   const router = useRouter();
+  const design = normalizeLoginDesign(tenant.settings.loginDesign);
+  const isLightCard = design.cardTheme === 'light';
+  const isGlassCard = design.cardTheme === 'glass';
+  const accent = design.accentColor || tenant.settings.primaryColor || '#2563eb';
+  const heroTitle = design.heroTitle || tenant.settings.chatTitle;
+  const heroSubtitle = design.heroSubtitle || tenant.settings.welcomeMessage || '';
+
   const [activeTab, setActiveTab] = useState<AuthTab>(
     tenant.settings.allowGuests ? 'guest' : 'login'
   );
   const [lobby, setLobby] = useState(initialLobby);
 
-  // Guest form (country auto-detected by server from visitor IP)
   const [guestNick, setGuestNick] = useState('');
-
-  // Member login form (auto-restores remembered credentials for effortless return)
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [rememberLogin, setRememberLogin] = useState(true);
   const [isStealth, setIsStealth] = useState(false);
 
-  // Hydrate saved credentials cleanly on client mount (zero SSR hydration mismatch)
+  const [regUsername, setRegUsername] = useState('');
+  const [regNick, setRegNick] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirm, setRegConfirm] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
   useEffect(() => {
     const t = window.setTimeout(() => {
       try {
@@ -82,15 +92,6 @@ export function TenantLoginGate({
     }, 0);
     return () => window.clearTimeout(t);
   }, [tenant.slug]);
-
-  // Register form (country auto-detected by server from visitor IP)
-  const [regUsername, setRegUsername] = useState('');
-  const [regNick, setRegNick] = useState('');
-  const [regPassword, setRegPassword] = useState('');
-  const [regConfirm, setRegConfirm] = useState('');
-
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     getOrCreateDeviceFingerprint();
@@ -117,10 +118,9 @@ export function TenantLoginGate({
           });
         }
       } catch {
-        // ignore transient lobby refresh error
+        // ignore transient refresh error
       }
     }, 8000);
-
     return () => window.clearInterval(timer);
   }, [tenant.slug]);
 
@@ -237,55 +237,117 @@ export function TenantLoginGate({
     }
   }
 
+  const cardSurfaceCls = isLightCard
+    ? 'border-slate-200 bg-white text-slate-900 shadow-xl'
+    : isGlassCard
+      ? 'border-white/15 bg-slate-900/65 text-white shadow-2xl backdrop-blur-xl'
+      : 'border-white/10 bg-slate-900/90 text-white shadow-2xl';
+
+  const inputCls = isLightCard
+    ? 'w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none'
+    : 'w-full rounded-xl border border-white/15 bg-slate-950/80 px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none';
+
+  const labelCls = isLightCard
+    ? 'mb-1 block text-xs font-bold text-slate-700'
+    : 'mb-1 block text-xs font-semibold text-slate-300';
+
+  const heroBgImage =
+    design.heroImageUrl ||
+    (tenant.settings.loginBgMediaId
+      ? `/api/t/${tenant.slug}/media/${tenant.settings.loginBgMediaId}`
+      : '');
+
   return (
-    <div className="relative min-h-screen overflow-hidden px-4 py-6 md:py-10 flex flex-col justify-center">
-      {tenant.settings.loginBgMediaId && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 opacity-20 bg-cover bg-center blur-sm"
-          style={{
-            backgroundImage: `url(/api/t/${tenant.slug}/media/${tenant.settings.loginBgMediaId})`,
-          }}
-        />
-      )}
-
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-30"
+    <div
+      data-testid="falla-login-page"
+      data-login-template={design.templateKey}
+      className="relative min-h-screen flex flex-col"
+      style={{ backgroundColor: design.pageBgColor }}
+    >
+      {/* Falla Al-Khaleej Sleek Top Hero Banner */}
+      <header
+        className="relative overflow-hidden border-b border-black/15 text-white shadow-md"
         style={{
-          background: `radial-gradient(circle at 20% 20%, ${tenant.settings.primaryColor}33, transparent 45%), radial-gradient(circle at 80% 80%, ${tenant.settings.accentColor}33, transparent 45%)`,
+          background: `linear-gradient(135deg, ${design.heroBgFrom}, ${design.heroBgTo})`,
         }}
-      />
+      >
+        {heroBgImage && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-25"
+            style={{ backgroundImage: `url(${heroBgImage})` }}
+          />
+        )}
+        <div className="relative z-10 mx-auto flex max-w-4xl flex-col items-center px-4 py-5 text-center sm:py-6">
+          <div className="flex items-center gap-3">
+            {tenant.logoMediaId ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={`/api/t/${tenant.slug}/media/${tenant.logoMediaId}`}
+                alt={heroTitle}
+                className="h-14 w-14 rounded-2xl object-cover border-2 border-white/30 shadow-lg"
+              />
+            ) : (
+              <div
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-2xl font-black text-white shadow-lg border-2 border-white/25"
+                style={{ backgroundColor: accent }}
+              >
+                {getAvatarInitial(heroTitle, 'س')}
+              </div>
+            )}
+            <div className="text-right">
+              <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white drop-shadow-sm">
+                {heroTitle}
+              </h1>
+              {design.heroBadgeText && (
+                <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-white/95 backdrop-blur">
+                  <Sparkles className="h-3 w-3 text-amber-300" />
+                  <span>{design.heroBadgeText}</span>
+                </span>
+              )}
+            </div>
+          </div>
 
-      <div className="relative z-10 mx-auto w-full max-w-5xl space-y-5">
-        {/* Top Banners */}
+          {heroSubtitle && (
+            <p className="mt-2.5 max-w-2xl text-xs sm:text-sm font-medium text-white/90">
+              {heroSubtitle}
+            </p>
+          )}
+        </div>
+
+        {design.showWelcomeRibbon && design.welcomeRibbonText && (
+          <div className="relative z-10 border-t border-white/10 bg-black/25 px-4 py-1.5 text-center text-[11px] font-bold text-amber-200">
+            {design.welcomeRibbonText}
+          </div>
+        )}
+      </header>
+
+      {/* Main Content */}
+      <main className="relative z-10 mx-auto w-full max-w-4xl flex-1 px-3 py-5 sm:px-4 sm:py-7 space-y-4">
+        {/* Scheduled / Custom Top Banners */}
         {lobby.loginBanners.length > 0 && (
           <div className="space-y-2">
             {lobby.loginBanners.map((b) => {
               const card = b.mediaId ? (
-                <div className="overflow-hidden rounded-2xl border border-white/15 bg-slate-900/70 shadow-lg">
+                <div className="overflow-hidden rounded-2xl border border-black/10 bg-black/5 shadow">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={`/api/t/${tenant.slug}/media/${b.mediaId}`}
                     alt={b.title}
-                    className="max-h-32 w-full object-cover"
+                    className="max-h-28 w-full object-cover"
                   />
                 </div>
               ) : (
                 <div
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-white/15 px-5 py-3.5 text-sm font-semibold text-white shadow-lg"
+                  className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow"
                   style={{
-                    background: `linear-gradient(135deg, ${tenant.settings.primaryColor}cc, ${tenant.settings.accentColor}cc)`,
+                    background: `linear-gradient(135deg, ${design.heroBgFrom}, ${accent})`,
                   }}
                 >
                   <span className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 shrink-0" />
+                    <Sparkles className="h-4 w-4 shrink-0 text-amber-300" />
                     {b.title}
                   </span>
-                  {b.linkUrl && (
-                    <span className="rounded-lg bg-black/25 px-2.5 py-1 text-xs">
-                      التفاصيل
-                    </span>
-                  )}
                 </div>
               );
 
@@ -305,7 +367,7 @@ export function TenantLoginGate({
         {banNotice && (
           <div
             role="alert"
-            className="flex items-start gap-3 rounded-2xl border border-rose-500/40 bg-rose-950/70 p-4 text-rose-100 shadow-lg"
+            className="flex items-start gap-3 rounded-2xl border border-rose-500/40 bg-rose-950/90 p-4 text-rose-100 shadow-lg"
           >
             <AlertTriangle className="h-5 w-5 shrink-0 text-rose-400 mt-0.5" />
             <div className="text-sm">
@@ -320,39 +382,21 @@ export function TenantLoginGate({
           </div>
         )}
 
-        {/* Main Split Card */}
-        <div className="grid gap-5 lg:grid-cols-12">
-          {/* Login Card */}
-          <div className="lg:col-span-7 rounded-3xl border border-white/10 bg-slate-900/85 p-6 md:p-8 shadow-2xl backdrop-blur">
-            <div className="mb-6 flex items-center gap-4">
-              {tenant.logoMediaId ? (
-                <img
-                  src={`/api/t/${tenant.slug}/media/${tenant.logoMediaId}`}
-                  alt={tenant.settings.chatTitle}
-                  className="h-14 w-14 rounded-2xl object-cover border border-white/15 shadow-lg"
-                />
-              ) : (
-                <div
-                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-white text-2xl font-extrabold shadow-lg"
-                  style={{ backgroundColor: tenant.settings.primaryColor }}
-                >
-                  {getAvatarInitial(tenant.settings.chatTitle, 'س')}
-                </div>
-              )}
-              <div>
-                <h1 className="text-2xl font-extrabold text-white">
-                  {tenant.settings.chatTitle}
-                </h1>
-                {tenant.settings.welcomeMessage && (
-                  <p className="mt-1 text-xs md:text-sm text-slate-300">
-                    {tenant.settings.welcomeMessage}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* 3 Tabs */}
-            <div className="mb-6 grid grid-cols-3 gap-2 rounded-2xl bg-slate-950/70 p-1.5 border border-white/5">
+        <div className="grid gap-4 lg:grid-cols-12 items-start">
+          {/* Compact Falla-Style 3-Tab Auth Card */}
+          <div
+            className={`${
+              design.showOnlineCounter ? 'lg:col-span-7' : 'lg:col-span-12 max-w-xl mx-auto w-full'
+            } rounded-2xl border p-5 sm:p-6 ${cardSurfaceCls}`}
+          >
+            {/* 3 Clean Tabs */}
+            <div
+              className={`mb-5 grid grid-cols-3 gap-1.5 rounded-xl p-1 border ${
+                isLightCard
+                  ? 'border-slate-200 bg-slate-100'
+                  : 'border-white/10 bg-slate-950/75'
+              }`}
+            >
               <button
                 type="button"
                 data-testid="tab-guest"
@@ -360,19 +404,17 @@ export function TenantLoginGate({
                   setActiveTab('guest');
                   setErrorMsg(null);
                 }}
-                className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 px-2 text-xs md:text-sm font-bold transition ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-extrabold transition ${
                   activeTab === 'guest'
-                    ? 'text-white shadow-md'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'text-white shadow'
+                    : isLightCard
+                      ? 'text-slate-600 hover:text-slate-900'
+                      : 'text-slate-400 hover:text-white'
                 }`}
-                style={
-                  activeTab === 'guest'
-                    ? { backgroundColor: tenant.settings.primaryColor }
-                    : undefined
-                }
+                style={activeTab === 'guest' ? { backgroundColor: accent } : undefined}
               >
-                <Users className="h-4 w-4" />
-                <span>دخول الزوار</span>
+                <Users className="h-3.5 w-3.5" />
+                <span>{design.guestBtnLabel}</span>
               </button>
 
               <button
@@ -382,19 +424,17 @@ export function TenantLoginGate({
                   setActiveTab('login');
                   setErrorMsg(null);
                 }}
-                className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 px-2 text-xs md:text-sm font-bold transition ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-extrabold transition ${
                   activeTab === 'login'
-                    ? 'text-white shadow-md'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'text-white shadow'
+                    : isLightCard
+                      ? 'text-slate-600 hover:text-slate-900'
+                      : 'text-slate-400 hover:text-white'
                 }`}
-                style={
-                  activeTab === 'login'
-                    ? { backgroundColor: tenant.settings.primaryColor }
-                    : undefined
-                }
+                style={activeTab === 'login' ? { backgroundColor: accent } : undefined}
               >
-                <LogIn className="h-4 w-4" />
-                <span>دخول الأعضاء</span>
+                <LogIn className="h-3.5 w-3.5" />
+                <span>{design.memberBtnLabel}</span>
               </button>
 
               <button
@@ -404,18 +444,16 @@ export function TenantLoginGate({
                   setActiveTab('register');
                   setErrorMsg(null);
                 }}
-                className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 px-2 text-xs md:text-sm font-bold transition ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-extrabold transition ${
                   activeTab === 'register'
-                    ? 'text-white shadow-md'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'text-white shadow'
+                    : isLightCard
+                      ? 'text-slate-600 hover:text-slate-900'
+                      : 'text-slate-400 hover:text-white'
                 }`}
-                style={
-                  activeTab === 'register'
-                    ? { backgroundColor: tenant.settings.primaryColor }
-                    : undefined
-                }
+                style={activeTab === 'register' ? { backgroundColor: accent } : undefined}
               >
-                <UserPlus className="h-4 w-4" />
+                <UserPlus className="h-3.5 w-3.5" />
                 <span>تسجيل عضوية</span>
               </button>
             </div>
@@ -423,25 +461,23 @@ export function TenantLoginGate({
             {errorMsg && (
               <div
                 role="alert"
-                className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/60 px-4 py-2.5 text-sm text-rose-200"
+                className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-xs font-bold text-rose-500"
               >
                 {errorMsg}
               </div>
             )}
 
-            {/* Tab 1: Guest */}
+            {/* Tab 1: Guest (Zero suspicious IP hints!) */}
             {activeTab === 'guest' && (
-              <form onSubmit={handleGuestSubmit} className="space-y-4">
+              <form onSubmit={handleGuestSubmit} className="space-y-3.5">
                 {!tenant.settings.allowGuests ? (
-                  <div className="rounded-xl border border-amber-500/30 bg-amber-950/40 p-4 text-sm text-amber-200">
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs font-bold text-amber-600">
                     دخول الزوار مغلق حالياً في هذا الشات. يمكنك الدخول بحساب عضو أو تسجيل عضوية جديدة.
                   </div>
                 ) : (
                   <>
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-slate-300">
-                        الاسم المستعار
-                      </label>
+                      <label className={labelCls}>الاسم المستعار</label>
                       <input
                         type="text"
                         required
@@ -449,37 +485,28 @@ export function TenantLoginGate({
                         maxLength={40}
                         value={guestNick}
                         onChange={(e) => setGuestNick(e.target.value)}
-                        placeholder="أدخل اسمك المستعار في الدردشة..."
-                        className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                        placeholder="اكتب اسمك المستعار للدخول..."
+                        className={inputCls}
                       />
-                    </div>
-                    <div
-                      data-testid="auto-ip-country-hint"
-                      className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/50 px-3.5 py-2 text-[11px] text-slate-300"
-                    >
-                      <span>🌍</span>
-                      <span>يتم تحديد علم دولتك ورقم دخولك تلقائياً حسب موقعك (IP)</span>
                     </div>
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="w-full rounded-xl py-3 text-sm font-bold text-white shadow-lg transition hover:opacity-95 disabled:opacity-60"
-                      style={{ backgroundColor: tenant.settings.primaryColor }}
+                      className="w-full rounded-xl py-2.5 text-sm font-extrabold text-white shadow-md transition hover:opacity-95 disabled:opacity-60"
+                      style={{ backgroundColor: accent }}
                     >
-                      {submitting ? 'جاري الدخول...' : 'دخول كزائر'}
+                      {submitting ? 'جاري الدخول...' : 'دخول الدردشة'}
                     </button>
                   </>
                 )}
               </form>
             )}
 
-            {/* Tab 2: Member Login */}
+            {/* Tab 2: Member & Staff Unified Login */}
             {activeTab === 'login' && (
-              <form onSubmit={handleLoginSubmit} className="space-y-4">
+              <form onSubmit={handleLoginSubmit} className="space-y-3.5">
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-300">
-                    اسم المستخدم
-                  </label>
+                  <label className={labelCls}>اسم المستخدم</label>
                   <input
                     type="text"
                     name="username"
@@ -487,15 +514,13 @@ export function TenantLoginGate({
                     required
                     value={loginUsername}
                     onChange={(e) => setLoginUsername(e.target.value)}
-                    placeholder="اكتب اسم المستخدم المسجّل"
+                    placeholder="اكتب اسم المستخدم"
                     dir="ltr"
-                    className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none text-left"
+                    className={`${inputCls} text-left`}
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-300">
-                    كلمة المرور
-                  </label>
+                  <label className={labelCls}>كلمة المرور</label>
                   <input
                     type="password"
                     name="password"
@@ -505,85 +530,86 @@ export function TenantLoginGate({
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="••••••••"
                     dir="ltr"
-                    className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none text-left"
+                    className={`${inputCls} text-left`}
                   />
                 </div>
 
-                {/* Remember credentials toggle */}
-                <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 cursor-pointer">
-                  <span className="text-xs font-bold text-slate-200">
-                    تذكر بيانات الدخول تلقائياً على هذا الجهاز
-                  </span>
-                  <input
-                    type="checkbox"
-                    data-testid="remember-login-checkbox"
-                    checked={rememberLogin}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setRememberLogin(next);
-                      if (!next) {
-                        try {
-                          window.localStorage.removeItem(`alsultan_saved_login_${tenant.slug}`);
-                        } catch {
-                          // ignore
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 cursor-pointer text-xs font-bold ${
+                      isLightCard
+                        ? 'border-slate-200 bg-slate-50 text-slate-700'
+                        : 'border-white/10 bg-slate-950/60 text-slate-200'
+                    }`}
+                  >
+                    <span>تذكر بيانات الدخول</span>
+                    <input
+                      type="checkbox"
+                      data-testid="remember-login-checkbox"
+                      checked={rememberLogin}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setRememberLogin(next);
+                        if (!next) {
+                          try {
+                            window.localStorage.removeItem(`alsultan_saved_login_${tenant.slug}`);
+                          } catch {
+                            // ignore
+                          }
                         }
-                      }
-                    }}
-                    className="alsultan-checkbox"
-                  />
-                </label>
+                      }}
+                      className="alsultan-checkbox"
+                    />
+                  </label>
 
-                {/* Stealth login toggle */}
-                <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/60 px-4 py-3 cursor-pointer">
-                  <div className="flex items-center gap-2.5">
-                    {isStealth ? (
-                      <EyeOff className="h-4 w-4 text-amber-400" />
-                    ) : (
-                      <Eye className="h-4 w-4 text-slate-400" />
-                    )}
-                    <div>
-                      <span className="block text-xs font-bold text-white">
-                        دخول بوضع مخفي
-                      </span>
-                      <span className="block text-[11px] text-slate-400">
-                        متاح للمراقبين والسوابر والمالك فقط
-                      </span>
-                    </div>
-                  </div>
-                  <input
-                    id="stealth"
-                    type="checkbox"
-                    checked={isStealth}
-                    onChange={(e) => setIsStealth(e.target.checked)}
-                    className="alsultan-checkbox"
-                  />
-                </label>
+                  <label
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 cursor-pointer text-xs font-bold ${
+                      isLightCard
+                        ? 'border-slate-200 bg-slate-50 text-slate-700'
+                        : 'border-white/10 bg-slate-950/60 text-slate-200'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      {isStealth ? (
+                        <EyeOff className="h-3.5 w-3.5 text-amber-500" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5 opacity-60" />
+                      )}
+                      <span>دخول مخفي</span>
+                    </span>
+                    <input
+                      id="stealth"
+                      type="checkbox"
+                      checked={isStealth}
+                      onChange={(e) => setIsStealth(e.target.checked)}
+                      className="alsultan-checkbox"
+                    />
+                  </label>
+                </div>
 
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full rounded-xl py-3 text-sm font-bold text-white shadow-lg transition hover:opacity-95 disabled:opacity-60"
-                  style={{ backgroundColor: tenant.settings.primaryColor }}
+                  className="w-full rounded-xl py-2.5 text-sm font-extrabold text-white shadow-md transition hover:opacity-95 disabled:opacity-60"
+                  style={{ backgroundColor: accent }}
                 >
-                  {submitting ? 'جاري التحقق...' : 'دخول الأعضاء'}
+                  {submitting ? 'جاري التحقق...' : 'دخول'}
                 </button>
               </form>
             )}
 
             {/* Tab 3: Register */}
             {activeTab === 'register' && (
-              <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+              <form onSubmit={handleRegisterSubmit} className="space-y-3">
                 {!tenant.settings.allowRegistration ? (
-                  <div className="rounded-xl border border-amber-500/30 bg-amber-950/40 p-4 text-sm text-amber-200">
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs font-bold text-amber-600">
                     تسجيل العضويات الجديدة مغلق حالياً من إدارة الشات.
                   </div>
                 ) : (
                   <>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div>
-                        <label className="mb-1 block text-xs font-semibold text-slate-300">
-                          اسم المستخدم (بالإنجليزية)
-                        </label>
+                        <label className={labelCls}>اسم المستخدم (بالإنجليزية)</label>
                         <input
                           type="text"
                           required
@@ -593,13 +619,11 @@ export function TenantLoginGate({
                           onChange={(e) => setRegUsername(e.target.value)}
                           placeholder="ali_2026"
                           dir="ltr"
-                          className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none text-left"
+                          className={`${inputCls} text-left`}
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs font-semibold text-slate-300">
-                          الاسم المستعار الظاهر
-                        </label>
+                        <label className={labelCls}>الاسم المستعار</label>
                         <input
                           type="text"
                           required
@@ -607,17 +631,15 @@ export function TenantLoginGate({
                           maxLength={40}
                           value={regNick}
                           onChange={(e) => setRegNick(e.target.value)}
-                          placeholder="أبو سلطان"
-                          className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                          placeholder="اسمك في الشات"
+                          className={inputCls}
                         />
                       </div>
                     </div>
 
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div>
-                        <label className="mb-1 block text-xs font-semibold text-slate-300">
-                          كلمة المرور
-                        </label>
+                        <label className={labelCls}>كلمة المرور</label>
                         <input
                           type="password"
                           required
@@ -626,13 +648,11 @@ export function TenantLoginGate({
                           onChange={(e) => setRegPassword(e.target.value)}
                           placeholder="6 أحرف فأكثر"
                           dir="ltr"
-                          className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none text-left"
+                          className={`${inputCls} text-left`}
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs font-semibold text-slate-300">
-                          تأكيد كلمة المرور
-                        </label>
+                        <label className={labelCls}>تأكيد كلمة المرور</label>
                         <input
                           type="password"
                           required
@@ -641,160 +661,135 @@ export function TenantLoginGate({
                           onChange={(e) => setRegConfirm(e.target.value)}
                           placeholder="••••••••"
                           dir="ltr"
-                          className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none text-left"
+                          className={`${inputCls} text-left`}
                         />
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/50 px-3.5 py-2 text-[11px] text-slate-300">
-                      <span>🌍</span>
-                      <span>علم دولتك يُحدّد تلقائياً عبر IP ويُمنح لك رقم عضوية دائم محفوظ</span>
                     </div>
 
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="w-full rounded-xl py-3 text-sm font-bold text-white shadow-lg transition hover:opacity-95 disabled:opacity-60"
-                      style={{ backgroundColor: tenant.settings.primaryColor }}
+                      className="w-full rounded-xl py-2.5 text-sm font-extrabold text-white shadow-md transition hover:opacity-95 disabled:opacity-60"
+                      style={{ backgroundColor: accent }}
                     >
-                      {submitting ? 'جاري التسجيل...' : 'إنشاء حساب والدخول'}
+                      {submitting ? 'جاري التسجيل...' : 'إنشاء عضوية والدخول'}
                     </button>
                   </>
                 )}
               </form>
             )}
-
-            {/* White-label Footer Links */}
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4 text-xs text-slate-400">
-              <Link
-                href={`/c/${tenant.slug}/rules`}
-                className="inline-flex items-center gap-1.5 hover:text-white transition"
-              >
-                <BookOpen className="h-3.5 w-3.5" />
-                <span>قوانين الشات</span>
-              </Link>
-              <Link
-                href={`/c/${tenant.slug}/staff-login`}
-                className="inline-flex items-center gap-1.5 hover:text-white transition"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                <span>دخول الإدارة والمراقبين</span>
-              </Link>
-            </div>
           </div>
 
-          {/* Live Lobby Preview */}
-          <div className="lg:col-span-5 rounded-3xl border border-white/10 bg-slate-900/75 p-6 shadow-2xl backdrop-blur flex flex-col">
-            <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
-              <div className="flex items-center gap-2">
-                <span className="relative flex h-2.5 w-2.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
-                </span>
-                <h2 className="text-base font-bold text-white">المتواجدون الآن</h2>
-              </div>
-              <span
-                data-testid="lobby-online-count"
-                className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1 text-xs font-bold text-emerald-300"
+          {/* Live Online Roster Card (toggleable in Visual Login Designer!) */}
+          {design.showOnlineCounter && (
+            <div className={`lg:col-span-5 rounded-2xl border p-4 sm:p-5 flex flex-col ${cardSurfaceCls}`}>
+              <div
+                className={`mb-3 flex items-center justify-between border-b pb-2.5 ${
+                  isLightCard ? 'border-slate-200' : 'border-white/10'
+                }`}
               >
-                {lobby.onlineCount} متصل
-              </span>
-            </div>
-
-            {lobby.onlinePreview.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center py-8 text-center text-slate-400 text-sm">
-                <Users className="h-10 w-10 mb-2 opacity-40" />
-                <p>كن أول المتواجدين في {tenant.settings.chatTitle} الآن!</p>
+                <div className="flex items-center gap-2">
+                  <span className="relative flex h-2.5 w-2.5">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+                  </span>
+                  <h2 className="text-sm font-extrabold">المتواجدون الآن</h2>
+                </div>
+                <span
+                  data-testid="lobby-online-count"
+                  className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-extrabold text-emerald-500"
+                >
+                  {lobby.onlineCount} متصل • {lobby.roomCount} غرف
+                </span>
               </div>
-            ) : (
-              <div className="flex-1 space-y-2 overflow-y-auto max-h-80 pr-1">
-                {lobby.onlinePreview.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 ${
-                      m.isFeaturedVip
-                        ? 'border-amber-400/40 bg-amber-500/10'
-                        : 'border-white/5 bg-slate-950/50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {m.avatarMediaId ? (
-                        <img
-                          src={`/api/t/${tenant.slug}/media/${m.avatarMediaId}`}
-                          alt={m.nickname}
-                          className="h-8 w-8 rounded-full object-cover border border-white/15 shrink-0"
-                        />
-                      ) : (
-                        <div
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
-                          style={{ backgroundColor: m.nickColor || '#38bdf8' }}
-                        >
-                          {getAvatarInitial(m.nickname)}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
+
+              {lobby.onlinePreview.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center py-6 text-center opacity-70 text-xs">
+                  <Users className="h-8 w-8 mb-1.5 opacity-45" />
+                  <p>كن أول المتواجدين في {heroTitle} الآن!</p>
+                </div>
+              ) : (
+                <div className="flex-1 space-y-1.5 overflow-y-auto max-h-72 pl-0.5">
+                  {lobby.onlinePreview.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 ${
+                        isLightCard
+                          ? m.isFeaturedVip
+                            ? 'border-amber-300 bg-amber-50'
+                            : 'border-slate-200 bg-slate-50/70'
+                          : m.isFeaturedVip
+                            ? 'border-amber-400/40 bg-amber-500/10'
+                            : 'border-white/5 bg-slate-950/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {m.avatarMediaId ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={`/api/t/${tenant.slug}/media/${m.avatarMediaId}`}
+                            alt={m.nickname}
+                            className="h-7 w-7 rounded-lg object-cover border border-black/10 shrink-0"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-extrabold text-white"
+                            style={{ backgroundColor: m.nickColor || '#38bdf8' }}
+                          >
+                            {getAvatarInitial(m.nickname)}
+                          </div>
+                        )}
+                        <div className="flex items-center gap-1 min-w-0">
                           {m.activeNameGiftSrc && (
                             /* eslint-disable-next-line @next/next/no-img-element */
                             <img
                               src={m.activeNameGiftSrc}
-                              alt={m.activeNameGiftName || 'هدية'}
-                              className="h-6 w-6 shrink-0 object-contain"
+                              alt=""
+                              className="h-5 w-5 shrink-0 object-contain"
                             />
                           )}
                           <p
-                            className={`truncate text-xs font-bold ${getNickGradientClass(m.nickGradient)}`}
-                            style={m.nickGradient ? undefined : { color: m.nickColor || '#ffffff' }}
+                            className={`truncate text-xs font-extrabold ${getNickGradientClass(m.nickGradient)}`}
+                            style={
+                              m.nickGradient
+                                ? undefined
+                                : {
+                                    color:
+                                      isLightCard &&
+                                      (m.nickColor === '#ffffff' || m.nickColor === '#f8fafc')
+                                        ? '#111827'
+                                        : m.nickColor || (isLightCard ? '#111827' : '#ffffff'),
+                                  }
+                            }
                           >
                             {m.decoratedNick}
                           </p>
                         </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {m.memberNumber && (
-                        <span className="font-mono text-[10px] font-bold text-slate-400">
-                          #{m.memberNumber}
-                        </span>
-                      )}
-                      {m.country && <CountryFlag code={m.country} size={16} />}
-                      {m.platformBadge === 'super_admin' ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold text-amber-300 shrink-0">
-                          <Crown className="h-3 w-3" />
-                          إدارة المنصة
-                        </span>
-                      ) : m.platformBadge === 'support' ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2 py-0.5 text-[10px] font-bold text-cyan-300 shrink-0">
-                          <Headphones className="h-3 w-3" />
-                          دعم فني
-                        </span>
-                      ) : (
-                        <span
-                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border shrink-0"
-                          style={{
-                            color: m.rankColor,
-                            borderColor: `${m.rankColor}55`,
-                            backgroundColor: `${m.rankColor}15`,
-                          }}
-                        >
-                          <Shield className="h-2.5 w-2.5" />
-                          {m.rankNameAr}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {m.memberNumber && (
+                          <span className="font-mono text-[10px] font-bold opacity-65">
+                            #{m.memberNumber}
+                          </span>
+                        )}
+                        {m.country && <CountryFlag code={m.country} size={15} />}
+                        {m.platformBadge === 'super_admin' ? (
+                          <Crown className="h-3.5 w-3.5 text-amber-500" />
+                        ) : m.platformBadge === 'support' ? (
+                          <Headphones className="h-3.5 w-3.5 text-cyan-500" />
+                        ) : (
+                          <Shield className="h-3 w-3" style={{ color: m.rankColor }} />
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="mt-4 rounded-2xl border border-white/10 bg-slate-950/60 p-3.5 text-xs text-slate-300 flex items-center justify-between">
-              <span>الغرف المتاحة</span>
-              <span className="font-bold text-white">{lobby.roomCount} غرفة</span>
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
+          )}
         </div>
-      </div>
+      </main>
     </div>
   );
 }

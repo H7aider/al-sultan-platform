@@ -6,6 +6,10 @@ import { APP_BUILD_VERSION } from '@/lib/app-version';
 import { authErrorResponse, clearTenantCookie, requireTenantAuth } from '@/lib/auth';
 import { hasPermission } from '@/lib/permissions';
 import {
+  hasStoreUnlockForFeature,
+  normalizeLikeRequirements,
+} from '@/lib/like-gates';
+import {
   buildSanitizedRoomsWithCounts,
   checkRoomKickBan,
   cleanupStaleWebrtcAndMics,
@@ -244,7 +248,8 @@ export async function GET(
       wallUnreadStats,
       smileysRows,
       watchSessionsRows,
-      hasGradientPurchase,
+      activePurchases,
+      tenantSettingsRow,
     ] = await Promise.all([
       scope.listRanks(),
       getEnrichedOnlineMembers(scope, {
@@ -278,7 +283,8 @@ export async function GET(
       scope.getWallUnreadStats(afterWallPostId, authCtx.memberId),
       scope.listSmileys(true),
       scope.listActiveWatchSessionsForViewer(effectiveRoomId, authCtx.memberId),
-      scope.hasActivePurchaseEffect(member.id, 'animated_gradient'),
+      scope.listActivePurchasesForMember(member.id),
+      scope.getSettings(),
     ]);
 
     const roomsList = buildSanitizedRoomsWithCounts(allRooms, onlineMembers);
@@ -344,6 +350,8 @@ export async function GET(
           micMinLikes: activeRoomRow.micMinLikes,
           isTemporary: activeRoomRow.isTemporary,
           isFrozen: activeRoomRow.isFrozen,
+          slowModeSeconds: Number(activeRoomRow.slowModeSeconds ?? 0),
+          clearedBeforeMessageId: Number(activeRoomRow.clearedBeforeMessageId ?? 0),
           isDefault: activeRoomRow.isDefault,
           iconMediaId: activeRoomRow.iconMediaId,
           color: activeRoomRow.color,
@@ -354,8 +362,11 @@ export async function GET(
         }
       : null;
 
+    const likeReqs = normalizeLikeRequirements(tenantSettingsRow?.likeRequirementsJson);
     const canUseAnimatedGradient =
-      hasPermission(authCtx, 'ANIMATED_GRADIENT_NAME') || hasGradientPurchase;
+      hasPermission(authCtx, 'ANIMATED_GRADIENT_NAME') ||
+      hasStoreUnlockForFeature(activePurchases, 'animatedGradient') ||
+      (likeReqs.animatedGradient > 0 && member.likesCount >= likeReqs.animatedGradient);
     const selfNameGift = member.activeNameGiftId
       ? nameGiftsMap.get(member.activeNameGiftId) ?? null
       : null;

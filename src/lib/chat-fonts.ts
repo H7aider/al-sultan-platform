@@ -52,7 +52,7 @@ export const CHAT_FONT_OPTIONS: readonly ChatFontOption[] = [
 
 export const DEFAULT_CHAT_FONT_ID = 'cairo';
 export const DEFAULT_CHAT_FONT_SIZE = 14;
-export const MIN_CHAT_FONT_SIZE = 11;
+export const MIN_CHAT_FONT_SIZE = 10;
 export const MAX_CHAT_FONT_SIZE = 22;
 
 const FONT_MAP = new Map<string, ChatFontOption>(

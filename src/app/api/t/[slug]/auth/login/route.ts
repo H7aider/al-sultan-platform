@@ -1,4 +1,7 @@
+import { eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
+import { db } from '@/db';
+import { platformUsers } from '@/db/schema';
 import {
   authErrorResponse,
   buildTenantCookie,
@@ -46,16 +49,119 @@ export async function POST(
       );
     }
 
-    const member = await scope.getMemberByUsername(username);
-    if (!member || !member.isActive || member.isGuest || !member.passwordHash) {
-      return NextResponse.json(
-        { error: 'بيانات الدخول غير صحيحة', code: 'INVALID_CREDENTIALS' },
-        { status: 401 }
-      );
+    let member = await scope.getMemberByUsername(username);
+    let authenticatedViaPlatform = false;
+    let platformUserRow: typeof platformUsers.$inferSelect | null = null;
+
+    if (member && member.isActive && !member.isGuest && member.passwordHash) {
+      const validPassword = await verifyPassword(password, member.passwordHash);
+      if (!validPassword) {
+        return NextResponse.json(
+          { error: 'بيانات الدخول غير صحيحة', code: 'INVALID_CREDENTIALS' },
+          { status: 401 }
+        );
+      }
+    } else {
+      // Also allow chat Owners / Super Admin / Support to log in directly from the regular Member Login tab!
+      const [pu] = await db
+        .select()
+        .from(platformUsers)
+        .where(eq(platformUsers.username, username))
+        .limit(1);
+      if (
+        !pu ||
+        !pu.isActive ||
+        !(await verifyPassword(password, pu.passwordHash))
+      ) {
+        return NextResponse.json(
+          { error: 'بيانات الدخول غير صحيحة', code: 'INVALID_CREDENTIALS' },
+          { status: 401 }
+        );
+      }
+      const isAuthorizedForTenant =
+        pu.role === 'super_admin' ||
+        pu.role === 'support' ||
+        tenant.ownerUserId === pu.id;
+      if (!isAuthorizedForTenant) {
+        return NextResponse.json(
+          { error: 'بيانات الدخول غير صحيحة', code: 'INVALID_CREDENTIALS' },
+          { status: 401 }
+        );
+      }
+      platformUserRow = pu;
+      authenticatedViaPlatform = true;
+      member =
+        (await scope.getMemberByPlatformUserId(pu.id)) ??
+        (await scope.getMemberByUsername(`__platform_super_${pu.id}`)) ??
+        member;
+
+      const profile =
+        pu.profileJson && typeof pu.profileJson === 'object'
+          ? (pu.profileJson as Record<string, unknown>)
+          : {};
+      const chatNick =
+        (typeof profile.chatNickname === 'string' && profile.chatNickname.trim()) ||
+        pu.displayName ||
+        pu.username;
+      const customCountry =
+        typeof profile.country === 'string' && profile.country.trim()
+          ? profile.country.trim().toUpperCase()
+          : 'IQ';
+
+      if (!member) {
+        const ownerRank = await scope.getRankByKey('owner');
+        const defaultRoomIdForNew = await resolveDefaultRoomId(scope);
+        const sysUser = pu.role === 'super_admin' ? `__platform_super_${pu.id}` : pu.username;
+        member = await scope.createMember({
+          platformUserId: pu.id,
+          username: sysUser,
+          nickname: chatNick,
+          decoratedNick: `👑 ${chatNick}`,
+          isGuest: false,
+          rankId: ownerRank?.id ?? null,
+          nickColor:
+            typeof profile.nickColor === 'string' && profile.nickColor
+              ? profile.nickColor
+              : '#f59e0b',
+          nickGradient:
+            typeof profile.nickGradient === 'string' && profile.nickGradient
+              ? profile.nickGradient
+              : null,
+          statusBio:
+            typeof profile.statusBio === 'string' && profile.statusBio
+              ? profile.statusBio
+              : pu.role === 'super_admin'
+                ? 'إدارة المنصة'
+                : 'مؤسس وصاحب الشات',
+          country: customCountry,
+          currentRoomId: defaultRoomIdForNew,
+        });
+      } else if (pu.role === 'super_admin') {
+        member = await scope.updateMember(member.id, {
+          platformUserId: pu.id,
+          nickname: chatNick,
+          decoratedNick: `👑 ${chatNick}`,
+          country: customCountry,
+          nickColor:
+            typeof profile.nickColor === 'string' && profile.nickColor
+              ? profile.nickColor
+              : member.nickColor,
+          nickGradient:
+            profile.nickGradient !== undefined
+              ? (typeof profile.nickGradient === 'string' && profile.nickGradient
+                  ? profile.nickGradient
+                  : null)
+              : member.nickGradient,
+          statusBio:
+            typeof profile.statusBio === 'string' && profile.statusBio
+              ? profile.statusBio
+              : member.statusBio || 'إدارة المنصة',
+          isActive: true,
+        });
+      }
     }
 
-    const validPassword = await verifyPassword(password, member.passwordHash);
-    if (!validPassword) {
+    if (!member || !member.isActive) {
       return NextResponse.json(
         { error: 'بيانات الدخول غير صحيحة', code: 'INVALID_CREDENTIALS' },
         { status: 401 }
@@ -65,11 +171,12 @@ export async function POST(
     const platformRolesMap = member.platformUserId
       ? await getPlatformRolesMap([member.platformUserId])
       : new Map();
-    const pRole = member.platformUserId
-      ? platformRolesMap.get(member.platformUserId) ?? null
-      : null;
+    const pRole =
+      platformUserRow?.role ??
+      (member.platformUserId ? platformRolesMap.get(member.platformUserId) ?? null : null);
     const effectivePlatformRole =
       pRole === 'super_admin' || pRole === 'support' ? pRole : null;
+    void authenticatedViaPlatform;
 
     const clientIp = extractClientIp(req);
     const ipHash = clientIp ? hashIp(clientIp) : null;

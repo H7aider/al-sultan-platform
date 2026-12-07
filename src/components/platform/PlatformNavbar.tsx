@@ -9,6 +9,7 @@ import {
   Home,
   LayoutDashboard,
   LogOut,
+  Pencil,
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ interface PlatformNavbarProps {
     role: PlatformRole;
   };
   activeSection: 'super-admin' | 'support' | 'owner';
+  onEditProfile?: () => void;
 }
 
 const ROLE_META: Record<
@@ -48,6 +50,7 @@ const ROLE_META: Record<
 export default function PlatformNavbar({
   user,
   activeSection,
+  onEditProfile,
 }: PlatformNavbarProps) {
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
@@ -138,22 +141,48 @@ export default function PlatformNavbar({
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-slate-900/70 px-3 py-1.5">
-            <span
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
+          {onEditProfile ? (
+            <button
+              type="button"
+              onClick={onEditProfile}
+              data-testid="navbar-edit-profile-btn"
+              title="تعديل بيانات وهوية حساب المدير الأعلى"
+              className="group flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-slate-900/80 px-3 py-1.5 text-start transition hover:border-amber-400/60 hover:bg-amber-500/10"
             >
-              <RoleIcon className="h-3.5 w-3.5" />
-              <span>{meta.labelAr}</span>
-            </span>
-            <div className="text-start">
-              <div className="text-sm font-semibold text-white">
-                {user.displayName}
+              <span
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
+              >
+                <RoleIcon className="h-3.5 w-3.5" />
+                <span>{meta.labelAr}</span>
+              </span>
+              <div className="text-start">
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-white">
+                  <span>{user.displayName}</span>
+                  <Pencil className="h-3 w-3 text-amber-300 opacity-75 transition group-hover:opacity-100" />
+                </div>
+                <div className="text-[11px] text-slate-400" dir="ltr">
+                  @{user.username}
+                </div>
               </div>
-              <div className="text-[11px] text-slate-400" dir="ltr">
-                @{user.username}
+            </button>
+          ) : (
+            <div className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-slate-900/70 px-3 py-1.5">
+              <span
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
+              >
+                <RoleIcon className="h-3.5 w-3.5" />
+                <span>{meta.labelAr}</span>
+              </span>
+              <div className="text-start">
+                <div className="text-sm font-semibold text-white">
+                  {user.displayName}
+                </div>
+                <div className="text-[11px] text-slate-400" dir="ltr">
+                  @{user.username}
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           <button
             type="button"

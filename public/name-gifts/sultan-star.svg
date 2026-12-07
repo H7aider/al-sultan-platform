@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+    <defs><radialGradient id="g"><stop offset="0%" stop-color="#fffbeb"/><stop offset="55%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#b45309"/></radialGradient></defs>
+    <g transform="translate(32 32)">
+      <polygon points="0,-26 7,-9 25,-9 11,3 16,22 0,11 -16,22 -11,3 -25,-9 -7,-9" fill="url(#g)" stroke="#fef08a" stroke-width="2" stroke-linejoin="round"><animateTransform attributeName="transform" type="rotate" values="0;14;0;-14;0" dur="3.8s" repeatCount="indefinite"/></polygon>
+      <circle r="6" fill="#fff"><animate attributeName="r" values="4;7.5;4" dur="1.5s" repeatCount="indefinite"/></circle>
+    </g>
+  </svg>

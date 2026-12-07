@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fde047"/><stop offset="50%" stop-color="#d97706"/><stop offset="100%" stop-color="#7c2d12"/></linearGradient></defs>
+    <path d="M32 6 L54 14 V32 C54 46 43 55 32 59 C21 55 10 46 10 32 V14 Z" fill="url(#g)" stroke="#fef9c3" stroke-width="2.5"/>
+    <path d="M32 12 L47 18 V31 C47 41 40 48 32 52 C24 48 17 41 17 31 V18 Z" fill="#1e1b4b"/>
+    <g transform="translate(32 32)"><polygon points="0,-13 3.5,-4 13,-3.5 5.5,2.5 8,12 0,6.5 -8,12 -5.5,2.5 -13,-3.5 -3.5,-4" fill="#fbbf24"><animateTransform attributeName="transform" type="scale" values="0.92;1.08;0.92" dur="1.9s" repeatCount="indefinite"/></polygon></g>
+  </svg>

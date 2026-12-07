@@ -4,7 +4,12 @@ import { db } from '@/db';
 import { messages } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth, verifyPassword } from '@/lib/auth';
 import { matchWordFilters } from '@/lib/arabic';
-import { checkLikeRequirement } from '@/lib/like-gates';
+import { checkCharLimit } from '@/lib/char-limits';
+import {
+  checkLikeRequirement,
+  getCharBonusFromPurchases,
+  isExemptFromLikeGates,
+} from '@/lib/like-gates';
 import { fetchTenantMedia } from '@/lib/media';
 import { hasPermission } from '@/lib/permissions';
 import {
@@ -237,12 +242,27 @@ export async function POST(
       }
     }
 
+    const [settings, activePurchases] = await Promise.all([
+      scope.getSettings(),
+      scope.listActivePurchasesForMember(authCtx.memberId),
+    ]);
+
     const rawContent = typeof body.content === 'string' ? body.content.trim() : '';
-    if (rawContent.length > 4000) {
-      return NextResponse.json(
-        { error: 'الرسالة طويلة جداً (الحد الأقصى 4000 حرف)', code: 'MESSAGE_TOO_LONG' },
-        { status: 400 }
-      );
+    if (rawContent.length > 0) {
+      const charCheck = checkCharLimit({
+        text: rawContent,
+        channel: 'publicChat',
+        likesCount: member.likesCount,
+        isExempt: isExemptFromLikeGates(authCtx),
+        rawConfig: settings?.charLimitsJson,
+        bonusChars: getCharBonusFromPurchases(activePurchases),
+      });
+      if (!charCheck.ok) {
+        return NextResponse.json(
+          { error: charCheck.error, code: 'CHAR_LIMIT_EXCEEDED', maxChars: charCheck.maxChars },
+          { status: 400 }
+        );
+      }
     }
 
     const kind = body.kind === 'image' ? 'image' : 'text';
@@ -259,27 +279,27 @@ export async function POST(
     }
 
     if (kind === 'image' || verifiedMediaId) {
-      const canSendPublicImage =
-        authCtx.platformRole === 'super_admin' ||
-        authCtx.rankWeight >= 100 ||
-        hasPermission(authCtx, 'SEND_PUBLIC_IMAGE');
-      if (!canSendPublicImage) {
-        return NextResponse.json(
-          {
-            error: 'لا تملك صلاحية إرسال الصور في الشات العام — متاح للرتب المصرح لها فقط',
-            code: 'SEND_PUBLIC_IMAGE_FORBIDDEN',
-          },
-          { status: 403 }
-        );
-      }
-
-      const settings = await scope.getSettings();
       const imgGate = checkLikeRequirement({
         actor: authCtx,
         currentLikes: member.likesCount,
         rawRequirements: settings?.likeRequirementsJson,
         feature: 'chatImage',
+        activePurchases,
       });
+      const canSendPublicImage =
+        authCtx.platformRole === 'super_admin' ||
+        authCtx.rankWeight >= 100 ||
+        hasPermission(authCtx, 'SEND_PUBLIC_IMAGE') ||
+        (imgGate.allowed && imgGate.unlockedBy === 'store');
+      if (!canSendPublicImage) {
+        return NextResponse.json(
+          {
+            error: 'لا تملك صلاحية إرسال الصور في الشات العام — متاح للرتب المصرح لها أو عبر تذكرة المتجر 🛍️',
+            code: 'SEND_PUBLIC_IMAGE_FORBIDDEN',
+          },
+          { status: 403 }
+        );
+      }
       if (!imgGate.allowed) {
         return NextResponse.json(
           { error: imgGate.error, code: 'MIN_LIKES_REQUIRED' },

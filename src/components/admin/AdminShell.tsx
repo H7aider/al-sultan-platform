@@ -7,6 +7,7 @@ import {
   BarChart3,
   Ban,
   BookOpen,
+  Camera,
   Crown,
   DoorOpen,
   FileText,
@@ -22,6 +23,7 @@ import {
   ShieldBan,
   ShieldCheck,
   ShoppingBag,
+  Sliders,
   Smile,
   Sparkles,
   Users,
@@ -37,6 +39,8 @@ import { GiftsEventsPanel } from './panels/GiftsEventsPanel';
 import { MembersPanel } from './panels/MembersPanel';
 import { ModeratorsPanel } from './panels/ModeratorsPanel';
 import { NameGiftsPanel } from './panels/NameGiftsPanel';
+import { ProfileMomentsAdminPanel } from './panels/ProfileMomentsAdminPanel';
+import { CharLimitsSimulatorPanel } from './panels/CharLimitsSimulatorPanel';
 import { RanksPanel } from './panels/RanksPanel';
 import { RoomsPanel } from './panels/RoomsPanel';
 import { RulesBuilderPanel } from './panels/RulesBuilderPanel';
@@ -60,7 +64,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { key: 'members', label: 'سجل الأعضاء', group: 'r4', icon: Users },
   { key: 'moderators', label: 'سجل المراقبين', group: 'r4', icon: ShieldCheck },
   { key: 'ranks', label: 'إدارة الدرجات والرتب', group: 'r4', icon: Award },
-  { key: 'banners', label: 'إدارة ورفع البنرات', group: 'r4', icon: ImageIcon },
+  { key: 'banners', label: 'محرر صفحة الدخول والبنرات', group: 'r4', icon: ImageIcon },
   { key: 'vip-names', label: 'الأسماء المميزة VIP', group: 'r4', icon: Crown },
   { key: 'word-filters', label: 'حظر الكلمات والفلاتر', group: 'r4', icon: ShieldBan },
   { key: 'rules', label: 'منشئ صفحة القوانين', group: 'r4', icon: BookOpen },
@@ -72,6 +76,8 @@ const NAV_ITEMS: readonly NavItem[] = [
   { key: 'theme', label: 'استوديو المظهر والهوية', group: '10x', icon: Palette },
   { key: 'rooms', label: 'مدير الغرف', group: '10x', icon: DoorOpen },
   { key: 'wall-manager', label: 'مدير الجدار', group: '10x', icon: Sparkles },
+  { key: 'profile-moments', label: 'مدير الملف الشخصي واللحظات', group: '10x', icon: Camera },
+  { key: 'char-limits', label: 'محاكي حدود الحروف واللايكات', group: '10x', icon: Sliders },
   { key: 'store-economy', label: 'المتجر واقتصاد النقاط', group: '10x', icon: ShoppingBag },
   { key: 'announcements', label: 'مدير التنبيهات والإعلانات', group: '10x', icon: Megaphone },
   { key: 'bans', label: 'مركز الحظر', group: '10x', icon: Ban },
@@ -321,6 +327,12 @@ export function AdminShell({
           {activeTab === 'theme' && <ThemeStudioPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'rooms' && <RoomsPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'wall-manager' && <WallManagerPanel slug={slug} onNotify={onNotify} />}
+          {activeTab === 'profile-moments' && (
+            <ProfileMomentsAdminPanel slug={slug} onNotify={onNotify} />
+          )}
+          {activeTab === 'char-limits' && (
+            <CharLimitsSimulatorPanel slug={slug} onNotify={onNotify} />
+          )}
           {activeTab === 'store-economy' && <StoreEconomyPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'announcements' && <AnnouncementsPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'bans' && <BansPanel slug={slug} onNotify={onNotify} />}

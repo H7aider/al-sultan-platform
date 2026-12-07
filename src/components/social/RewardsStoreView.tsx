@@ -2,25 +2,45 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowLeftRight,
   CheckCircle2,
   Clock,
   Flame,
+  Heart,
   Loader2,
   ShoppingBag,
   Sparkles,
   Star,
+  Trophy,
 } from 'lucide-react';
 import { buildTenantFetchHeaders } from '@/components/chat/fingerprint';
+import { getAvatarInitial } from '@/lib/avatar-initial';
 import { getNickGradientClass } from '@/lib/name-gradients';
+import type { ResolvedCharLimits } from '@/lib/char-limits';
 import type { PointsEconomyConfig } from '@/lib/points-economy';
 import type {
+  DailyHonorEntryDTO,
   MemberPurchaseDTO,
   MemberStreakDTO,
+  NameGiftDTO,
   StoreItemDTO,
 } from '@/components/chat/types';
 
 interface RewardsApiPayload {
   points: number;
+  likesCount: number;
+  dailyLikesBoughtToday: number;
+  remainingLikesCanBuyToday: number;
+  charLimitsSummary?: ResolvedCharLimits;
+  nextPermissionUnlock?: {
+    key: string;
+    labelAr: string;
+    requiredLikes: number;
+    currentLikes: number;
+    remainingLikes: number;
+  } | null;
+  honorBoard?: DailyHonorEntryDTO[];
+  purchasableNameGifts?: NameGiftDTO[];
   streak: MemberStreakDTO;
   economy: PointsEconomyConfig;
   storeItems: StoreItemDTO[];
@@ -107,7 +127,7 @@ export function RewardsStoreView({
     return (
       <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-400">
         <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
-        <span>جاري تحميل المتجر وسلسلة الحضور اليومي...</span>
+        <span>جاري تحميل المتجر ولوحة الشرف وسلسلة الحضور...</span>
       </div>
     );
   }
@@ -120,12 +140,27 @@ export function RewardsStoreView({
     );
   }
 
-  const { points, streak, economy, storeItems, activePurchases } = data;
+  const {
+    points,
+    likesCount,
+    remainingLikesCanBuyToday,
+    charLimitsSummary,
+    nextPermissionUnlock,
+    honorBoard = [],
+    purchasableNameGifts = [],
+    streak,
+    economy,
+    storeItems,
+    activePurchases,
+  } = data;
+
+  const medals = ['🥇', '🥈', '🥉'];
 
   return (
     <div className="space-y-4" data-testid="rewards-store-view">
       {feedback && (
         <div
+          data-testid="rewards-feedback-banner"
           className={`rounded-xl border px-3.5 py-2.5 text-xs font-bold ${
             feedback.type === 'ok'
               ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
@@ -134,6 +169,139 @@ export function RewardsStoreView({
         >
           {feedback.text}
         </div>
+      )}
+
+      {/* 0. Daily Honor Board — Star of the Day Top 3 */}
+      {honorBoard.length > 0 && (
+        <section
+          data-testid="daily-honor-board"
+          className="rounded-2xl border border-amber-400/35 bg-gradient-to-l from-amber-500/15 via-slate-900/95 to-yellow-500/10 p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Trophy className="h-4 w-4 text-amber-400" />
+              <h3 className="text-sm font-extrabold text-white">
+                لوحة الشرف ونجم اليوم 🌟
+              </h3>
+            </div>
+            <span className="text-[10px] font-bold text-amber-300">
+              مكافأة نقاط تلقائية يومياً للأكثر تفاعلاً ولايكات!
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {honorBoard.map((entry, idx) => (
+              <div
+                key={entry.memberId}
+                className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 ${
+                  idx === 0
+                    ? 'border-amber-400/50 bg-amber-500/15'
+                    : 'border-white/10 bg-slate-950/75'
+                }`}
+              >
+                <span className="text-lg shrink-0">{medals[idx] ?? '⭐'}</span>
+                {entry.avatarMediaId ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={`/api/t/${slug}/media/${entry.avatarMediaId}`}
+                    alt={entry.nickname}
+                    className="h-8 w-8 rounded-lg object-cover border border-white/15 shrink-0"
+                  />
+                ) : (
+                  <div
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white"
+                    style={{ backgroundColor: entry.nickColor }}
+                  >
+                    {getAvatarInitial(entry.nickname)}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-extrabold text-white">
+                    {entry.decoratedNick}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    ❤️ {entry.likesToday} • 💬 {entry.messagesToday}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Next Permission Unlock & Active Char Limits Progress Card */}
+      {(nextPermissionUnlock || charLimitsSummary) && (
+        <section
+          data-testid="member-unlock-progress-card"
+          className="rounded-2xl border border-indigo-400/30 bg-slate-900/85 p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-extrabold text-white">
+              📊 رصيدك وتقدمك نحو الصلاحيات وحدود الحروف
+            </span>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full bg-rose-500/15 border border-rose-400/35 px-2.5 py-0.5 font-extrabold text-rose-300">
+                ❤️ {likesCount} لايك
+              </span>
+              <span className="rounded-full bg-amber-500/15 border border-amber-400/35 px-2.5 py-0.5 font-extrabold text-amber-300">
+                ⭐ {points} نقطة
+              </span>
+            </div>
+          </div>
+
+          {nextPermissionUnlock && (
+            <div className="rounded-xl border border-white/10 bg-slate-950/70 p-3 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-indigo-200">
+                  الصلاحية التالية: {nextPermissionUnlock.labelAr}
+                </span>
+                <span className="font-extrabold text-rose-300">
+                  {nextPermissionUnlock.currentLikes} / {nextPermissionUnlock.requiredLikes} ❤️
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-gradient-to-l from-rose-500 to-amber-400 transition-all"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        (nextPermissionUnlock.currentLikes /
+                          Math.max(1, nextPermissionUnlock.requiredLikes)) *
+                          100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+              <p className="text-[11px] text-slate-400">
+                متبقي {nextPermissionUnlock.remainingLikes} لايك — يمكنك جمعها أو تحويل نقاطك إلى لايكات أدناه أو شراء تذكرة فتح فورية!
+              </p>
+            </div>
+          )}
+
+          {charLimitsSummary && !charLimitsSummary.isUnlimited && (
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 text-center">
+              {(
+                [
+                  ['العام', charLimitsSummary.limits.publicChat],
+                  ['الخاص', charLimitsSummary.limits.privateChat],
+                  ['الحائط', charLimitsSummary.limits.wallPost],
+                  ['اللحظات', charLimitsSummary.limits.moment],
+                  ['التعليقات', charLimitsSummary.limits.comment],
+                  ['الحالة', charLimitsSummary.limits.bio],
+                ] as const
+              ).map(([lbl, val]) => (
+                <div
+                  key={lbl}
+                  className="rounded-xl border border-white/10 bg-slate-950/60 py-1.5 px-1"
+                >
+                  <div className="text-[10px] text-slate-400">{lbl}</div>
+                  <div className="text-xs font-black text-amber-300">{val} حرف</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       {/* 1. Daily Streak & Smart Missions */}
@@ -149,7 +317,8 @@ export function RewardsStoreView({
                   سلسلة الحضور اليومي: {streak.currentStreak} يوم 🔥
                 </h3>
                 <p className="text-[11px] text-amber-200/90">
-                  أطول سلسلة لك: {streak.longestStreak} يوم • كل 7 أيام متتالية تمنحك +{economy.streak7BonusPoints} نقطة إضافية!
+                  أطول سلسلة لك: {streak.longestStreak} يوم • كل 7 أيام متتالية تمنحك +
+                  {economy.streak7BonusPoints} نقطة إضافية!
                 </p>
               </div>
             </div>
@@ -182,7 +351,6 @@ export function RewardsStoreView({
             </button>
           </div>
 
-          {/* 4 Smart Daily Missions */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {streak.missions.map((m) => {
               const pct = Math.min(100, Math.round((m.progress / Math.max(1, m.target)) * 100));
@@ -237,12 +405,72 @@ export function RewardsStoreView({
         </section>
       )}
 
+      {/* 2. Points -> Likes Exchange Desk */}
+      {economy.storeEnabled && economy.pointsToLikeEnabled && (
+        <section
+          data-testid="points-to-likes-exchange-desk"
+          className="rounded-2xl border border-rose-400/35 bg-gradient-to-l from-rose-500/15 via-slate-900/90 to-amber-500/10 p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ArrowLeftRight className="h-4 w-4 text-rose-400" />
+              <h3 className="text-sm font-extrabold text-white">
+                تبديل النقاط إلى لايكات ❤️ (لفتح الصلاحيات ورفع حد الحروف)
+              </h3>
+            </div>
+            <span className="rounded-full bg-rose-500/20 px-2.5 py-0.5 text-[11px] font-extrabold text-rose-200">
+              كل {economy.pointsPerPurchasedLike} نقطة = 1 لايك
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {[1, 5, 10, 25].map((qty) => {
+              const cost = qty * economy.pointsPerPurchasedLike;
+              const affordable = points >= cost && qty <= remainingLikesCanBuyToday;
+              const isBusy = busyKey === `ex-${qty}`;
+              return (
+                <button
+                  key={qty}
+                  type="button"
+                  data-testid={`exchange-likes-btn-${qty}`}
+                  disabled={!affordable || busyKey !== null}
+                  onClick={() =>
+                    void runPost(`ex-${qty}`, {
+                      action: 'exchange_points_to_likes',
+                      likesQty: qty,
+                      roomId: activeRoomId,
+                    })
+                  }
+                  className={`flex flex-col items-center justify-center rounded-xl border p-2.5 transition ${
+                    affordable
+                      ? 'border-rose-400/40 bg-slate-950/80 hover:border-rose-400 hover:bg-rose-500/15'
+                      : 'border-white/10 bg-slate-950/40 opacity-50 cursor-not-allowed'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1 text-xs font-black text-rose-300">
+                    <Heart className="h-3.5 w-3.5 fill-rose-400 text-rose-400" />+{qty} لايك
+                  </span>
+                  <span className="mt-1 text-[10px] font-bold text-amber-300">
+                    {isBusy ? 'جاري التحويل...' : `⭐ ${cost} نقطة`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {economy.maxPurchasedLikesPerDay > 0 && (
+            <p className="text-[10px] text-slate-400">
+              المتبقي لك اليوم من التحويل: {remainingLikesCanBuyToday} من {economy.maxPurchasedLikesPerDay} لايك يومياً.
+            </p>
+          )}
+        </section>
+      )}
+
       {/* Active Perks Strip */}
       {activePurchases.length > 0 && (
         <section className="rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-3.5 space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-300">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>امتيازاتك المفعّلة حالياً</span>
+            <span>امتيازاتك وتذاكر الصلاحيات المفعّلة حالياً</span>
           </div>
           <div className="flex flex-wrap gap-2">
             {activePurchases.map((p) => (
@@ -263,14 +491,14 @@ export function RewardsStoreView({
         </section>
       )}
 
-      {/* 2. Luxury Points Rewards Store */}
+      {/* 3. Luxury Points Rewards & Permission Passes Store */}
       {economy.storeEnabled ? (
-        <section className="rounded-2xl border border-white/10 bg-slate-900/85 p-4 space-y-3">
+        <section className="rounded-2xl border border-white/10 bg-slate-900/85 p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ShoppingBag className="h-4 w-4 text-amber-400" />
               <h3 className="text-sm font-extrabold text-white">
-                متجر المكافآت الفاخر بالنقاط
+                متجر المكافآت وتذاكر الصلاحيات بالنقاط
               </h3>
             </div>
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-xs font-extrabold text-amber-300">
@@ -286,6 +514,7 @@ export function RewardsStoreView({
               return (
                 <div
                   key={item.id}
+                  data-testid={`store-item-${item.keyName}`}
                   className="flex flex-col justify-between gap-3 rounded-2xl border border-white/10 bg-slate-950/75 p-3.5 hover:border-amber-400/40 transition"
                 >
                   <div className="flex items-start gap-3">
@@ -347,6 +576,53 @@ export function RewardsStoreView({
               );
             })}
           </div>
+
+          {/* Luxury Animated Name Gifts Store Shelf */}
+          {purchasableNameGifts.length > 0 && (
+            <div className="border-t border-white/10 pt-4 space-y-3">
+              <h4 className="flex items-center gap-2 text-xs font-extrabold text-amber-300">
+                <Sparkles className="h-4 w-4" />
+                <span>هدايا الأسماء المتحركة الراقية (شراء وتزيين فوري أمام اسمك)</span>
+              </h4>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+                {purchasableNameGifts.map((ng) => {
+                  const price = ng.pricePoints ?? 0;
+                  const affordable = points >= price;
+                  const isBuying = busyKey === `ng-${ng.id}`;
+                  return (
+                    <div
+                      key={ng.id}
+                      className="flex flex-col items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-950/75 p-2.5 text-center"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={ng.src} alt={ng.name} className="h-9 w-9 object-contain" />
+                      <div className="text-[11px] font-bold text-white truncate w-full">
+                        {ng.name}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!affordable || busyKey !== null}
+                        onClick={() =>
+                          void runPost(`ng-${ng.id}`, {
+                            action: 'buy_name_gift',
+                            nameGiftId: ng.id,
+                            roomId: activeRoomId,
+                          })
+                        }
+                        className={`w-full rounded-lg py-1 text-[10px] font-extrabold transition ${
+                          affordable
+                            ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        {isBuying ? '...' : `⭐ ${price} نقطة`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
       ) : (
         <div className="rounded-2xl border border-white/10 bg-slate-900/75 p-6 text-center text-xs text-slate-400">

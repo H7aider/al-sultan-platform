@@ -8,12 +8,14 @@ import {
   roomMics,
   rooms,
   tenantMembers,
+  tenantNameGifts,
   tenantRanks,
   tenants,
   tenantSettings,
   wordFilters,
 } from '@/db/schema';
 import { normalizeArabicIdentifier, normalizeArabicText } from '@/lib/arabic';
+import { DEFAULT_NAME_GIFTS_PACK } from '@/lib/default-name-gifts';
 import type { PlatformContext } from '@/lib/auth';
 import {
   decodePermissions,
@@ -281,6 +283,22 @@ export async function provisionTenantTransactional(
         iconEmoji: g.iconEmoji,
         pointsValue: g.pointsValue,
         animationStyle: g.animationStyle,
+        isActive: true,
+        createdAt: now,
+      }))
+    );
+
+    // 5b. Default 20 luxury animated Name Gifts
+    await tx.insert(tenantNameGifts).values(
+      DEFAULT_NAME_GIFTS_PACK.map((ng) => ({
+        tenantId,
+        name: ng.name,
+        mediaId: null,
+        imageUrl: ng.imageUrl,
+        category: ng.category,
+        pricePoints: ng.pricePoints,
+        builtInKey: ng.builtInKey,
+        sortOrder: ng.sortOrder,
         isActive: true,
         createdAt: now,
       }))

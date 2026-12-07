@@ -51,6 +51,7 @@ import {
   wordFilters,
 } from '../db/schema';
 import { normalizeArabicIdentifier, normalizeArabicText } from './arabic';
+import { DEFAULT_NAME_GIFTS_PACK } from './default-name-gifts';
 import { DEFAULT_ANIMATED_SMILEYS } from './default-smileys';
 import {
   DEFAULT_STORE_ITEMS,
@@ -519,7 +520,9 @@ export function createTenantScope(tenantId: number) {
       isGuest?: boolean;
       rankId?: number | null;
       nickColor?: string;
+      nickGradient?: string | null;
       msgColor?: string;
+      statusBio?: string | null;
       country?: string;
       memberNumber?: number | null;
       currentRoomId?: number | null;
@@ -548,7 +551,9 @@ export function createTenantScope(tenantId: number) {
         isActive: true,
         rankId: input.rankId ?? null,
         nickColor: input.nickColor ?? '#ffffff',
+        nickGradient: input.nickGradient ?? null,
         msgColor: input.msgColor ?? '#e2e8f0',
+        statusBio: input.statusBio ?? null,
         country: input.country ?? 'SA',
         memberNumber: assignedNumber,
         currentRoomId: input.currentRoomId ?? null,
@@ -2311,6 +2316,9 @@ export function createTenantScope(tenantId: number) {
       name: string;
       mediaId?: string | null;
       imageUrl?: string | null;
+      category?: string;
+      pricePoints?: number;
+      builtInKey?: string | null;
       sortOrder?: number;
     }) {
       const now = new Date();
@@ -2319,11 +2327,42 @@ export function createTenantScope(tenantId: number) {
         name: input.name.trim().slice(0, 80),
         mediaId: input.mediaId ?? null,
         imageUrl: input.imageUrl ?? null,
+        category: input.category ?? 'classic',
+        pricePoints: Math.max(0, Math.trunc(input.pricePoints ?? 0)),
+        builtInKey: input.builtInKey ?? null,
         sortOrder: input.sortOrder ?? 100,
         isActive: true,
         createdAt: now,
       });
       return this.getNameGiftById(Number(res.insertId));
+    },
+
+    async restoreDefaultNameGifts(): Promise<number> {
+      const existing = await this.listNameGifts(false);
+      const existingKeys = new Set(
+        existing
+          .map((g) => g.builtInKey)
+          .filter((k): k is string => typeof k === 'string' && k.length > 0)
+      );
+      const now = new Date();
+      let inserted = 0;
+      for (const seed of DEFAULT_NAME_GIFTS_PACK) {
+        if (existingKeys.has(seed.builtInKey)) continue;
+        await db.insert(tenantNameGifts).values({
+          tenantId: tid,
+          name: seed.name,
+          mediaId: null,
+          imageUrl: seed.imageUrl,
+          category: seed.category,
+          pricePoints: seed.pricePoints,
+          builtInKey: seed.builtInKey,
+          sortOrder: seed.sortOrder,
+          isActive: true,
+          createdAt: now,
+        });
+        inserted += 1;
+      }
+      return inserted;
     },
 
     async updateNameGift(
@@ -3342,6 +3381,21 @@ export function createTenantScope(tenantId: number) {
         )
         .orderBy(desc(memberPurchases.id))
         .limit(20);
+    },
+
+    async listActivePurchasesForMember(memberId: number) {
+      const now = new Date();
+      return db
+        .select()
+        .from(memberPurchases)
+        .where(
+          and(
+            eq(memberPurchases.tenantId, tid),
+            eq(memberPurchases.memberId, memberId),
+            or(isNull(memberPurchases.expiresAt), gt(memberPurchases.expiresAt, now))
+          )
+        )
+        .orderBy(desc(memberPurchases.id));
     },
 
     async hasActivePurchaseEffect(memberId: number, effectType: StoreEffectType): Promise<boolean> {

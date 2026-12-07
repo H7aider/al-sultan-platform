@@ -4,7 +4,12 @@ import { db } from '@/db';
 import { privateMessages } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
 import { matchWordFilters } from '@/lib/arabic';
-import { checkLikeRequirement } from '@/lib/like-gates';
+import { checkCharLimit } from '@/lib/char-limits';
+import {
+  checkLikeRequirement,
+  getCharBonusFromPurchases,
+  isExemptFromLikeGates,
+} from '@/lib/like-gates';
 import { fetchTenantMedia } from '@/lib/media';
 import { hasPermission } from '@/lib/permissions';
 import { getRouteParams } from '@/components/chat/server/chat-helpers';
@@ -167,13 +172,18 @@ export async function POST(
     const canForcePm =
       authCtx.platformRole === 'super_admin' || hasPermission(authCtx, 'FORCE_PM');
 
+    const [settings, activePurchases] = await Promise.all([
+      scope.getSettings(),
+      scope.listActivePurchasesForMember(authCtx.memberId),
+    ]);
+
     if (!canForcePm) {
-      const settings = await scope.getSettings();
       const gate = checkLikeRequirement({
         actor: authCtx,
         currentLikes: sender.likesCount,
         rawRequirements: settings?.likeRequirementsJson,
         feature: 'sendPm',
+        activePurchases,
       });
       if (!gate.allowed) {
         return NextResponse.json(
@@ -203,14 +213,39 @@ export async function POST(
     }
 
     const rawContent = typeof body.content === 'string' ? body.content.trim() : '';
-    if (rawContent.length > 4000) {
-      return NextResponse.json(
-        { error: 'الرسالة طويلة جداً (الحد الأقصى 4000 حرف)', code: 'MESSAGE_TOO_LONG' },
-        { status: 400 }
-      );
+    if (rawContent.length > 0) {
+      const charCheck = checkCharLimit({
+        text: rawContent,
+        channel: 'privateChat',
+        likesCount: sender.likesCount,
+        isExempt: isExemptFromLikeGates(authCtx),
+        rawConfig: settings?.charLimitsJson,
+        bonusChars: getCharBonusFromPurchases(activePurchases),
+      });
+      if (!charCheck.ok) {
+        return NextResponse.json(
+          { error: charCheck.error, code: 'CHAR_LIMIT_EXCEEDED', maxChars: charCheck.maxChars },
+          { status: 400 }
+        );
+      }
     }
 
     const kind = body.kind === 'image' ? 'image' : 'text';
+    if (kind === 'image' || body.mediaId) {
+      const pmImgGate = checkLikeRequirement({
+        actor: authCtx,
+        currentLikes: sender.likesCount,
+        rawRequirements: settings?.likeRequirementsJson,
+        feature: 'pmImage',
+        activePurchases,
+      });
+      if (!pmImgGate.allowed) {
+        return NextResponse.json(
+          { error: pmImgGate.error, code: 'MIN_LIKES_REQUIRED' },
+          { status: 403 }
+        );
+      }
+    }
     let verifiedMediaId: string | null = null;
     if (body.mediaId) {
       const media = await fetchTenantMedia(scope, body.mediaId);

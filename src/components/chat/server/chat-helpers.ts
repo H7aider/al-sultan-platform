@@ -194,6 +194,10 @@ export function serializeNameGiftRow(
     src,
     mediaId: row.mediaId ?? null,
     imageUrl: row.imageUrl ?? null,
+    category:
+      row.category === 'royal' || row.category === 'vip' ? row.category : 'classic',
+    pricePoints: Number(row.pricePoints ?? 0),
+    builtInKey: row.builtInKey ?? null,
     sortOrder: row.sortOrder ?? 0,
     isActive: row.isActive,
   };
@@ -399,6 +403,7 @@ export function buildSanitizedRoomsWithCounts(
     isTemporary: r.isTemporary,
     isFrozen: r.isFrozen,
     slowModeSeconds: Number(r.slowModeSeconds ?? 0),
+    clearedBeforeMessageId: Number(r.clearedBeforeMessageId ?? 0),
     isDefault: r.isDefault,
     iconMediaId: r.iconMediaId,
     color: r.color,
@@ -949,12 +954,18 @@ export async function emitRoomPresenceMessage(
         hasRoyalEntrance = true;
       }
     }
+    let hasRoyalSound = false;
     if (!hasRoyalEntrance) {
       hasRoyalEntrance = await scope.hasActivePurchaseEffect(
         input.member.id,
         'royal_entrance'
       );
     }
+    hasRoyalSound = await scope.hasActivePurchaseEffect(
+      input.member.id,
+      'royal_entrance_sound'
+    );
+    if (hasRoyalSound) hasRoyalEntrance = true;
     content = hasRoyalEntrance
       ? `👑✨ دخول ملكي — هذا المستخدم قد دخل ${resolvedRoomName}`
       : `هذا المستخدم قد دخل ${resolvedRoomName}`;
@@ -963,6 +974,7 @@ export async function emitRoomPresenceMessage(
       targetRoomId: input.roomId,
       targetRoomName: resolvedRoomName,
       royalEntrance: hasRoyalEntrance,
+      royalEntranceSound: hasRoyalSound,
     };
   } else if (input.kind === 'move') {
     const targetName = input.targetRoomName || 'غرفة أخرى';
@@ -1009,6 +1021,7 @@ export function mapMessageToDTO(m: typeof messages.$inferSelect): ChatMessageDTO
     mentionsJson: m.mentionsJson ?? null,
     metadataJson: m.metadataJson ?? null,
     reactionsJson: m.reactionsJson ?? null,
+    editedAt: m.editedAt ? m.editedAt.toISOString() : null,
     createdAt: m.createdAt.toISOString(),
   };
 }

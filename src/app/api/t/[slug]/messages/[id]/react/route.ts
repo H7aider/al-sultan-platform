@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { messages } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
+import { checkLikeRequirement } from '@/lib/like-gates';
+import { normalizePointsEconomy } from '@/lib/points-economy';
 import { hasPermission } from '@/lib/permissions';
 import {
   checkRoomKickBan,
@@ -46,7 +48,7 @@ export async function POST(
     }
 
     const [targetMsg] = await db
-      .select({ id: messages.id, roomId: messages.roomId })
+      .select({ id: messages.id, roomId: messages.roomId, senderMemberId: messages.senderMemberId })
       .from(messages)
       .where(
         and(
@@ -113,12 +115,42 @@ export async function POST(
       }
     }
 
+    const [settings, activePurchases] = await Promise.all([
+      scope.getSettings(),
+      scope.listActivePurchasesForMember(authCtx.memberId),
+    ]);
+    const reactGate = checkLikeRequirement({
+      actor: authCtx,
+      currentLikes: member.likesCount,
+      rawRequirements: settings?.likeRequirementsJson,
+      feature: 'reactions',
+      activePurchases,
+    });
+    if (!reactGate.allowed) {
+      return NextResponse.json(
+        { error: reactGate.error, code: 'MIN_LIKES_REQUIRED' },
+        { status: 403 }
+      );
+    }
+
     const reactionsJson = await toggleMessageReaction(
       tenant.id,
       messageId,
       authCtx.memberId,
       emoji
     );
+
+    // Optional reaction points bonus for the message author (when someone else adds a reaction!)
+    const eco = normalizePointsEconomy(settings?.pointsEconomyJson);
+    const addedNow = Boolean(reactionsJson[emoji]?.includes(authCtx.memberId));
+    if (
+      addedNow &&
+      eco.reactionPointsEnabled &&
+      eco.pointsPerReaction > 0 &&
+      targetMsg.senderMemberId !== authCtx.memberId
+    ) {
+      await scope.awardMemberPoints(targetMsg.senderMemberId, eco.pointsPerReaction);
+    }
 
     return NextResponse.json({ ok: true, messageId, reactionsJson });
   } catch (err) {

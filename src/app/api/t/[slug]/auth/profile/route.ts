@@ -1,7 +1,14 @@
 import { NextResponse } from 'next/server';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
 import { matchWordFilters } from '@/lib/arabic';
-import { checkLikeRequirement } from '@/lib/like-gates';
+import { checkCharLimit } from '@/lib/char-limits';
+import {
+  checkLikeRequirement,
+  getCharBonusFromPurchases,
+  hasStoreUnlockForFeature,
+  isExemptFromLikeGates,
+  normalizeLikeRequirements,
+} from '@/lib/like-gates';
 import { normalizeChatFontId, normalizeChatFontSize } from '@/lib/chat-fonts';
 import { fetchTenantMedia } from '@/lib/media';
 import { normalizeNickGradient } from '@/lib/name-gradients';
@@ -51,30 +58,67 @@ export async function PATCH(
     };
 
     const patch: Record<string, unknown> = {};
-    const [filters, settings] = await Promise.all([
+    const [filters, settings, activePurchases] = await Promise.all([
       scope.listWordFilters(true),
       scope.getSettings(),
+      scope.listActivePurchasesForMember(authCtx.memberId),
     ]);
 
-    const wantsProfileTextChange =
+    const wantsNickChange =
       (typeof body.nickname === 'string' && body.nickname.trim() !== member.nickname) ||
       (body.decoratedNick !== undefined &&
         (body.decoratedNick?.trim() || member.nickname) !==
-          (member.decoratedNick ?? member.nickname)) ||
-      (body.statusBio !== undefined &&
-        (body.statusBio?.trim() || null) !== (member.statusBio ?? null));
+          (member.decoratedNick ?? member.nickname));
 
-    if (wantsProfileTextChange) {
+    const wantsBioChange =
+      body.statusBio !== undefined &&
+      (body.statusBio?.trim() || null) !== (member.statusBio ?? null);
+
+    if (wantsNickChange) {
+      const nickGate = checkLikeRequirement({
+        actor: authCtx,
+        currentLikes: member.likesCount,
+        rawRequirements: settings?.likeRequirementsJson,
+        feature: 'nickChange',
+        activePurchases,
+      });
+      if (!nickGate.allowed) {
+        return NextResponse.json(
+          { error: nickGate.error, code: 'MIN_LIKES_REQUIRED' },
+          { status: 403 }
+        );
+      }
+    }
+
+    if (wantsNickChange || wantsBioChange) {
       const gate = checkLikeRequirement({
         actor: authCtx,
         currentLikes: member.likesCount,
         rawRequirements: settings?.likeRequirementsJson,
         feature: 'profileEdit',
+        activePurchases,
       });
       if (!gate.allowed) {
         return NextResponse.json(
           { error: gate.error, code: 'MIN_LIKES_REQUIRED' },
           { status: 403 }
+        );
+      }
+    }
+
+    if (wantsBioChange && typeof body.statusBio === 'string' && body.statusBio.trim().length > 0) {
+      const bioCharCheck = checkCharLimit({
+        text: body.statusBio.trim(),
+        channel: 'bio',
+        likesCount: member.likesCount,
+        isExempt: isExemptFromLikeGates(authCtx),
+        rawConfig: settings?.charLimitsJson,
+        bonusChars: getCharBonusFromPurchases(activePurchases),
+      });
+      if (!bioCharCheck.ok) {
+        return NextResponse.json(
+          { error: bioCharCheck.error, code: 'CHAR_LIMIT_EXCEEDED', maxChars: bioCharCheck.maxChars },
+          { status: 400 }
         );
       }
     }
@@ -90,6 +134,7 @@ export async function PATCH(
         currentLikes: member.likesCount,
         rawRequirements: settings?.likeRequirementsJson,
         feature: 'avatar',
+        activePurchases,
       });
       if (!gate.allowed) {
         return NextResponse.json(
@@ -186,15 +231,15 @@ export async function PATCH(
       patch.rowBgColor = body.rowBgColor.trim();
     }
 
-    const hasGradientPurchase = await scope.hasActivePurchaseEffect(
-      authCtx.memberId,
-      'animated_gradient'
-    );
+    const likeReqs = normalizeLikeRequirements(settings?.likeRequirementsJson);
+    const hasGradientUnlock =
+      hasStoreUnlockForFeature(activePurchases, 'animatedGradient') ||
+      (likeReqs.animatedGradient > 0 && member.likesCount >= likeReqs.animatedGradient);
     const canUseAnimatedGradient =
       authCtx.platformRole === 'super_admin' ||
       authCtx.rankWeight >= 100 ||
       hasPermission(authCtx, 'ANIMATED_GRADIENT_NAME') ||
-      hasGradientPurchase;
+      hasGradientUnlock;
 
     if (body.nickGradient !== undefined) {
       if (body.nickGradient === null || body.nickGradient === '') {

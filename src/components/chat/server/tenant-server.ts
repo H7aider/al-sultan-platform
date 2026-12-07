@@ -8,9 +8,12 @@ import {
   type TenantAuthContext,
 } from '@/lib/auth';
 import { hasPermission } from '@/lib/permissions';
-import { normalizeLikeRequirements } from '@/lib/like-gates';
+import { hasStoreUnlockForFeature, normalizeLikeRequirements } from '@/lib/like-gates';
 import { normalizePointsEconomy } from '@/lib/points-economy';
 import { normalizeWallSettings } from '@/lib/wall-settings';
+import { normalizeLoginDesign } from '@/lib/login-design';
+import { normalizeProfileMomentsConfig } from '@/lib/profile-moments-config';
+import { normalizeCharLimitsConfig } from '@/lib/char-limits';
 import {
   createTenantScope,
   DalError,
@@ -105,6 +108,9 @@ export function toTenantPublicInfo(
       likeRequirements: normalizeLikeRequirements(settings?.likeRequirementsJson),
       wallSettings: normalizeWallSettings(settings?.wallSettingsJson),
       pointsEconomy: normalizePointsEconomy(settings?.pointsEconomyJson),
+      loginDesign: normalizeLoginDesign(settings?.loginDesignJson),
+      profileMomentsConfig: normalizeProfileMomentsConfig(settings?.profileMomentsConfigJson),
+      charLimits: normalizeCharLimitsConfig(settings?.charLimitsJson),
     },
   };
 }
@@ -314,7 +320,8 @@ export async function loadChatBootstrap(
     latestWallPostId,
     smileysRows,
     watchSessionsRows,
-    hasGradientPurchase,
+    activePurchases,
+    tenantSettingsRow,
   ] = await Promise.all([
     scope.listRanks(),
     getSanitizedRoomsWithCounts(scope),
@@ -340,7 +347,8 @@ export async function loadChatBootstrap(
     scope.getLatestWallPostId(),
     scope.listSmileys(true),
     scope.listActiveWatchSessionsForViewer(activeRoomId, authCtx.memberId),
-    scope.hasActivePurchaseEffect(member.id, 'animated_gradient'),
+    scope.listActivePurchasesForMember(member.id),
+    scope.getSettings(),
   ]);
 
   const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
@@ -349,8 +357,11 @@ export async function loadChatBootstrap(
     rawMessages.length > 0
       ? Math.max(rawMessages[rawMessages.length - 1].id, latestRoomMessageId)
       : latestRoomMessageId;
+  const likeReqs = normalizeLikeRequirements(tenantSettingsRow?.likeRequirementsJson);
   const canUseAnimatedGradient =
-    hasPermission(authCtx, 'ANIMATED_GRADIENT_NAME') || hasGradientPurchase;
+    hasPermission(authCtx, 'ANIMATED_GRADIENT_NAME') ||
+    hasStoreUnlockForFeature(activePurchases, 'animatedGradient') ||
+    (likeReqs.animatedGradient > 0 && member.likesCount >= likeReqs.animatedGradient);
   const selfNameGift = member.activeNameGiftId
     ? nameGiftsMap.get(member.activeNameGiftId) ?? null
     : null;

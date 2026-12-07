@@ -15,9 +15,13 @@ const VALID_EFFECT_TYPES = new Set<StoreEffectType>([
   'nick_glow',
   'animated_gradient',
   'royal_entrance',
+  'royal_entrance_sound',
   'room_applause',
   'room_ambiance',
   'vip_badge',
+  'permission_pass',
+  'char_boost',
+  'name_gift',
 ]);
 
 export async function GET(

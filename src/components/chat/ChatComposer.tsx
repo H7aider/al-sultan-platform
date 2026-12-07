@@ -54,7 +54,6 @@ export function ChatComposer({
   smileys = [],
   insertTextSignal = null,
   onLeaveRoom,
-  onOpenRoomsList,
   onCancelReply,
   onSendMessage,
 }: ChatComposerProps) {
@@ -170,27 +169,6 @@ export function ChatComposer({
           : 'shrink-0 border-t border-white/10 bg-slate-900/85 p-3'
       }
     >
-      {!activeRoom && (
-        <div
-          data-testid="composer-roomless-bar"
-          className={`mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-            isLight
-              ? 'border-amber-300 bg-amber-50 text-amber-900 font-bold'
-              : 'border-amber-500/35 bg-amber-950/50 text-amber-200'
-          }`}
-        >
-          <span>أنت خارج الغرف حالياً — اختر غرفة للكتابة في العام (الخاص والحائط يعملان بحرية)</span>
-          {onOpenRoomsList && (
-            <button
-              type="button"
-              onClick={onOpenRoomsList}
-              className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-amber-400"
-            >
-              الغرف
-            </button>
-          )}
-        </div>
-      )}
       {isMuted && (
         <div
           className={`mb-2 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${

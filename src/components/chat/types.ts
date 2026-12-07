@@ -4,6 +4,10 @@ import type { LikeRequirementsConfig } from '@/lib/like-gates';
 import type { SmileyDTO } from '@/lib/default-smileys';
 import type { WallSettingsConfig } from '@/lib/wall-settings';
 import type { PointsEconomyConfig, DailyMissionStatus, StoreEffectType } from '@/lib/points-economy';
+import type { LoginDesignConfig } from '@/lib/login-design';
+import type { ProfileMomentsConfig } from '@/lib/profile-moments-config';
+import type { CharLimitsConfig } from '@/lib/char-limits';
+import type { NameGiftCategory } from '@/lib/default-name-gifts';
 
 export type { SmileyDTO };
 
@@ -17,6 +21,9 @@ export interface NameGiftDTO {
   src: string;
   mediaId: string | null;
   imageUrl: string | null;
+  category?: NameGiftCategory;
+  pricePoints?: number;
+  builtInKey?: string | null;
   sortOrder: number;
   isActive: boolean;
 }
@@ -49,6 +56,9 @@ export interface TenantPublicInfo {
     likeRequirements?: LikeRequirementsConfig;
     wallSettings?: WallSettingsConfig;
     pointsEconomy?: PointsEconomyConfig;
+    loginDesign?: LoginDesignConfig;
+    profileMomentsConfig?: ProfileMomentsConfig;
+    charLimits?: CharLimitsConfig;
   };
 }
 
@@ -178,6 +188,7 @@ export interface ChatRoomDTO {
   isTemporary: boolean;
   isFrozen: boolean;
   slowModeSeconds?: number;
+  clearedBeforeMessageId?: number;
   isDefault: boolean;
   iconMediaId: string | null;
   color: string;
@@ -280,7 +291,20 @@ export interface ChatMessageDTO {
   mentionsJson: string[] | null;
   metadataJson?: Record<string, unknown> | null;
   reactionsJson: Record<string, number[]> | null;
+  editedAt?: string | null;
   createdAt: string;
+}
+
+export interface DailyHonorEntryDTO {
+  rank: 1 | 2 | 3;
+  memberId: number;
+  nickname: string;
+  decoratedNick: string;
+  avatarMediaId: string | null;
+  nickColor: string;
+  score: number;
+  likesToday: number;
+  messagesToday: number;
 }
 
 export interface PrivateMessageDTO {

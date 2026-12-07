@@ -14,8 +14,6 @@ import { getAvatarInitial } from '@/lib/avatar-initial';
 import {
   Bell,
   BookOpen,
-  ChevronDown,
-  ChevronUp,
   Crown,
   DoorOpen,
   Eraser,
@@ -25,7 +23,6 @@ import {
   Megaphone,
   MessageCircle,
   MessageSquare,
-  Mic,
   RefreshCw,
   Settings,
   Shield,
@@ -154,6 +151,7 @@ export function ChatWorkspace({
   const [mobileMicsCollapsed, setMobileMicsCollapsed] = useState(false);
   const [quickStatusBusy, setQuickStatusBusy] = useState(false);
   const [uiZoom, setUiZoom] = useState<number>(100);
+  const [ultraCompact, setUltraCompact] = useState<boolean>(false);
   const [tapToRevealMedia, setTapToRevealMedia] = useState<boolean>(false);
   const [activeWatchSessions, setActiveWatchSessions] = useState<WatchSessionDTO[]>(
     initialData.activeWatchSessions ?? []
@@ -367,9 +365,13 @@ export function ChatWorkspace({
       const savedZoom = window.localStorage.getItem(`alsultan_ui_zoom_${tenant.slug}`);
       if (savedZoom) {
         const parsedZoom = Number(savedZoom);
-        if ([90, 100, 110, 120].includes(parsedZoom)) {
+        if ([85, 90, 100, 110, 120].includes(parsedZoom)) {
           window.setTimeout(() => setUiZoom(parsedZoom), 0);
         }
+      }
+      const savedUltraCompact = window.localStorage.getItem(`alsultan_ultra_compact_${tenant.slug}`);
+      if (savedUltraCompact === '1') {
+        window.setTimeout(() => setUltraCompact(true), 0);
       }
       const savedTapMedia = window.localStorage.getItem(`alsultan_tap_media_${tenant.slug}`);
       if (savedTapMedia === '1') {
@@ -422,10 +424,22 @@ export function ChatWorkspace({
 
   const handleChangeUiZoom = useCallback(
     (zoomPct: number) => {
-      const safe = [90, 100, 110, 120].includes(zoomPct) ? zoomPct : 100;
+      const safe = [85, 90, 100, 110, 120].includes(zoomPct) ? zoomPct : 100;
       setUiZoom(safe);
       try {
         window.localStorage.setItem(`alsultan_ui_zoom_${tenant.slug}`, String(safe));
+      } catch {
+        // ignore
+      }
+    },
+    [tenant.slug]
+  );
+
+  const handleChangeUltraCompact = useCallback(
+    (enabled: boolean) => {
+      setUltraCompact(enabled);
+      try {
+        window.localStorage.setItem(`alsultan_ultra_compact_${tenant.slug}`, enabled ? '1' : '0');
       } catch {
         // ignore
       }
@@ -927,8 +941,13 @@ export function ChatWorkspace({
           if (data.activeRoomState?.mics) {
             setMics(data.activeRoomState.mics);
           }
+          const clearedWatermark = Number(
+            data.activeRoomState?.room?.clearedBeforeMessageId ?? 0
+          );
           if (opts?.resetMessages) {
-            const capped = data.messages.slice(-50);
+            const capped = data.messages
+              .filter((m) => m.id > clearedWatermark)
+              .slice(-50);
             setMessages(capped);
             afterMessageIdRef.current =
               capped.length > 0 ? capped[capped.length - 1].id : 0;
@@ -936,38 +955,55 @@ export function ChatWorkspace({
               lastCelebratedGiftIdRef.current,
               afterMessageIdRef.current
             );
-          } else if (data.messages.length > 0) {
-            setMessages((prev) => {
-              const seen = new Set(prev.map((m) => m.id));
-              const next = [...prev];
-              for (const m of data.messages) {
-                if (!seen.has(m.id)) {
-                  next.push(m);
-                  seen.add(m.id);
+          } else {
+            if (clearedWatermark > 0 || data.messages.length > 0) {
+              setMessages((prev) => {
+                const base =
+                  clearedWatermark > 0
+                    ? prev.filter(
+                        (m) => m.roomId !== serverRoomId || m.id > clearedWatermark
+                      )
+                    : prev;
+                if (data.messages.length === 0) return base;
+                const map = new Map(base.map((m) => [m.id, m]));
+                for (const m of data.messages) {
+                  if (clearedWatermark > 0 && m.roomId === serverRoomId && m.id <= clearedWatermark) {
+                    continue;
+                  }
+                  map.set(m.id, m);
                 }
-              }
-              next.sort((a, b) => a.id - b.id);
-              return next.slice(-50);
-            });
-            afterMessageIdRef.current =
-              data.messages[data.messages.length - 1].id;
-            const newGifts = data.messages.filter(
-              (m) => m.kind === 'gift' && m.id > lastCelebratedGiftIdRef.current
-            );
-            if (newGifts.length > 0) {
-              const latestGift = newGifts[newGifts.length - 1];
-              lastCelebratedGiftIdRef.current = latestGift.id;
-              setGiftToast(latestGift);
-              if (!soundsMutedRef.current) {
+                const next = Array.from(map.values());
+                next.sort((a, b) => a.id - b.id);
+                return next.slice(-50);
+              });
+            }
+            if (data.messages.length > 0) {
+              afterMessageIdRef.current =
+                data.messages[data.messages.length - 1].id;
+              const newGifts = data.messages.filter(
+                (m) => m.kind === 'gift' && m.id > lastCelebratedGiftIdRef.current
+              );
+              const hasRoyalSoundJoin = data.messages.some((m) => {
+                if (m.kind !== 'system' || m.senderMemberId === data.self.memberId) return false;
+                const meta = m.metadataJson as { royalEntranceSound?: boolean } | null;
+                return Boolean(meta?.royalEntranceSound);
+              });
+              if (newGifts.length > 0) {
+                const latestGift = newGifts[newGifts.length - 1];
+                lastCelebratedGiftIdRef.current = latestGift.id;
+                setGiftToast(latestGift);
+                if (!soundsMutedRef.current) {
+                  playChatNotificationSound('gift');
+                }
+              } else if (hasRoyalSoundJoin && !soundsMutedRef.current) {
                 playChatNotificationSound('gift');
-              }
-            } else if (!soundsMutedRef.current) {
-              // Play soft chime if any incoming message mentions the viewer by nick or #memberNumber
-              const myNick = data.self.nickname.trim().toLowerCase();
-              const myDec = data.self.decoratedNick.trim().toLowerCase();
-              const myNumToken = data.self.memberNumber ? `#${data.self.memberNumber}` : '';
-              const gotMention = data.messages.some((m) => {
-                if (m.senderMemberId === data.self.memberId || m.kind === 'system') return false;
+              } else if (!soundsMutedRef.current) {
+                // Play soft chime if any incoming message mentions the viewer by nick or #memberNumber
+                const myNick = data.self.nickname.trim().toLowerCase();
+                const myDec = data.self.decoratedNick.trim().toLowerCase();
+                const myNumToken = data.self.memberNumber ? `#${data.self.memberNumber}` : '';
+                const gotMention = data.messages.some((m) => {
+                  if (m.senderMemberId === data.self.memberId || m.kind === 'system') return false;
                 const txt = (m.content || '').toLowerCase();
                 return (
                   (myNumToken && txt.includes(myNumToken)) ||
@@ -979,6 +1015,7 @@ export function ChatWorkspace({
                 playChatNotificationSound('mention');
               }
             }
+          }
           }
         }
 
@@ -1478,9 +1515,6 @@ export function ChatWorkspace({
       setReplyTo(null);
       afterMessageIdRef.current = 0;
       setViewer((prev) => ({ ...prev, currentRoomId: null, isRoomless: true }));
-      setSystemToast(
-        'غادرت الغرفة — يمكنك تصفح الحائط والخاص والمتواجدين بحرية أو اختيار غرفة أخرى'
-      );
       await runSync({ forceRoomId: null });
     }
   }
@@ -1569,6 +1603,33 @@ export function ChatWorkspace({
     }
   }
 
+  async function handleEditMessage(
+    messageId: number,
+    newContent: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const res = await fetch(
+      `/api/t/${encodeURIComponent(tenant.slug)}/messages/${messageId}`,
+      {
+        method: 'PATCH',
+        headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify({ content: newContent }),
+      }
+    );
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      message?: ChatMessageDTO;
+    };
+    if (!res.ok) {
+      return { ok: false, error: data.error || 'تعذر تعديل الرسالة' };
+    }
+    if (data.message) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? data.message! : m))
+      );
+    }
+    return { ok: true };
+  }
+
   async function handleDeleteMessage(messageId: number) {
     const res = await fetch(
       `/api/t/${encodeURIComponent(tenant.slug)}/messages/${messageId}`,
@@ -1619,6 +1680,7 @@ export function ChatWorkspace({
       style={{
         fontFamily: resolveChatFontCss(chatFontFamily),
         zoom: uiZoom !== 100 ? `${uiZoom}%` : undefined,
+        height: uiZoom !== 100 ? `calc(100dvh / ${uiZoom / 100})` : undefined,
       }}
       className={`fixed inset-x-0 top-0 flex h-[100dvh] flex-col overflow-hidden ${
         isKhaleej
@@ -2049,14 +2111,16 @@ export function ChatWorkspace({
                 : 'hidden'
             }
           >
-              <StoriesBar
-                slug={tenant.slug}
-                viewer={viewer}
-                isClassic={isLightTheme}
-              />
+              {!ultraCompact && (
+                <StoriesBar
+                  slug={tenant.slug}
+                  viewer={viewer}
+                  isClassic={isLightTheme}
+                />
+              )}
 
-              {/* 1-Click Quick Room Moderation Toolbar (Owner / Moderators) */}
-              {activeRoom && (canFreezeRoom || canClearRoom) && (
+              {/* 1-Click Quick Room Moderation Toolbar (Owner / Moderators — hidden in Ultra-Compact Mode) */}
+              {!ultraCompact && activeRoom && (canFreezeRoom || canClearRoom) && (
                 <div
                   data-testid="room-quick-mod-toolbar"
                   className={`flex flex-wrap items-center justify-between gap-1.5 border-b px-3 py-1 text-[11px] ${
@@ -2133,71 +2197,31 @@ export function ChatWorkspace({
                 </div>
               )}
 
-              {/* Collapsible Mobile Mic Bar Toggle (Maximizes Phone Chat Reading Area!) */}
-              {activeRoom && activeRoom.voiceEnabled && (
-                <div
-                  className={`lg:hidden flex items-center justify-between border-b px-3 py-1 text-[11px] ${
-                    isLightTheme
-                      ? 'border-slate-200 bg-slate-50 text-slate-700'
-                      : 'border-white/10 bg-slate-900/80 text-slate-300'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5 font-bold">
-                    <Mic className="h-3.5 w-3.5 text-rose-500" />
-                    <span>
-                      المايكات الصوتية ({mics.filter((m) => m.holderMemberId !== null).length}/{mics.length})
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="mobile-mics-toggle-btn"
-                    onClick={() => setMobileMicsCollapsed((v) => !v)}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-extrabold transition ${
-                      isLightTheme
-                        ? 'bg-slate-200 text-slate-800 hover:bg-slate-300'
-                        : 'bg-slate-800 text-amber-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    {mobileMicsCollapsed ? (
-                      <>
-                        <span>إظهار المايكات</span>
-                        <ChevronDown className="h-3 w-3" />
-                      </>
-                    ) : (
-                      <>
-                        <span>إخفاء المايكات</span>
-                        <ChevronUp className="h-3 w-3" />
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
-
-              <div className={mobileMicsCollapsed ? 'hidden lg:block' : 'block'}>
-                <RoomMicStage
-                  slug={tenant.slug}
-                  viewer={viewer}
-                  room={activeRoom}
-                  mics={mics}
-                  roomOccupants={onlineMembers}
-                  incomingMicSignals={signals}
-                  isClassic={isLightTheme}
-                  canHostWatchParty={canHostRoomWatch}
-                  activeRoomWatchSession={activeRoomWatchSession}
-                  onOpenWatchParty={() => {
-                    if (!activeRoom) return;
-                    setWatchLaunchRequest({
-                      scopeType: 'room',
-                      roomId: activeRoom.id,
-                    });
-                  }}
-                  onFocusWatchParty={(sessionId) =>
-                    setFocusWatchSignal({ id: sessionId, nonce: Date.now() })
-                  }
-                  onMicsUpdated={setMics}
-                  onRefreshMics={() => runSync()}
-                />
-              </div>
+              <RoomMicStage
+                slug={tenant.slug}
+                viewer={viewer}
+                room={activeRoom}
+                mics={mics}
+                roomOccupants={onlineMembers}
+                incomingMicSignals={signals}
+                isClassic={isLightTheme}
+                collapsed={mobileMicsCollapsed}
+                onToggleCollapse={() => setMobileMicsCollapsed((v) => !v)}
+                canHostWatchParty={canHostRoomWatch}
+                activeRoomWatchSession={activeRoomWatchSession}
+                onOpenWatchParty={() => {
+                  if (!activeRoom) return;
+                  setWatchLaunchRequest({
+                    scopeType: 'room',
+                    roomId: activeRoom.id,
+                  });
+                }}
+                onFocusWatchParty={(sessionId) =>
+                  setFocusWatchSignal({ id: sessionId, nonce: Date.now() })
+                }
+                onMicsUpdated={setMics}
+                onRefreshMics={() => runSync()}
+              />
               <RoomEffectsOverlay
                 ambianceEffect={activeRoom?.ambianceEffect}
                 spotlightText={activeRoom?.spotlightText}
@@ -2254,6 +2278,7 @@ export function ChatWorkspace({
                 onlineMembers={onlineMembers}
                 onReplyMessage={setReplyTo}
                 onReactMessage={handleReactMessage}
+                onEditMessage={handleEditMessage}
                 onDeleteMessage={handleDeleteMessage}
                 onMemberClick={handleMemberClickById}
                 onJoinRoom={(rid) => {
@@ -2518,12 +2543,14 @@ export function ChatWorkspace({
             fontFamily={chatFontFamily}
             fontSize={chatFontSize}
             uiZoom={uiZoom}
+            ultraCompact={ultraCompact}
             tapToRevealMedia={tapToRevealMedia}
             keepScreenAwake={keepScreenAwake}
             soundsMuted={soundsMuted}
             onChangeFontFamily={handleChangeFontFamily}
             onChangeFontSize={handleChangeFontSize}
             onChangeUiZoom={handleChangeUiZoom}
+            onChangeUltraCompact={handleChangeUltraCompact}
             onChangeTapToRevealMedia={handleChangeTapToRevealMedia}
             onChangeKeepScreenAwake={handleChangeKeepScreenAwake}
             onChangeSoundsMuted={handleChangeSoundsMuted}

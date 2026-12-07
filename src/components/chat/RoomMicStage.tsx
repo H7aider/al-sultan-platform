@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Mic,
   MicOff,
   PhoneOff,
@@ -40,6 +42,8 @@ interface RoomMicStageProps {
   roomOccupants?: ChatMemberDTO[];
   incomingMicSignals: WebRtcSignalDTO[];
   isClassic?: boolean;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   canHostWatchParty?: boolean;
   activeRoomWatchSession?: WatchSessionDTO | null;
   onOpenWatchParty?: () => void;
@@ -86,6 +90,8 @@ export function RoomMicStage({
   roomOccupants = [],
   incomingMicSignals,
   isClassic = false,
+  collapsed = false,
+  onToggleCollapse,
   canHostWatchParty = false,
   activeRoomWatchSession = null,
   onOpenWatchParty,
@@ -1224,17 +1230,47 @@ export function RoomMicStage({
       }
   );
 
+  const occupiedCount = orderedSlots.filter((s) => s.holderMemberId !== null).length;
+
   return (
     <section
-      className={`shrink-0 border-b px-2.5 py-1.5 ${
+      data-testid="room-mic-stage"
+      className={`shrink-0 border-b px-2.5 ${collapsed ? 'py-1' : 'py-1.5'} ${
         isClassic
           ? 'border-slate-800 bg-[#0d1016]'
           : 'border-white/10 bg-slate-900'
       }`}
     >
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        {/* Compact inline collapse/count pill on the EXACT same single row (saves an entire header line!) */}
+        {showVoiceMics && onToggleCollapse && (
+          <button
+            type="button"
+            data-testid="mobile-mics-toggle-btn"
+            onClick={onToggleCollapse}
+            title={collapsed ? 'إظهار المايكات الصوتية' : 'إخفاء المايكات لتوسيع الدردشة'}
+            className={`shrink-0 inline-flex items-center gap-1 rounded-xl border px-2 font-extrabold transition ${
+              collapsed
+                ? 'h-7 border-amber-400/40 bg-slate-800/90 text-[11px] text-amber-200 hover:bg-slate-700'
+                : 'h-11 flex-col justify-center gap-0.5 border-white/15 bg-slate-800/80 text-[10px] text-slate-200 hover:bg-slate-700'
+            }`}
+          >
+            <span className="inline-flex items-center gap-0.5">
+              <Mic className="h-3 w-3 text-rose-400" />
+              <span>
+                {occupiedCount}/{orderedSlots.length}
+              </span>
+            </span>
+            {collapsed ? (
+              <ChevronDown className="h-3 w-3 text-amber-300" />
+            ) : (
+              <ChevronUp className="h-3 w-3 text-slate-400" />
+            )}
+          </button>
+        )}
+
         {/* Speaker Mute/Unmute Tile */}
-        {showVoiceMics && (
+        {showVoiceMics && !collapsed && (
           <button
             id="muteall"
             type="button"
@@ -1281,7 +1317,8 @@ export function RoomMicStage({
           </button>
         )}
 
-        {/* 5 Crisp Top Mic Tiles */}
+        {/* 5 Crisp Top Mic Tiles (hidden cleanly when collapsed, while keeping Live Watch button accessible!) */}
+        {!collapsed && (
         <div className="flex items-center gap-1.5">
           {orderedSlots.map((slot) => {
             const isOccupied = slot.holderMemberId !== null;
@@ -1492,6 +1529,7 @@ export function RoomMicStage({
             );
           })}
         </div>
+        )}
 
         {/* Live Watch Party / Broadcast Controls right inside the Top Mic Bar */}
         {showWatchControls && (
@@ -1501,11 +1539,11 @@ export function RoomMicStage({
                 type="button"
                 data-testid="micbar-live-watch-btn"
                 onClick={() => onFocusWatchParty(activeRoomWatchSession.id)}
-                className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-rose-400/70 bg-gradient-to-l from-rose-600 to-amber-600 px-3 text-xs font-extrabold text-white shadow-md hover:opacity-95 transition active:scale-95"
+                className={`flex ${collapsed ? 'h-7 px-2 text-[10px]' : 'h-11 px-3 text-xs'} shrink-0 items-center gap-1.5 rounded-xl border border-rose-400/70 bg-gradient-to-l from-rose-600 to-amber-600 font-extrabold text-white shadow-md hover:opacity-95 transition active:scale-95`}
                 title={`مشاهدة البث المباشر: ${activeRoomWatchSession.mediaTitle}`}
               >
                 <span className="h-2 w-2 rounded-full bg-white animate-ping" />
-                <Tv className="h-4 w-4 shrink-0" />
+                <Tv className={collapsed ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'} />
                 <span className="max-w-[110px] sm:max-w-[160px] truncate">
                   بث مباشر: {activeRoomWatchSession.mediaTitle}
                 </span>
@@ -1516,10 +1554,10 @@ export function RoomMicStage({
                 type="button"
                 data-testid="micbar-start-watch-btn"
                 onClick={onOpenWatchParty}
-                className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-500/20 px-3 text-xs font-extrabold text-amber-200 hover:bg-amber-500/30 transition active:scale-95"
+                className={`flex ${collapsed ? 'h-7 px-2 text-[10px]' : 'h-11 px-3 text-xs'} shrink-0 items-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-500/20 font-extrabold text-amber-200 hover:bg-amber-500/30 transition active:scale-95`}
                 title="فتح استوديو البث المباشر والمشاهدة المشتركة للغرفة"
               >
-                <Tv className="h-4 w-4 shrink-0 text-amber-300" />
+                <Tv className={collapsed ? 'h-3.5 w-3.5 shrink-0 text-amber-300' : 'h-4 w-4 shrink-0 text-amber-300'} />
                 <span>{activeRoomWatchSession ? 'تغيير البث' : 'بث مباشر'}</span>
               </button>
             )}

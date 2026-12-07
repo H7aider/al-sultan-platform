@@ -54,15 +54,17 @@ export async function POST(
       hasPermission(authCtx, 'OFFICIAL_WARN');
 
     if (!isOfficialOverride) {
-      const [senderMember, settings] = await Promise.all([
+      const [senderMember, settings, activePurchases] = await Promise.all([
         scope.getMemberById(authCtx.memberId),
         scope.getSettings(),
+        scope.listActivePurchasesForMember(authCtx.memberId),
       ]);
       const gate = checkLikeRequirement({
         actor: authCtx,
         currentLikes: senderMember?.likesCount ?? 0,
         rawRequirements: settings?.likeRequirementsJson,
         feature: 'sendAlert',
+        activePurchases,
       });
       if (!gate.allowed) {
         return NextResponse.json(

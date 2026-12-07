@@ -168,12 +168,16 @@ export async function POST(
             { status: 403 }
           );
         }
-        const settings = await scope.getSettings();
+        const [settings, activePurchases] = await Promise.all([
+          scope.getSettings(),
+          scope.listActivePurchasesForMember(authCtx.memberId),
+        ]);
         const gate = checkLikeRequirement({
           actor: authCtx,
           currentLikes: member.likesCount,
           rawRequirements: settings?.likeRequirementsJson,
           feature: 'watchParty',
+          activePurchases,
         });
         if (!gate.allowed) {
           return NextResponse.json(

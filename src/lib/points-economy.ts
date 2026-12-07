@@ -10,6 +10,15 @@ export interface PointsEconomyConfig {
   memberLikePointsEnabled: boolean;
   pointsPerMemberLike: number;
   quizWinPoints: number;
+  // Unified Economy: Points -> Likes Exchange & Reactions & Star of the Day
+  pointsToLikeEnabled: boolean;
+  pointsPerPurchasedLike: number;
+  maxPurchasedLikesPerDay: number;
+  reactionPointsEnabled: boolean;
+  pointsPerReaction: number;
+  honorTop1Points: number;
+  honorTop2Points: number;
+  honorTop3Points: number;
 }
 
 export const DEFAULT_POINTS_ECONOMY: PointsEconomyConfig = {
@@ -24,6 +33,14 @@ export const DEFAULT_POINTS_ECONOMY: PointsEconomyConfig = {
   memberLikePointsEnabled: true,
   pointsPerMemberLike: 2,
   quizWinPoints: 50,
+  pointsToLikeEnabled: true,
+  pointsPerPurchasedLike: 10,
+  maxPurchasedLikesPerDay: 50,
+  reactionPointsEnabled: true,
+  pointsPerReaction: 1,
+  honorTop1Points: 60,
+  honorTop2Points: 40,
+  honorTop3Points: 25,
 };
 
 function clampInt(val: unknown, fallback: number, min: number, max: number): number {
@@ -51,6 +68,16 @@ export function normalizePointsEconomy(raw: unknown): PointsEconomyConfig {
       o.memberLikePointsEnabled !== undefined ? Boolean(o.memberLikePointsEnabled) : true,
     pointsPerMemberLike: clampInt(o.pointsPerMemberLike, 2, 0, 500),
     quizWinPoints: clampInt(o.quizWinPoints, 50, 0, 20_000),
+    pointsToLikeEnabled:
+      o.pointsToLikeEnabled !== undefined ? Boolean(o.pointsToLikeEnabled) : true,
+    pointsPerPurchasedLike: clampInt(o.pointsPerPurchasedLike, 10, 1, 10000),
+    maxPurchasedLikesPerDay: clampInt(o.maxPurchasedLikesPerDay, 50, 0, 10000),
+    reactionPointsEnabled:
+      o.reactionPointsEnabled !== undefined ? Boolean(o.reactionPointsEnabled) : true,
+    pointsPerReaction: clampInt(o.pointsPerReaction, 1, 0, 100),
+    honorTop1Points: clampInt(o.honorTop1Points, 60, 0, 10000),
+    honorTop2Points: clampInt(o.honorTop2Points, 40, 0, 10000),
+    honorTop3Points: clampInt(o.honorTop3Points, 25, 0, 10000),
   };
 }
 
@@ -59,9 +86,13 @@ export type StoreEffectType =
   | 'nick_glow'
   | 'animated_gradient'
   | 'royal_entrance'
+  | 'royal_entrance_sound'
   | 'room_applause'
   | 'room_ambiance'
-  | 'vip_badge';
+  | 'vip_badge'
+  | 'permission_pass'
+  | 'char_boost'
+  | 'name_gift';
 
 export interface DefaultStoreItemSeed {
   keyName: string;
@@ -71,7 +102,7 @@ export interface DefaultStoreItemSeed {
   effectType: StoreEffectType;
   effectValue: string;
   pricePoints: number;
-  durationHours: number; // 0 = instant consumable effect
+  durationHours: number; // 0 = instant consumable / permanent effect
   sortOrder: number;
 }
 
@@ -132,6 +163,17 @@ export const DEFAULT_STORE_ITEMS: readonly DefaultStoreItemSeed[] = [
     sortOrder: 5,
   },
   {
+    keyName: 'royal_sound_entrance',
+    nameAr: 'دخول ملكي فاخر بإطار وصوت',
+    descriptionAr: 'إطار ذهبي متوهج مع نغمة دخول ملكية راقية عند دخولك الغرف لمدة 72 ساعة',
+    iconEmoji: '🎺',
+    effectType: 'royal_entrance_sound',
+    effectValue: 'royal_chime',
+    pricePoints: 160,
+    durationHours: 72,
+    sortOrder: 6,
+  },
+  {
     keyName: 'room_applause_blast',
     nameAr: 'موجة تصفيق واحتفال للغرفة',
     descriptionAr: 'مؤثر صوتي وبصري فوري يطلق احتفالاً وتصفيقاً جماعياً لكل المتواجدين في غرفتك',
@@ -140,7 +182,7 @@ export const DEFAULT_STORE_ITEMS: readonly DefaultStoreItemSeed[] = [
     effectValue: 'applause',
     pricePoints: 40,
     durationHours: 0,
-    sortOrder: 6,
+    sortOrder: 7,
   },
   {
     keyName: 'room_roses_ambiance',
@@ -151,7 +193,7 @@ export const DEFAULT_STORE_ITEMS: readonly DefaultStoreItemSeed[] = [
     effectValue: 'roses',
     pricePoints: 55,
     durationHours: 0,
-    sortOrder: 7,
+    sortOrder: 8,
   },
   {
     keyName: 'loyalty_champion_badge',
@@ -162,7 +204,7 @@ export const DEFAULT_STORE_ITEMS: readonly DefaultStoreItemSeed[] = [
     effectValue: 'نجم التميز',
     pricePoints: 150,
     durationHours: 72,
-    sortOrder: 8,
+    sortOrder: 9,
   },
   {
     keyName: 'gradient_gold_royal',
@@ -173,7 +215,7 @@ export const DEFAULT_STORE_ITEMS: readonly DefaultStoreItemSeed[] = [
     effectValue: 'gold_royal',
     pricePoints: 110,
     durationHours: 72,
-    sortOrder: 9,
+    sortOrder: 10,
   },
   {
     keyName: 'gradient_violet_aurora',
@@ -184,7 +226,7 @@ export const DEFAULT_STORE_ITEMS: readonly DefaultStoreItemSeed[] = [
     effectValue: 'violet_aurora',
     pricePoints: 110,
     durationHours: 72,
-    sortOrder: 10,
+    sortOrder: 11,
   },
   {
     keyName: 'gradient_ruby_fire',
@@ -195,7 +237,63 @@ export const DEFAULT_STORE_ITEMS: readonly DefaultStoreItemSeed[] = [
     effectValue: 'ruby_fire',
     pricePoints: 110,
     durationHours: 72,
-    sortOrder: 11,
+    sortOrder: 12,
+  },
+  // Permission Unlock Passes & Character Limit Boosters
+  {
+    keyName: 'pass_mic_7d',
+    nameAr: 'تذكرة فتح المايك الصوتي (7 أيام)',
+    descriptionAr: 'تمنحك صلاحية الصعود على المايك فوراً لمدة 7 أيام حتى قبل بلوغ حد اللايكات',
+    iconEmoji: '🎤',
+    effectType: 'permission_pass',
+    effectValue: 'mic',
+    pricePoints: 120,
+    durationHours: 168,
+    sortOrder: 13,
+  },
+  {
+    keyName: 'boost_chars_150',
+    nameAr: 'باقة +150 حرف إضافي (7 أيام)',
+    descriptionAr: 'ترفع الحد الأقصى للحروف +150 حرفاً إضافياً في العام والخاص والحائط واللحظات لمدة أسبوع',
+    iconEmoji: '✍️',
+    effectType: 'char_boost',
+    effectValue: '150',
+    pricePoints: 100,
+    durationHours: 168,
+    sortOrder: 14,
+  },
+  {
+    keyName: 'pass_moments_7d',
+    nameAr: 'تذكرة اللحظات والمعرض (7 أيام)',
+    descriptionAr: 'تفتح لك نشر اللحظات والصور والتعليق على لحظات الأعضاء فوراً لمدة 7 أيام',
+    iconEmoji: '📸',
+    effectType: 'permission_pass',
+    effectValue: 'moments,momentComment',
+    pricePoints: 95,
+    durationHours: 168,
+    sortOrder: 15,
+  },
+  {
+    keyName: 'pass_calls_pm_7d',
+    nameAr: 'تذكرة الخاص والمكالمات (7 أيام)',
+    descriptionAr: 'تفتح الرسائل الخاصة وإرسال الصور بالخاص والمكالمات الصوتية والفيديو لمدة 7 أيام',
+    iconEmoji: '📞',
+    effectType: 'permission_pass',
+    effectValue: 'sendPm,pmImage,voiceCall,videoCall',
+    pricePoints: 140,
+    durationHours: 168,
+    sortOrder: 16,
+  },
+  {
+    keyName: 'pass_all_vip_3d',
+    nameAr: 'بطاقة VIP الشاملة لفتح كل الصلاحيات (3 أيام)',
+    descriptionAr: 'تفتح جميع الصلاحيات المقيّدة باللايكات فوراً لمدة 72 ساعة كاملة!',
+    iconEmoji: '💎',
+    effectType: 'permission_pass',
+    effectValue: 'all_vip',
+    pricePoints: 250,
+    durationHours: 72,
+    sortOrder: 17,
   },
 ] as const;
 

@@ -45,6 +45,12 @@ export async function PATCH(
     if (body.sortOrder !== undefined && Number.isFinite(Number(body.sortOrder))) {
       patch.sortOrder = Math.trunc(Number(body.sortOrder));
     }
+    if (body.category === 'royal' || body.category === 'vip' || body.category === 'classic') {
+      patch.category = body.category;
+    }
+    if (body.pricePoints !== undefined && Number.isFinite(Number(body.pricePoints))) {
+      patch.pricePoints = Math.max(0, Math.min(100_000, Math.trunc(Number(body.pricePoints))));
+    }
 
     const updated = await ctx.scope.updateNameGift(giftId, patch);
     if (!updated) {

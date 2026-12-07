@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { and, asc, desc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNotNull } from 'drizzle-orm';
 import { db } from '@/db';
 import {
   memberMomentBlocks,
@@ -11,9 +11,15 @@ import {
 } from '@/db/schema';
 import { matchWordFilters } from '@/lib/arabic';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
-import { checkLikeRequirement } from '@/lib/like-gates';
+import { checkCharLimit } from '@/lib/char-limits';
+import {
+  checkLikeRequirement,
+  getCharBonusFromPurchases,
+  isExemptFromLikeGates,
+} from '@/lib/like-gates';
 import { fetchTenantMedia } from '@/lib/media';
 import { hasPermission } from '@/lib/permissions';
+import { normalizeProfileMomentsConfig } from '@/lib/profile-moments-config';
 import { getRouteParams } from '@/components/chat/server/chat-helpers';
 import { resolveSocialAuthorsMap } from '@/components/social/server/social-helpers';
 import type {
@@ -231,23 +237,29 @@ export async function GET(
       };
     });
 
-    // Check if viewer (when viewing self) can post moments
+    // Check if viewer (when viewing self) can post moments (wired to ProfileMomentsConfig + Likes + Store Passes!)
     let canPost = false;
     let lockReason: string | null = null;
     if (isSelf) {
-      if (authCtx.isGuest) {
+      const pmCfg = normalizeProfileMomentsConfig(settings?.profileMomentsConfigJson);
+      const activePurchases = await scope.listActivePurchasesForMember(authCtx.memberId);
+      const isExempt = isExemptFromLikeGates(authCtx);
+      if (!isExempt && !pmCfg.enabled) {
+        lockReason = 'قسم اللحظات متوقف مؤقتاً من إدارة الشات.';
+      } else if (!isExempt && authCtx.isGuest && !pmCfg.allowGuestsMoments) {
         lockReason =
-          'مشاركة اللحظات والمعرض متاحة للأعضاء المسجّلين — سجّل عضويتك مجاناً لتوثّق لحظاتك!';
+          'مشاركة اللحظات والمعرض متاحة للأعضاء المسجّلين فقط — سجّل عضويتك مجاناً لتوثّق لحظاتك!';
       } else {
         const gate = checkLikeRequirement({
           actor: authCtx,
           currentLikes: viewerMember?.likesCount ?? 0,
           rawRequirements: settings?.likeRequirementsJson,
-          feature: 'wallPost',
+          feature: 'moments',
+          extraMinimum: pmCfg.minLikesMoments,
+          activePurchases,
         });
         if (!gate.allowed) {
-          const remaining = Math.max(0, gate.required - gate.current);
-          lockReason = `نشر اللحظات يتطلب ${gate.required} لايك على الأقل — لديك الآن ${gate.current} ❤️ (متبقي ${remaining} لايكات فقط!)`;
+          lockReason = gate.error;
         } else {
           canPost = true;
         }
@@ -302,18 +314,11 @@ export async function POST(
       );
     }
 
-    if (authCtx.isGuest) {
-      return NextResponse.json(
-        {
-          error:
-            'مشاركة اللحظات متاحة للأعضاء المسجّلين فقط — سجّل عضويتك مجاناً للاستمتاع بمساحة لحظاتك ومعرضك!',
-          code: 'GUEST_NOT_ALLOWED',
-        },
-        { status: 403 }
-      );
-    }
-
-    const member = await scope.getMemberById(authCtx.memberId);
+    const [member, settings, activePurchases] = await Promise.all([
+      scope.getMemberById(authCtx.memberId),
+      scope.getSettings(),
+      scope.listActivePurchasesForMember(authCtx.memberId),
+    ]);
     if (!member) {
       return NextResponse.json({ error: 'العضوية غير موجودة' }, { status: 404 });
     }
@@ -324,18 +329,38 @@ export async function POST(
       );
     }
 
-    const settings = await scope.getSettings();
+    const pmCfg = normalizeProfileMomentsConfig(settings?.profileMomentsConfigJson);
+    const isExempt = isExemptFromLikeGates(authCtx);
+
+    if (!isExempt && !pmCfg.enabled) {
+      return NextResponse.json(
+        { error: 'تم إيقاف نشر اللحظات مؤقتاً من إدارة الشات', code: 'MOMENTS_DISABLED' },
+        { status: 403 }
+      );
+    }
+    if (!isExempt && authCtx.isGuest && !pmCfg.allowGuestsMoments) {
+      return NextResponse.json(
+        {
+          error:
+            'مشاركة اللحظات متاحة للأعضاء المسجّلين فقط — سجّل عضويتك مجاناً للاستمتاع بمساحة لحظاتك ومعرضك!',
+          code: 'GUEST_NOT_ALLOWED',
+        },
+        { status: 403 }
+      );
+    }
+
     const gate = checkLikeRequirement({
       actor: authCtx,
       currentLikes: member.likesCount,
       rawRequirements: settings?.likeRequirementsJson,
-      feature: 'wallPost',
+      feature: 'moments',
+      extraMinimum: pmCfg.minLikesMoments,
+      activePurchases,
     });
     if (!gate.allowed) {
-      const remaining = Math.max(0, gate.required - gate.current);
       return NextResponse.json(
         {
-          error: `نشر اللحظات يتطلب ${gate.required} لايك — لديك ${gate.current} ❤️ (متبقي ${remaining} لايكات فقط!)`,
+          error: gate.error,
           code: 'MIN_LIKES_REQUIRED',
           details: gate,
         },
@@ -343,16 +368,65 @@ export async function POST(
       );
     }
 
+    // Enforce maxMomentsTotal & maxMomentsPerDay for non-staff
+    if (!isExempt) {
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
+      const [[totalRow], [todayRow]] = await Promise.all([
+        db
+          .select({ total: count() })
+          .from(memberMoments)
+          .where(
+            and(
+              eq(memberMoments.tenantId, tenant.id),
+              eq(memberMoments.authorMemberId, authCtx.memberId)
+            )
+          ),
+        db
+          .select({ total: count() })
+          .from(memberMoments)
+          .where(
+            and(
+              eq(memberMoments.tenantId, tenant.id),
+              eq(memberMoments.authorMemberId, authCtx.memberId),
+              gte(memberMoments.createdAt, startOfDay)
+            )
+          ),
+      ]);
+      if (Number(totalRow?.total ?? 0) >= pmCfg.maxMomentsTotal) {
+        return NextResponse.json(
+          { error: `بلغت الحد الأقصى الإجمالي للحظات (${pmCfg.maxMomentsTotal} لحظة) — احذف لحظة قديمة للمتابعة` },
+          { status: 400 }
+        );
+      }
+      if (Number(todayRow?.total ?? 0) >= pmCfg.maxMomentsPerDay) {
+        return NextResponse.json(
+          { error: `بلغت الحد اليومي المسموح للحظات (${pmCfg.maxMomentsPerDay} لحظات يومياً)` },
+          { status: 429 }
+        );
+      }
+    }
+
     const body = (await req.json().catch(() => ({}))) as {
       caption?: string | null;
       mediaId?: string | null;
     };
     const rawCaption = typeof body.caption === 'string' ? body.caption.trim() : '';
-    if (rawCaption.length > 1000) {
-      return NextResponse.json(
-        { error: 'وصف اللحظة طويل جداً (الحد الأقصى 1000 حرف)' },
-        { status: 400 }
-      );
+    if (rawCaption.length > 0) {
+      const charCheck = checkCharLimit({
+        text: rawCaption,
+        channel: 'moment',
+        likesCount: member.likesCount,
+        isExempt,
+        rawConfig: settings?.charLimitsJson,
+        bonusChars: getCharBonusFromPurchases(activePurchases),
+      });
+      if (!charCheck.ok) {
+        return NextResponse.json(
+          { error: charCheck.error, code: 'CHAR_LIMIT_EXCEEDED', maxChars: charCheck.maxChars },
+          { status: 400 }
+        );
+      }
     }
 
     let verifiedMediaId: string | null = null;
@@ -364,6 +438,12 @@ export async function POST(
       }
       verifiedMediaId = media.id;
       mediaType = media.mimeType.startsWith('video/') ? 'video' : 'image';
+      if (mediaType === 'video' && !isExempt && !pmCfg.allowVideos) {
+        return NextResponse.json(
+          { error: 'رفع مقاطع الفيديو في اللحظات متوقف حالياً من إدارة الشات' },
+          { status: 403 }
+        );
+      }
     }
 
     if (!rawCaption && !verifiedMediaId) {

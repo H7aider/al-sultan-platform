@@ -33,6 +33,7 @@ export interface LiveKitViewerActions {
   voteInPoll: (optionIndex: number) => Promise<void>;
   requestRemote: () => Promise<void>;
   sendRemoteCommand: (action: WatchRemoteControlAction) => Promise<void>;
+  toggleCommentaryMic: (enable: boolean) => Promise<boolean>;
   togglePictureInPicture: () => Promise<void>;
   reconnect: () => void;
 }
@@ -110,6 +111,9 @@ export function LiveKitViewerPlayer({
   const nativeSubTrackRef = useRef<TextTrack | null>(null);
   const attachedVideoTrackRef = useRef<RemoteTrack | null>(null);
   const attachedAudioTrackRef = useRef<RemoteTrack | null>(null);
+  const extraAudioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const localMicActiveRef = useRef<boolean>(false);
+  const canPublishRef = useRef<boolean>(false);
   const activePollRef = useRef<WatchLivePoll | null>(null);
   const pollVotesRef = useRef<Record<string, number>>({});
   const pollExpireTimerRef = useRef<number | null>(null);
@@ -253,6 +257,16 @@ export function LiveKitViewerPlayer({
       }
       attachedAudioTrackRef.current = null;
     }
+    extraAudioElementsRef.current.forEach((el) => {
+      try {
+        el.pause();
+        el.srcObject = null;
+        el.remove();
+      } catch {
+        // ignore
+      }
+    });
+    extraAudioElementsRef.current.clear();
   }, []);
 
   const attachRemoteTrack = useCallback((track: RemoteTrack) => {
@@ -274,26 +288,48 @@ export function LiveKitViewerPlayer({
     } else if (track.kind === Track.Kind.Audio) {
       const el = audioRef.current;
       if (!el) return;
-      if (attachedAudioTrackRef.current && attachedAudioTrackRef.current !== track) {
-        try {
-          attachedAudioTrackRef.current.detach(el);
-        } catch {
-          // ignore
+      if (!attachedAudioTrackRef.current || attachedAudioTrackRef.current === track) {
+        track.attach(el);
+        attachedAudioTrackRef.current = track;
+        el.muted = mutedRef.current;
+        el.volume = effectiveVolumeRef.current;
+        el.play()
+          .then(() => {
+            setAutoplayNeedsTap(false);
+          })
+          .catch(() => {
+            setAutoplayNeedsTap(true);
+          });
+      } else {
+        // Secondary audio track (e.g. Co-Host Commentary Mic alongside main movie audio!)
+        const tid = track.sid || `${Date.now()}-${Math.random()}`;
+        const prev = extraAudioElementsRef.current.get(tid);
+        if (prev) {
+          try {
+            track.detach(prev);
+            prev.remove();
+          } catch {
+            // ignore
+          }
         }
+        const extraEl = track.attach() as HTMLAudioElement;
+        extraEl.autoplay = true;
+        extraEl.muted = mutedRef.current;
+        extraEl.volume = 1.0;
+        extraEl.style.display = 'none';
+        document.body.appendChild(extraEl);
+        extraEl.play().catch(() => {});
+        extraAudioElementsRef.current.set(tid, extraEl);
       }
-      track.attach(el);
-      attachedAudioTrackRef.current = track;
-      el.muted = mutedRef.current;
-      el.volume = effectiveVolumeRef.current;
-      el.play()
-        .then(() => {
-          setAutoplayNeedsTap(false);
-        })
-        .catch(() => {
-          setAutoplayNeedsTap(true);
-        });
     }
   }, []);
+
+  // Auto-upgrade viewer LiveKit connection when handed the Co-Host Remote so Commentary Mic works on 1st click!
+  useEffect(() => {
+    if (session.coHostMemberId === viewerMemberId && !canPublishRef.current) {
+      setReconnectTick((t) => t + 1);
+    }
+  }, [session.coHostMemberId, viewerMemberId]);
 
   // Register interactive Viewer & Co-Host actions for parent controls
   useEffect(() => {
@@ -353,6 +389,37 @@ export function LiveKitViewerPlayer({
         } catch {
           // ignore
         }
+      },
+      toggleCommentaryMic: async (enable: boolean) => {
+        const room = roomRef.current;
+        if (!room || room.state !== ConnectionState.Connected) {
+          throw new Error('البث غير متصل حالياً');
+        }
+        if (enable && !canPublishRef.current) {
+          // Reconnect seamlessly with upgraded Co-Host publish token first!
+          setReconnectTick((t) => t + 1);
+          throw new Error('جاري تفعيل صلاحية المذيع لصاحب الريموت — اضغط زر «مذيع» مرة أخرى بعد ثانية');
+        }
+        await room.localParticipant.setMicrophoneEnabled(enable, {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        });
+        localMicActiveRef.current = enable;
+        callbacksRef.current.onCommentaryStateChange?.(enable, enable);
+        try {
+          await room.localParticipant.publishData(
+            encodeWatchDataMessage({
+              type: 'commentary_state',
+              active: enable,
+              speaking: enable,
+            }),
+            { reliable: true, topic: LIVEKIT_WATCH_TOPIC }
+          );
+        } catch {
+          // ignore
+        }
+        return enable;
       },
       togglePictureInPicture: async () => {
         const el = videoRef.current;
@@ -536,6 +603,8 @@ export function LiveKitViewerPlayer({
           error?: string;
           url?: string;
           token?: string;
+          isPublisher?: boolean;
+          isCoHost?: boolean;
         };
         if (!alive) return;
         if (!res.ok || !data.url || !data.token) {
@@ -543,6 +612,7 @@ export function LiveKitViewerPlayer({
           setPhase('error');
           return;
         }
+        canPublishRef.current = Boolean(data.isPublisher || data.isCoHost);
 
         await room.connect(data.url, data.token);
         if (!alive) {

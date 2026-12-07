@@ -761,6 +761,18 @@ const ALTER_DDLS: string[] = [
   'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `last_activity_at` DATETIME(3) NULL',
   'ALTER TABLE `tenant_sessions` ADD COLUMN IF NOT EXISTS `closing_at` DATETIME(3) NULL',
   'ALTER TABLE `rooms` ADD COLUMN IF NOT EXISTS `slow_mode_seconds` INT NOT NULL DEFAULT 0',
+  'ALTER TABLE `rooms` ADD COLUMN IF NOT EXISTS `cleared_before_message_id` BIGINT UNSIGNED NOT NULL DEFAULT 0',
+  'ALTER TABLE `platform_users` ADD COLUMN IF NOT EXISTS `profile_json` JSON NULL',
+  'ALTER TABLE `tenant_settings` ADD COLUMN IF NOT EXISTS `login_design_json` JSON NULL',
+  'ALTER TABLE `tenant_settings` ADD COLUMN IF NOT EXISTS `profile_moments_config_json` JSON NULL',
+  'ALTER TABLE `tenant_settings` ADD COLUMN IF NOT EXISTS `char_limits_json` JSON NULL',
+  'ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `edited_at` DATETIME(3) NULL',
+  'ALTER TABLE `member_streaks` ADD COLUMN IF NOT EXISTS `daily_likes_bought` INT NOT NULL DEFAULT 0',
+  'ALTER TABLE `member_streaks` ADD COLUMN IF NOT EXISTS `likes_bought_date` VARCHAR(16) NULL',
+  'ALTER TABLE `member_streaks` ADD COLUMN IF NOT EXISTS `last_honor_reward_date` VARCHAR(16) NULL',
+  "ALTER TABLE `tenant_name_gifts` ADD COLUMN IF NOT EXISTS `category` VARCHAR(32) NOT NULL DEFAULT 'classic'",
+  'ALTER TABLE `tenant_name_gifts` ADD COLUMN IF NOT EXISTS `price_points` INT NOT NULL DEFAULT 0',
+  'ALTER TABLE `tenant_name_gifts` ADD COLUMN IF NOT EXISTS `built_in_key` VARCHAR(64) NULL',
 ];
 
 async function migrate(): Promise<void> {
@@ -845,14 +857,44 @@ async function migrate(): Promise<void> {
       console.log(`[db:migrate] Backfilled member_number for ${unnumberedRows.length} existing member(s).`);
     }
 
-    // Seed animated_gradient items into store_items for existing tenants cleanly (INSERT IGNORE)
+    // Seed animated_gradient + permission_pass + char_boost + royal_sound items into store_items for existing tenants cleanly (INSERT IGNORE)
     const [tenantRows] = await conn.query<mysql.RowDataPacket[]>('SELECT `id` FROM `tenants`');
     const nowSql = new Date();
-    const gradientSeeds = [
-      ['gradient_gold_royal', 'اسم متدرج متحرك — الذهبي السلطاني', 'تدرّج لوني ذهبي ملكي متحرك بفخامة وأناقة لاسمك في الشات والمتواجدين لمدة 72 ساعة', '👑', 'animated_gradient', 'gold_royal', 110, 72, 9],
-      ['gradient_violet_aurora', 'اسم متدرج متحرك — الشفق البنفسجي', 'تدرّج لوني أرجواني ووردي متحرك ناعم يميّز اسمك في كل مكان لمدة 72 ساعة', '🔮', 'animated_gradient', 'violet_aurora', 110, 72, 10],
-      ['gradient_ruby_fire', 'اسم متدرج متحرك — الياقوت المشتعل', 'تدرّج ياقوتي وذهبي متوهج ومتحرك يبرز حضورك في الغرف لمدة 72 ساعة', '🔥', 'animated_gradient', 'ruby_fire', 110, 72, 11],
+    const extraStoreSeeds = [
+      ['gradient_gold_royal', 'اسم متدرج متحرك — الذهبي السلطاني', 'تدرّج لوني ذهبي ملكي متحرك بفخامة وأناقة لاسمك في الشات والمتواجدين لمدة 72 ساعة', '👑', 'animated_gradient', 'gold_royal', 110, 72, 10],
+      ['gradient_violet_aurora', 'اسم متدرج متحرك — الشفق البنفسجي', 'تدرّج لوني أرجواني ووردي متحرك ناعم يميّز اسمك في كل مكان لمدة 72 ساعة', '🔮', 'animated_gradient', 'violet_aurora', 110, 72, 11],
+      ['gradient_ruby_fire', 'اسم متدرج متحرك — الياقوت المشتعل', 'تدرّج ياقوتي وذهبي متوهج ومتحرك يبرز حضورك في الغرف لمدة 72 ساعة', '🔥', 'animated_gradient', 'ruby_fire', 110, 72, 12],
+      ['royal_sound_entrance', 'دخول ملكي فاخر بإطار وصوت', 'إطار ذهبي متوهج مع نغمة دخول ملكية راقية عند دخولك الغرف لمدة 72 ساعة', '🎺', 'royal_entrance_sound', 'royal_chime', 160, 72, 6],
+      ['pass_mic_7d', 'تذكرة فتح المايك الصوتي (7 أيام)', 'تمنحك صلاحية الصعود على المايك فوراً لمدة 7 أيام حتى قبل بلوغ حد اللايكات', '🎤', 'permission_pass', 'mic', 120, 168, 13],
+      ['boost_chars_150', 'باقة +150 حرف إضافي (7 أيام)', 'ترفع الحد الأقصى للحروف +150 حرفاً إضافياً في العام والخاص والحائط واللحظات لمدة أسبوع', '✍️', 'char_boost', '150', 100, 168, 14],
+      ['pass_moments_7d', 'تذكرة اللحظات والمعرض (7 أيام)', 'تفتح لك نشر اللحظات والصور والتعليق على لحظات الأعضاء فوراً لمدة 7 أيام', '📸', 'permission_pass', 'moments,momentComment', 95, 168, 15],
+      ['pass_calls_pm_7d', 'تذكرة الخاص والمكالمات (7 أيام)', 'تفتح الرسائل الخاصة وإرسال الصور بالخاص والمكالمات الصوتية والفيديو لمدة 7 أيام', '📞', 'permission_pass', 'sendPm,pmImage,voiceCall,videoCall', 140, 168, 16],
+      ['pass_all_vip_3d', 'بطاقة VIP الشاملة لفتح كل الصلاحيات (3 أيام)', 'تفتح جميع الصلاحيات المقيّدة باللايكات فوراً لمدة 72 ساعة كاملة!', '💎', 'permission_pass', 'all_vip', 250, 72, 17],
     ] as const;
+
+    const builtInNameGiftSeeds = [
+      ['royal-crown', 'تاج السلطان الذهبي', '/name-gifts/royal-crown.svg', 'royal', 180, 1],
+      ['crown-diamond', 'تاج الألماس الملكي', '/name-gifts/crown-diamond.svg', 'royal', 220, 2],
+      ['imperial-shield', 'درع الإمبراطور', '/name-gifts/imperial-shield.svg', 'royal', 190, 3],
+      ['sultan-star', 'نجمة السلطان المشعّة', '/name-gifts/sultan-star.svg', 'royal', 160, 4],
+      ['phoenix-flame', 'لهب العنقاء الذهبي', '/name-gifts/phoenix-flame.svg', 'royal', 170, 5],
+      ['gold-wings', 'أجنحة الفخامة الذهبية', '/name-gifts/gold-wings.svg', 'royal', 200, 6],
+      ['royal-scepter', 'صولجان العرش', '/name-gifts/royal-scepter.svg', 'royal', 210, 7],
+      ['diamond-heart', 'قلب الألماس النابض', '/name-gifts/diamond-heart.svg', 'vip', 120, 8],
+      ['vip-crest', 'وسام VIP المضيء', '/name-gifts/vip-crest.svg', 'vip', 140, 9],
+      ['emerald-gem', 'جوهرة الزمرد السماوي', '/name-gifts/emerald-gem.svg', 'vip', 110, 10],
+      ['sapphire-ring', 'خاتم الياقوت الأزرق', '/name-gifts/sapphire-ring.svg', 'vip', 130, 11],
+      ['golden-butterfly', 'فراشة الذهب المتحركة', '/name-gifts/golden-butterfly.svg', 'vip', 100, 12],
+      ['aurora-orb', 'جوهرة الشفق البنفسجي', '/name-gifts/aurora-orb.svg', 'vip', 115, 13],
+      ['lightning-badge', 'وسام البرق الذهبي', '/name-gifts/lightning-badge.svg', 'vip', 105, 14],
+      ['blooming-rose', 'وردة الجوري المتفتحة', '/name-gifts/blooming-rose.svg', 'classic', 60, 15],
+      ['pearl-crescent', 'هلال اللؤلؤ المضيء', '/name-gifts/pearl-crescent.svg', 'classic', 65, 16],
+      ['shooting-star', 'شهاب النجوم اللامع', '/name-gifts/shooting-star.svg', 'classic', 55, 17],
+      ['sakura-flower', 'زهرة الساكورا الناعمة', '/name-gifts/sakura-flower.svg', 'classic', 60, 18],
+      ['velvet-heart', 'قلب الياقوت المخملي', '/name-gifts/velvet-heart.svg', 'classic', 50, 19],
+      ['golden-coffee', 'فنجان القهوة العربية', '/name-gifts/golden-coffee.svg', 'classic', 70, 20],
+    ] as const;
+
     for (const tr of tenantRows) {
       const tid = Number(tr.id);
       const [cntRow] = await conn.query<mysql.RowDataPacket[]>(
@@ -860,13 +902,69 @@ async function migrate(): Promise<void> {
         [tid]
       );
       if (Number(cntRow[0]?.cnt ?? 0) > 0) {
-        for (const seed of gradientSeeds) {
+        for (const seed of extraStoreSeeds) {
           await conn.query(
             'INSERT IGNORE INTO `store_items` (`tenant_id`, `key_name`, `name_ar`, `description_ar`, `icon_emoji`, `effect_type`, `effect_value`, `price_points`, `duration_hours`, `is_active`, `sort_order`, `created_at`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?)',
             [tid, ...seed, nowSql]
           );
         }
       }
+
+      // Seed default 20 animated luxury name gifts for any tenant missing them
+      const [existingGifts] = await conn.query<mysql.RowDataPacket[]>(
+        'SELECT `built_in_key` FROM `tenant_name_gifts` WHERE `tenant_id` = ? AND `built_in_key` IS NOT NULL',
+        [tid]
+      );
+      const existingKeys = new Set(existingGifts.map((r) => String(r.built_in_key)));
+      for (const ng of builtInNameGiftSeeds) {
+        if (!existingKeys.has(ng[0])) {
+          await conn.query(
+            'INSERT INTO `tenant_name_gifts` (`tenant_id`, `name`, `media_id`, `image_url`, `category`, `price_points`, `built_in_key`, `sort_order`, `is_active`, `created_at`) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, TRUE, ?)',
+            [tid, ng[1], ng[2], ng[3], ng[4], ng[0], ng[5], nowSql]
+          );
+        }
+      }
+    }
+
+    // Update official Super Admin account (@sultan) identity to 'حيدر ادارة المنصة' & Iraq flag by default if still default
+    const [superRows] = await conn.query<mysql.RowDataPacket[]>(
+      "SELECT `id`, `display_name`, `profile_json` FROM `platform_users` WHERE `role` = 'super_admin' ORDER BY `id` ASC LIMIT 1"
+    );
+    if (superRows.length > 0) {
+      const su = superRows[0];
+      const suId = Number(su.id);
+      const curName = String(su.display_name || '');
+      const needsNameFix = !curName || curName.includes('المدير الأعلى') || curName === 'السلطان';
+      const nextName = needsNameFix ? 'حيدر ادارة المنصة' : curName;
+      let curProfile: Record<string, unknown> = {};
+      if (su.profile_json && typeof su.profile_json === 'object') {
+        curProfile = su.profile_json as Record<string, unknown>;
+      } else if (typeof su.profile_json === 'string') {
+        try { curProfile = JSON.parse(su.profile_json) as Record<string, unknown>; } catch { curProfile = {}; }
+      }
+      if (!curProfile.country || curProfile.country === 'SA') {
+        curProfile.country = 'IQ';
+      }
+      if (!curProfile.chatNickname || String(curProfile.chatNickname).includes('المدير الأعلى')) {
+        curProfile.chatNickname = 'حيدر ادارة المنصة';
+      }
+      if (!curProfile.statusBio) {
+        curProfile.statusBio = 'إدارة المنصة';
+      }
+      await conn.query(
+        'UPDATE `platform_users` SET `display_name` = ?, `profile_json` = ?, `updated_at` = ? WHERE `id` = ?',
+        [nextName, JSON.stringify(curProfile), nowSql, suId]
+      );
+      await conn.query(
+        "UPDATE `tenant_members` SET `nickname` = ?, `decorated_nick` = ?, `country` = ? WHERE `platform_user_id` = ? AND (`nickname` LIKE '%المدير الأعلى%' OR `country` = 'SA')",
+        [
+          String(curProfile.chatNickname),
+          `👑 ${String(curProfile.chatNickname)}`,
+          String(curProfile.country),
+          suId,
+        ]
+      );
+      console.log(`[db:migrate] Synced official Super Admin identity (#${suId}) -> ${nextName} (${String(curProfile.country)}).`);
     }
 
     // Ensure existing system ranks (owner/super/moderator/vip) inherit new permissions bits 31 & 32

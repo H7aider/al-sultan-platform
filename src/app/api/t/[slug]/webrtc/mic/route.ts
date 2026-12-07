@@ -97,13 +97,17 @@ export async function POST(
             { status: 403 }
           );
         }
-        const settings = await scope.getSettings();
+        const [settings, activePurchases] = await Promise.all([
+          scope.getSettings(),
+          scope.listActivePurchasesForMember(authCtx.memberId),
+        ]);
         const micGate = checkLikeRequirement({
           actor: authCtx,
           currentLikes: member.likesCount,
           rawRequirements: settings?.likeRequirementsJson,
           feature: 'mic',
           extraMinimum: room.micMinLikes,
+          activePurchases,
         });
         if (!micGate.allowed) {
           return NextResponse.json(

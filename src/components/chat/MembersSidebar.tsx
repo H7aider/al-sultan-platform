@@ -2,15 +2,9 @@
 
 import React, { useMemo, useState } from 'react';
 import {
-  Crown,
   EyeOff,
-  Headphones,
   MessageCircle,
   Search,
-  Shield,
-  ShieldAlert,
-  Sparkles,
-  User,
   Users,
 } from 'lucide-react';
 import { matchesCountryQuery } from '@/lib/countries';
@@ -38,21 +32,6 @@ interface MembersSidebarProps {
 }
 
 type MemberQuickFilter = 'all' | 'my_room' | 'staff' | 'pm_open' | 'my_country';
-
-function RankIcon({ icon }: { icon: string }) {
-  switch (icon) {
-    case 'crown':
-      return <Crown className="h-3 w-3" />;
-    case 'shield-alert':
-      return <ShieldAlert className="h-3 w-3" />;
-    case 'shield':
-      return <Shield className="h-3 w-3" />;
-    case 'sparkles':
-      return <Sparkles className="h-3 w-3" />;
-    default:
-      return <User className="h-3 w-3" />;
-  }
-}
 
 function getStatusBarStyle(status: MemberPresenceStatus | undefined): {
   color: string;
@@ -338,18 +317,35 @@ export function MembersSidebar({
             : 'border-white/10 bg-slate-900'
       }`}
     >
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <Users className="h-4 w-4 text-emerald-500" />
-          <h2 className={`text-xs font-extrabold ${isLightSurface ? 'text-slate-900' : 'text-white'}`}>
+      <div className="mb-2 flex items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Users className="h-4 w-4 text-emerald-500 shrink-0" />
+          <h2 className={`text-xs font-extrabold shrink-0 ${isLightSurface ? 'text-slate-900' : 'text-white'}`}>
             المتواجدين ({members.length})
           </h2>
+          <select
+            aria-label="تصفية المتواجدين"
+            data-testid="members-filter-select"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value as MemberQuickFilter)}
+            className={`min-w-0 rounded-lg border px-1.5 py-0.5 text-[10px] font-bold focus:border-amber-500 focus:outline-none ${
+              isLightSurface
+                ? 'border-slate-300 bg-white text-slate-800'
+                : 'border-white/15 bg-slate-950/80 text-amber-200'
+            }`}
+          >
+            <option value="all">الكل</option>
+            {effectiveRoomId && <option value="my_room">في غرفتي</option>}
+            <option value="staff">الإدارة</option>
+            <option value="pm_open">متاح 🟢</option>
+            <option value="my_country">دولتي</option>
+          </select>
         </div>
 
         <button
           type="button"
           onClick={onOpenPmDrawer}
-          className={`relative inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+          className={`relative shrink-0 inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition ${
             isLightSurface
               ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
               : 'border-white/10 bg-slate-950/70 text-slate-200 hover:bg-slate-800'
@@ -380,63 +376,6 @@ export function MembersSidebar({
               : 'border-white/10 bg-slate-950/80 text-white placeholder:text-slate-500'
           }`}
         />
-      </div>
-
-      {/* Quick 1-Tap Filter Pills (clean wrap — zero horizontal scrollbar!) */}
-      <div
-        data-testid="members-filter-pills"
-        className="mb-2.5 flex flex-wrap items-center gap-1"
-      >
-        {(
-          [
-            { key: 'all', label: 'الكل' },
-            ...(effectiveRoomId ? [{ key: 'my_room' as const, label: 'في غرفتي' }] : []),
-            { key: 'staff', label: 'الإدارة' },
-            { key: 'pm_open', label: 'متاح 🟢' },
-            { key: 'my_country', label: 'دولتي' },
-          ] as Array<{ key: MemberQuickFilter; label: string }>
-        ).map((pill) => {
-          const active = filter === pill.key;
-          return (
-            <button
-              key={pill.key}
-              type="button"
-              data-testid={`members-filter-${pill.key}`}
-              onClick={() => setFilter(pill.key)}
-              className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold transition border ${
-                active
-                  ? isKhaleej
-                    ? 'border-[#2d3b4e] bg-[#2d3b4e] text-white'
-                    : 'border-amber-500 bg-amber-500 text-slate-950'
-                  : isLightSurface
-                    ? 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                    : 'border-white/10 bg-slate-950/70 text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              {pill.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Status Legend Mini-Hint */}
-      <div className="mb-2 flex items-center justify-between px-1 text-[9px] text-slate-400">
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2 w-1 rounded-full bg-emerald-500" />
-          متاح
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2 w-1 rounded-full bg-amber-400" />
-          بعيد
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2 w-1 rounded-full bg-rose-500" />
-          مغلق الخاص
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2 w-1 rounded-full bg-slate-400" />
-          فاقد اتصال
-        </span>
       </div>
 
       {/* Grouped Online Members List */}

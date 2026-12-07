@@ -3,12 +3,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
+  Check,
   Crown,
   DoorOpen,
   Gift,
   Headphones,
   Image as ImageIcon,
   Megaphone,
+  Pencil,
   Reply,
   SmilePlus,
   Trash2,
@@ -47,6 +49,7 @@ interface ChatFeedProps {
   onlineMembers: ChatMemberDTO[];
   onReplyMessage: (msg: ChatMessageDTO) => void;
   onReactMessage: (messageId: number, emoji: string) => Promise<void>;
+  onEditMessage?: (messageId: number, content: string) => Promise<{ ok: boolean; error?: string }>;
   onDeleteMessage: (messageId: number) => Promise<void>;
   onMemberClick: (memberId: number) => void;
   onJoinRoom?: (roomId: number) => void;
@@ -152,6 +155,7 @@ export function ChatFeed({
   onlineMembers,
   onReplyMessage,
   onReactMessage,
+  onEditMessage,
   onDeleteMessage,
   onMemberClick,
   onJoinRoom,
@@ -161,7 +165,17 @@ export function ChatFeed({
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [lightboxMediaId, setLightboxMediaId] = useState<string | null>(null);
   const [revealedMediaIds, setRevealedMediaIds] = useState<Record<number, boolean>>({});
+  const [editingMsgId, setEditingMsgId] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const isLight = isClassic || isKhaleej;
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNowTick(Date.now()), 10_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   const memberMap = new Map(onlineMembers.map((m) => [m.id, m]));
   const messageMap = new Map(messages.map((m) => [m.id, m]));
@@ -346,13 +360,13 @@ export function ChatFeed({
         ref={scrollRef}
         onScroll={handleScroll}
         data-testid="chat-feed"
-        className={
-          isLight
-            ? `flex-1 overflow-y-auto ${
-                isKhaleej ? 'bg-[#f4f6f9]' : 'bg-white'
-              } text-slate-900 divide-y divide-slate-200/80 px-0 py-0`
-            : 'flex-1 overflow-y-auto px-3 md:px-5 py-3 space-y-2'
-        }
+          className={
+            isLight
+              ? `flex-1 overflow-y-auto ${
+                  isKhaleej ? 'bg-[#f4f6f9]' : 'bg-white'
+                } text-slate-900 divide-y divide-slate-200/75 px-0 py-0`
+              : 'flex-1 overflow-y-auto px-2.5 md:px-4 py-2 space-y-1'
+          }
       >
         {isRoomless ? (
           <div
@@ -590,29 +604,29 @@ export function ChatFeed({
                   data-testid={`announcement-msg-${msg.id}`}
                   className={
                     isClassic
-                      ? 'border-y border-slate-200 px-3 py-2.5'
-                      : 'rounded-2xl border border-white/15 px-3.5 py-2.5 shadow-md'
+                      ? 'border-y border-slate-200 px-2.5 py-1.5'
+                      : 'rounded-xl border border-white/15 px-3 py-1.5 shadow-sm'
                   }
                   style={{ backgroundColor: annBgColor }}
                 >
-                  <div className="flex items-start gap-2.5">
+                  <div className="flex items-start gap-2">
                     {annAvatar ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={`/api/t/${slug}/media/${annAvatar}`}
                         alt={annTitle}
-                        className="h-10 w-10 shrink-0 rounded-lg object-cover border border-black/15"
+                        className="h-8 w-8 shrink-0 rounded-lg object-cover border border-black/15"
                       />
                     ) : (
                       <div
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-white"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white"
                         style={{ backgroundColor: annTitleColor }}
                       >
-                        <Megaphone className="h-5 w-5" />
+                        <Megaphone className="h-4 w-4" />
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-2 leading-none">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span
                             className="truncate text-xs font-extrabold"
@@ -620,7 +634,7 @@ export function ChatFeed({
                           >
                             {annTitle}
                           </span>
-                          <span className="shrink-0 rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                          <span className="shrink-0 rounded bg-blue-600 px-1 py-0.5 text-[9px] font-bold text-white leading-none">
                             إعلان
                           </span>
                         </div>
@@ -633,7 +647,7 @@ export function ChatFeed({
                         </span>
                       </div>
                       <p
-                        className="mt-1 whitespace-pre-wrap break-words font-semibold leading-relaxed"
+                        className="mt-0.5 whitespace-pre-wrap break-words font-semibold leading-snug"
                         style={{
                           color: annTextColor,
                           fontSize: `${viewerFontSize}px`,
@@ -682,6 +696,14 @@ export function ChatFeed({
               : undefined;
             const isMine = msg.senderMemberId === viewer.memberId;
             const canDelete = isMine || canDeleteAny;
+            const canEditMsg =
+              Boolean(onEditMessage) &&
+              isMine &&
+              msg.kind === 'text' &&
+              nowTick - new Date(msg.createdAt).getTime() <= 60_000;
+            const reactionEntries = msg.reactionsJson
+              ? Object.entries(msg.reactionsJson).filter(([, u]) => u.length > 0)
+              : [];
 
             const isWhisper = Boolean(msg.whisperTargetMemberId);
             const whisperPeer = msg.whisperTargetMemberId
@@ -708,30 +730,30 @@ export function ChatFeed({
                 className={
                   isWhisper
                     ? isLight
-                      ? `group border-r-4 border-purple-600 bg-purple-50 px-3 ${viewerFontSize <= 13 ? 'py-1' : 'py-2'} transition`
-                      : `group rounded-2xl border border-purple-400/60 border-r-4 border-r-purple-400 bg-[#1e1033] px-3.5 ${viewerFontSize <= 13 ? 'py-1' : 'py-2.5'} shadow-md transition`
+                      ? 'group relative border-r-4 border-purple-600 bg-purple-50 px-2.5 py-1 transition'
+                      : 'group relative rounded-xl border border-purple-400/60 border-r-4 border-r-purple-400 bg-[#1e1033] px-3 py-1.5 shadow-sm transition'
                     : mentionsViewer
                       ? isLight
-                        ? `group border-r-4 border-amber-500 bg-amber-50/90 px-3 ${viewerFontSize <= 13 ? 'py-1' : 'py-2'} transition`
-                        : `group rounded-2xl border border-amber-400/50 border-r-4 border-r-amber-400 bg-amber-500/10 px-3.5 ${viewerFontSize <= 13 ? 'py-1' : 'py-2'} transition`
+                        ? 'group relative border-r-4 border-amber-500 bg-amber-50/90 px-2.5 py-1 transition'
+                        : 'group relative rounded-xl border border-amber-400/50 border-r-4 border-r-amber-400 bg-amber-500/10 px-3 py-1.5 transition'
                       : isLight
-                        ? `group px-3 ${viewerFontSize <= 13 ? 'py-1' : viewerFontSize >= 18 ? 'py-2.5' : 'py-2'} transition ${
+                        ? `group relative px-2.5 ${viewerFontSize <= 12 ? 'py-0.5' : 'py-1'} transition ${
                             sender?.isFeaturedVip
                               ? 'bg-amber-50/65 hover:bg-amber-50'
                               : 'bg-white hover:bg-slate-50/80'
                           }`
-                        : `group rounded-2xl border px-3.5 ${viewerFontSize <= 13 ? 'py-1' : viewerFontSize >= 18 ? 'py-2.5' : 'py-2'} transition ${
+                        : `group relative rounded-xl border px-3 ${viewerFontSize <= 12 ? 'py-1' : 'py-1.5'} transition ${
                             sender?.isFeaturedVip
-                              ? 'border-amber-400/35 bg-amber-500/5 shadow-[0_0_15px_-5px_rgba(245,158,11,0.35)]'
+                              ? 'border-amber-400/35 bg-amber-500/5 shadow-[0_0_12px_-5px_rgba(245,158,11,0.35)]'
                               : 'border-white/5 bg-slate-900/65 hover:border-white/15'
                           }`
                 }
               >
-                <div className="flex items-start gap-2.5">
+                <div className="flex items-start gap-2">
                   <button
                     type="button"
                     onClick={() => onMemberClick(msg.senderMemberId)}
-                    className="shrink-0 focus:outline-none"
+                    className="shrink-0 focus:outline-none mt-0.5"
                   >
                     {sender?.avatarMediaId ? (
                       <img
@@ -739,12 +761,12 @@ export function ChatFeed({
                         alt={msg.senderNickSnapshot}
                         className={
                           isLight
-                            ? `h-11 w-11 rounded-lg object-cover border ${
+                            ? `h-9 w-9 rounded-lg object-cover border ${
                                 sender.isFeaturedVip
                                   ? 'border-amber-500 ring-2 ring-amber-400/40'
                                   : 'border-slate-300'
                               }`
-                            : `h-10 w-10 rounded-xl object-cover border ${
+                            : `h-9 w-9 rounded-lg object-cover border ${
                                 sender.isFeaturedVip
                                   ? 'border-amber-400 ring-2 ring-amber-400/40'
                                   : 'border-white/15'
@@ -753,11 +775,7 @@ export function ChatFeed({
                       />
                     ) : (
                       <div
-                        className={`flex items-center justify-center font-extrabold text-white ${
-                          isLight
-                            ? 'h-11 w-11 rounded-lg text-sm'
-                            : 'h-10 w-10 rounded-xl text-xs'
-                        }`}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg text-xs font-extrabold text-white"
                         style={{
                           backgroundColor: isLight
                             ? readableOnLight(msg.senderColorSnapshot, '#111318')
@@ -770,20 +788,20 @@ export function ChatFeed({
                   </button>
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1 leading-tight">
                       {sender?.activeNameGiftSrc && (
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img
                           src={sender.activeNameGiftSrc}
                           alt={sender.activeNameGiftName || 'هدية'}
                           title={sender.activeNameGiftName || 'هدية اسم'}
-                          className="h-7 w-7 shrink-0 object-contain drop-shadow-sm"
+                          className="h-6 w-6 shrink-0 object-contain drop-shadow-sm"
                         />
                       )}
                       <button
                         type="button"
                         onClick={() => onMemberClick(msg.senderMemberId)}
-                        className={`text-xs md:text-sm font-extrabold hover:underline ${senderGradClass}`}
+                        className={`text-xs font-extrabold hover:underline leading-tight ${senderGradClass}`}
                         style={
                           senderGradClass
                             ? undefined
@@ -800,7 +818,7 @@ export function ChatFeed({
                             src={`/api/t/${slug}/media/${sender.bannerMediaId}`}
                             alt={msg.senderNickSnapshot}
                             title={msg.senderNickSnapshot}
-                            className="h-8 max-w-[205px] object-contain"
+                            className="h-7 max-w-[190px] object-contain"
                           />
                         ) : (
                           msg.senderNickSnapshot
@@ -808,8 +826,8 @@ export function ChatFeed({
                       </button>
 
                       {isWhisper && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-purple-400/60 bg-purple-600/20 px-2 py-0.5 text-[10px] font-extrabold text-purple-600 dark:text-purple-200">
-                          🤫 همسة سرية{' '}
+                        <span className="inline-flex items-center gap-1 rounded-full border border-purple-400/60 bg-purple-600/20 px-1.5 py-0 text-[10px] font-extrabold text-purple-600 dark:text-purple-200">
+                          🤫 همسة{' '}
                           {msg.senderMemberId === viewer.memberId
                             ? `إلى ${whisperPeer?.decoratedNick ?? 'العضو'}`
                             : 'لك فقط'}
@@ -818,29 +836,29 @@ export function ChatFeed({
 
                       {msg.platformBadge === 'super_admin' ? (
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                          className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[9px] font-bold ${
                             isLight
                               ? 'border-amber-400 bg-amber-100 text-amber-900'
                               : 'border-amber-400/50 bg-amber-500/20 text-amber-300'
                           }`}
                         >
-                          <Crown className="h-3 w-3" />
+                          <Crown className="h-2.5 w-2.5" />
                           إدارة المنصة
                         </span>
                       ) : msg.platformBadge === 'support' ? (
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                          className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[9px] font-bold ${
                             isLight
                               ? 'border-cyan-400 bg-cyan-100 text-cyan-900'
                               : 'border-cyan-400/50 bg-cyan-500/20 text-cyan-300'
                           }`}
                         >
-                          <Headphones className="h-3 w-3" />
-                          دعم فني المنصة
+                          <Headphones className="h-2.5 w-2.5" />
+                          دعم فني
                         </span>
                       ) : msg.senderRankSnapshot ? (
                         <span
-                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded-full border px-1.5 py-0 text-[9px] font-semibold ${
                             isLight
                               ? 'border-slate-200 bg-slate-100 text-slate-700'
                               : 'border-white/10 bg-white/5 text-slate-300'
@@ -850,24 +868,76 @@ export function ChatFeed({
                         </span>
                       ) : null}
 
-                      <span
-                        suppressHydrationWarning
-                        className={`mr-auto text-[10px] ${
-                          isLight ? 'font-semibold text-slate-400' : 'text-slate-500'
-                        }`}
-                      >
-                        {isLight
-                          ? formatRelMin(msg.createdAt)
-                          : new Date(msg.createdAt).toLocaleTimeString('ar-SA', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                      </span>
+                      {/* Floating zero-height hover action toolbar right inside the header row (saves 26px per message!) */}
+                      <div className="mr-auto flex items-center gap-1">
+                        <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-0.5 rounded-lg border border-slate-500/20 bg-slate-900/90 px-1 py-0.5 text-white shadow-sm transition">
+                          {QUICK_REACTIONS.map((em) => (
+                            <button
+                              key={em}
+                              type="button"
+                              data-testid={`quick-react-${msg.id}-${em}`}
+                              onClick={() => void onReactMessage(msg.id, em)}
+                              className="rounded px-0.5 text-[11px] hover:scale-125 transition"
+                              title={`تفاعل ${em}`}
+                            >
+                              {em}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            data-testid={`reply-msg-${msg.id}`}
+                            onClick={() => onReplyMessage(msg)}
+                            className="rounded p-0.5 text-slate-300 hover:bg-white/15 hover:text-white"
+                            title="اقتباس / رد سريع"
+                          >
+                            <Reply className="h-3 w-3" />
+                          </button>
+                          {canEditMsg && (
+                            <button
+                              type="button"
+                              data-testid={`edit-msg-${msg.id}`}
+                              onClick={() => {
+                                setEditingMsgId(msg.id);
+                                setEditDraft(msg.content);
+                                setEditError(null);
+                              }}
+                              className="rounded p-0.5 text-amber-300 hover:bg-amber-500/25"
+                              title="تعديل الرسالة (خلال 60 ثانية)"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteMessage(msg.id)}
+                              className="rounded p-0.5 text-rose-400 hover:bg-rose-500/25"
+                              title="حذف الرسالة"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+
+                        <span
+                          suppressHydrationWarning
+                          className={`text-[10px] shrink-0 ${
+                            isLight ? 'font-semibold text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          {isLight
+                            ? formatRelMin(msg.createdAt)
+                            : new Date(msg.createdAt).toLocaleTimeString('ar-SA', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                        </span>
+                      </div>
                     </div>
 
                     {replyTarget && (
                       <div
-                        className={`mt-1 rounded-lg border-r-2 px-2.5 py-1 text-[11px] ${
+                        className={`mt-0.5 rounded-md border-r-2 px-2 py-0.5 text-[11px] ${
                           isLight
                             ? 'border-slate-900 bg-slate-100 text-slate-700'
                             : 'border-amber-400 bg-slate-950/60 text-slate-300'
@@ -884,26 +954,88 @@ export function ChatFeed({
                       </div>
                     )}
 
-                    {msg.content && (
-                      <p
-                        className={`mt-0.5 whitespace-pre-wrap break-words leading-snug ${
-                          isLight ? 'font-bold' : ''
-                        }`}
-                        style={{
-                          color: isLight
-                            ? readableOnLight(sender?.msgColor, '#111827')
-                            : sender?.msgColor || '#e2e8f0',
-                          fontSize: `${viewerFontSize}px`,
-                          fontFamily: resolveChatFontCss(
-                            msg.senderFontSnapshot || sender?.fontFamily || viewerFontFamily
-                          ),
-                          backgroundColor: sender?.msgBg || undefined,
-                          padding: sender?.msgBg ? '0.25rem 0.5rem' : undefined,
-                          borderRadius: sender?.msgBg ? '0.5rem' : undefined,
+                    {editingMsgId === msg.id ? (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          if (!onEditMessage || !editDraft.trim() || editBusy) return;
+                          setEditBusy(true);
+                          setEditError(null);
+                          try {
+                            const res = await onEditMessage(msg.id, editDraft.trim());
+                            if (!res.ok) {
+                              setEditError(res.error || 'تعذر تعديل الرسالة');
+                            } else {
+                              setEditingMsgId(null);
+                            }
+                          } finally {
+                            setEditBusy(false);
+                          }
                         }}
+                        className="mt-1 space-y-1"
                       >
-                        <SmileyText text={msg.content} smileys={smileys} />
-                      </p>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            data-testid={`edit-msg-input-${msg.id}`}
+                            value={editDraft}
+                            onChange={(e) => setEditDraft(e.target.value)}
+                            autoFocus
+                            className={`flex-1 rounded-lg border px-2 py-1 text-xs focus:border-amber-500 focus:outline-none ${
+                              isLight
+                                ? 'border-slate-300 bg-white text-slate-900'
+                                : 'border-amber-400/50 bg-slate-950 text-white'
+                            }`}
+                          />
+                          <button
+                            type="submit"
+                            disabled={editBusy}
+                            data-testid={`save-edit-msg-${msg.id}`}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-500"
+                          >
+                            <Check className="h-3 w-3" />
+                            <span>حفظ</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingMsgId(null)}
+                            className="rounded-lg bg-slate-700 px-2 py-1 text-[11px] font-bold text-slate-200"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                        {editError && <p className="text-[10px] text-rose-500">{editError}</p>}
+                      </form>
+                    ) : (
+                      msg.content && (
+                        <p
+                          className={`mt-0 whitespace-pre-wrap break-words leading-snug ${
+                            isLight ? 'font-bold' : ''
+                          }`}
+                          style={{
+                            color: isLight
+                              ? readableOnLight(sender?.msgColor, '#111827')
+                              : sender?.msgColor || '#e2e8f0',
+                            fontSize: `${viewerFontSize}px`,
+                            fontFamily: resolveChatFontCss(
+                              msg.senderFontSnapshot || sender?.fontFamily || viewerFontFamily
+                            ),
+                            backgroundColor: sender?.msgBg || undefined,
+                            padding: sender?.msgBg ? '0.15rem 0.45rem' : undefined,
+                            borderRadius: sender?.msgBg ? '0.45rem' : undefined,
+                          }}
+                        >
+                          <SmileyText text={msg.content} smileys={smileys} />
+                          {msg.editedAt && (
+                            <span
+                              data-testid={`edited-badge-${msg.id}`}
+                              className="mr-1.5 text-[10px] font-normal opacity-60"
+                            >
+                              (معدّلة)
+                            </span>
+                          )}
+                        </p>
+                      )
                     )}
 
                     {msg.mediaId && (
@@ -911,7 +1043,7 @@ export function ChatFeed({
                         <button
                           type="button"
                           onClick={() => setLightboxMediaId(msg.mediaId)}
-                          className={`mt-2 block overflow-hidden rounded-xl border transition ${
+                          className={`mt-1.5 block overflow-hidden rounded-xl border transition ${
                             isLight
                               ? 'border-slate-300 hover:border-slate-900'
                               : 'border-white/10 hover:border-amber-400/50'
@@ -920,7 +1052,7 @@ export function ChatFeed({
                           <img
                             src={`/api/t/${slug}/media/${msg.mediaId}`}
                             alt="صورة مرفقة"
-                            className="max-h-64 max-w-full object-contain bg-black/10"
+                            className="max-h-60 max-w-full object-contain bg-black/10"
                           />
                         </button>
                       ) : (
@@ -930,7 +1062,7 @@ export function ChatFeed({
                           onClick={() =>
                             setRevealedMediaIds((prev) => ({ ...prev, [msg.id]: true }))
                           }
-                          className={`mt-2 inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                          className={`mt-1.5 inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
                             isLight
                               ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
                               : 'border-white/15 bg-slate-950/70 text-amber-200 hover:bg-slate-800'
@@ -942,15 +1074,15 @@ export function ChatFeed({
                       )
                     )}
 
-                    {/* Reactions & Actions */}
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      {msg.reactionsJson &&
-                        Object.entries(msg.reactionsJson).map(([emoji, users]) => (
+                    {/* Reactions Strip: ONLY rendered when reactions exist (zero empty bottom margin!) */}
+                    {reactionEntries.length > 0 && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {reactionEntries.map(([emoji, users]) => (
                           <button
                             key={emoji}
                             type="button"
-                            onClick={() => onReactMessage(msg.id, emoji)}
-                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition ${
+                            onClick={() => void onReactMessage(msg.id, emoji)}
+                            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[10px] transition ${
                               users.includes(viewer.memberId)
                                 ? isLight
                                   ? 'border-rose-400 bg-rose-50 text-rose-700 font-bold'
@@ -964,49 +1096,8 @@ export function ChatFeed({
                             <span>{users.length}</span>
                           </button>
                         ))}
-
-                      <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-1 transition">
-                        {QUICK_REACTIONS.slice(0, 3).map((em) => (
-                          <button
-                            key={em}
-                            type="button"
-                            onClick={() => onReactMessage(msg.id, em)}
-                            className={`rounded-md px-1 py-0.5 text-xs ${
-                              isLight ? 'hover:bg-slate-200' : 'hover:bg-white/10'
-                            }`}
-                            title={`تفاعل ${em}`}
-                          >
-                            {em}
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          onClick={() => onReplyMessage(msg)}
-                          className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] ${
-                            isLight
-                              ? 'text-slate-500 hover:bg-slate-200 hover:text-slate-900'
-                              : 'text-slate-400 hover:bg-white/10 hover:text-white'
-                          }`}
-                          title="رد"
-                        >
-                          <Reply className="h-3 w-3" />
-                        </button>
-                        {canDelete && (
-                          <button
-                            type="button"
-                            onClick={() => onDeleteMessage(msg.id)}
-                            className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] ${
-                              isLight
-                                ? 'text-rose-600 hover:bg-rose-100'
-                                : 'text-rose-400 hover:bg-rose-500/20'
-                            }`}
-                            title="حذف الرسالة"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        )}
                       </div>
-                    </div>
+                    )}
                   </div>
                 </div>
               </article>

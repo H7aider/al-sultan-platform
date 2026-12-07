@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+    <defs><linearGradient id="t" x1="0" y1="1" x2="1" y2="0"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0"/><stop offset="100%" stop-color="#fde047"/></linearGradient></defs>
+    <path d="M8 54 Q24 38 42 22" stroke="url(#t)" stroke-width="7" stroke-linecap="round" fill="none"/>
+    <g transform="translate(46 22)"><polygon points="0,-14 4,-4 14,-2 6,5 8,15 0,10 -8,15 -6,5 -14,-2 -4,-4" fill="#fbbf24" stroke="#fff" stroke-width="1.4"><animateTransform attributeName="transform" type="scale" values="0.9;1.1;0.9" dur="1.4s" repeatCount="indefinite"/></polygon></g>
+  </svg>

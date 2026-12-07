@@ -77,6 +77,9 @@ export async function POST(
 
     const member = await scope.getMemberById(authCtx.memberId);
     const isPublisher = session.hostMemberId === authCtx.memberId;
+    const isCoHost =
+      session.coHostMemberId !== null && session.coHostMemberId === authCtx.memberId;
+    const canPublishAudio = isPublisher || isCoHost;
     const roomName = `sultan-t${tenant.id}-ws${session.id}`;
     const identity = `m-${authCtx.memberId}-${isPublisher ? 'host' : 'viewer'}`;
     const displayName = (member?.decoratedNick || member?.nickname || authCtx.nickname).slice(
@@ -92,7 +95,7 @@ export async function POST(
     at.addGrant({
       roomJoin: true,
       room: roomName,
-      canPublish: isPublisher,
+      canPublish: canPublishAudio,
       canSubscribe: true,
       canPublishData: true,
     });
@@ -103,6 +106,7 @@ export async function POST(
       token,
       roomName,
       isPublisher,
+      isCoHost,
     });
   } catch (err) {
     return authErrorResponse(err);

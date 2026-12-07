@@ -2,12 +2,48 @@ import { and, eq, inArray, or } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import {
+  announcements,
+  auditLogs,
+  banners,
+  bans,
+  eventEntries,
+  events,
+  gifts,
+  giftTransactions,
+  memberAlerts,
+  memberIgnores,
+  memberLikes,
+  memberMomentBlocks,
+  memberMomentComments,
+  memberMomentLikes,
+  memberMoments,
+  memberPurchases,
+  memberStories,
+  memberStreaks,
+  messages,
   platformUsers,
+  privateMessages,
+  roomMics,
+  rooms,
+  scheduledAnnouncements,
+  storeItems,
+  tenantMedia,
   tenantMembers,
+  tenantNameGifts,
   tenantRanks,
   tenants,
   tenantSessions,
   tenantSettings,
+  tenantSmileys,
+  userRatings,
+  wallComments,
+  wallPosts,
+  wallPostsTempArchive,
+  watchLogs,
+  watchSessions,
+  watchStreamChunks,
+  webrtcSignals,
+  wordFilters,
 } from '@/db/schema';
 import { normalizeArabicIdentifier } from '@/lib/arabic';
 import { requirePlatformAuth } from '@/lib/auth';
@@ -445,6 +481,107 @@ export async function DELETE(
 
     if (!existing) {
       return jsonError(404, 'TENANT_NOT_FOUND', 'الشات المطلوب غير موجود');
+    }
+
+    const url = new URL(req.url);
+    const permanentFromQuery =
+      url.searchParams.get('permanent') === '1' ||
+      url.searchParams.get('permanent') === 'true';
+
+    let body: Record<string, unknown> = {};
+    const bodyRes = await parseJsonBody(req, { allowEmpty: true });
+    if (bodyRes.ok) {
+      body = bodyRes.data;
+    }
+
+    const isPermanent = permanentFromQuery || body.permanent === true;
+
+    if (isPermanent) {
+      const confirmSlug =
+        typeof body.confirmSlug === 'string'
+          ? body.confirmSlug.trim().toLowerCase()
+          : (url.searchParams.get('confirmSlug') || '').trim().toLowerCase();
+
+      if (!confirmSlug || confirmSlug !== existing.slug.toLowerCase()) {
+        return jsonError(
+          400,
+          'CONFIRM_SLUG_MISMATCH',
+          `لتأكيد الحذف النهائي يجب كتابة معرف الشات الدقيق: ${existing.slug}`
+        );
+      }
+
+      // Cascade delete all 40 tenant-scoped tables in child-first order, then the tenant record itself
+      const tenantScopedTables = [
+        watchStreamChunks,
+        watchSessions,
+        memberMomentLikes,
+        memberMomentComments,
+        memberMomentBlocks,
+        memberMoments,
+        memberPurchases,
+        memberStreaks,
+        storeItems,
+        tenantNameGifts,
+        tenantSmileys,
+        scheduledAnnouncements,
+        memberStories,
+        wallPostsTempArchive,
+        announcements,
+        memberAlerts,
+        memberLikes,
+        memberIgnores,
+        roomMics,
+        watchLogs,
+        auditLogs,
+        eventEntries,
+        events,
+        userRatings,
+        giftTransactions,
+        gifts,
+        banners,
+        wordFilters,
+        bans,
+        wallComments,
+        wallPosts,
+        webrtcSignals,
+        privateMessages,
+        messages,
+        tenantSessions,
+        rooms,
+        tenantMembers,
+        tenantRanks,
+        tenantMedia,
+        tenantSettings,
+      ] as const;
+
+      for (const tbl of tenantScopedTables) {
+        await db.delete(tbl).where(eq(tbl.tenantId, tenantId));
+      }
+      await db.delete(tenants).where(eq(tenants.id, tenantId));
+
+      await writePlatformAuditLog({
+        tenantId: null,
+        actorPlatformUserId: auth.userId,
+        actorLabel: auth.displayName,
+        action: 'platform.tenant.delete_permanent',
+        targetType: 'tenant',
+        targetId: String(tenantId),
+        targetLabel: existing.slug,
+        reason: `حذف نهائي للشات "${existing.name}" وجميع بياناته من لوحة المدير الأعلى`,
+        metadataJson: {
+          deletedName: existing.name,
+          deletedSlug: existing.slug,
+          ownerUserId: existing.ownerUserId,
+        },
+      });
+
+      return jsonOk({
+        ok: true,
+        permanent: true,
+        deletedId: tenantId,
+        slug: existing.slug,
+        name: existing.name,
+      });
     }
 
     await db

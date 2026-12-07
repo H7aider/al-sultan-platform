@@ -1119,14 +1119,17 @@ export function WatchPartyWidget({
 
   const handleToggleCommentaryMic = useCallback(async () => {
     const pub = livekitPublisherRef.current;
-    if (!pub || commentaryBusy) return;
+    const viewerAct = viewerLiveKitActionsRef.current;
+    if ((!pub && !viewerAct) || commentaryBusy) return;
     setCommentaryBusy(true);
     try {
-      const next = await pub.toggleCommentaryMic(!commentaryActive);
+      const next = pub
+        ? await pub.toggleCommentaryMic(!commentaryActive)
+        : await viewerAct!.toggleCommentaryMic(!commentaryActive);
       setCommentaryActive(next);
       onToast?.(
         next
-          ? '🎙️ مايك المذيع مفعّل — سينخفض صوت الفلم تلقائياً عند كلامك!'
+          ? '🎙️ مايك المذيع مفعّل — صوتك يُبث مباشرة للمشاهدين!'
           : '🎙️ تم إغلاق مايك التعليق وعودة صوت الفلم بالكامل',
         'info'
       );
@@ -3350,8 +3353,8 @@ export function WatchPartyWidget({
               </div>
             )}
 
-            {/* Quick 1-Tap Host Commentary Mic right on bar */}
-            {isHostCloudRelay && activeSession.embedType === 'livekit' && (
+            {/* Quick 1-Tap Commentary Mic right on bar (Host OR Co-Host Remote Holder!) */}
+            {(isHostCloudRelay || isCoHostRemote) && activeSession.embedType === 'livekit' && (
               <button
                 type="button"
                 disabled={commentaryBusy}
@@ -3364,10 +3367,10 @@ export function WatchPartyWidget({
                       : 'bg-emerald-500 text-slate-950'
                     : 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
                 }`}
-                title="مايك التعليق الصوتي للمضيف مع خفض الفلم تلقائياً"
+                title="مايك التعليق الصوتي (متاح للمضيف وصاحب الريموت)"
               >
                 {commentaryActive ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-                <span className="hidden sm:inline">{commentaryActive ? 'مذيع حي' : 'مذيع'}</span>
+                <span>{commentaryActive ? 'مذيع حي' : 'مذيع'}</span>
               </button>
             )}
 

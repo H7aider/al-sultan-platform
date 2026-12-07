@@ -142,6 +142,8 @@ export type AdminTabKey =
   | 'theme'
   | 'rooms'
   | 'wall-manager'
+  | 'profile-moments'
+  | 'char-limits'
   | 'store-economy'
   | 'announcements'
   | 'smileys'

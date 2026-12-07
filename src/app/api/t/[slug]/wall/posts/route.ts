@@ -3,7 +3,12 @@ import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm';
 import { db } from '@/db';
 import { wallComments, wallPosts, wallPostsTempArchive } from '@/db/schema';
 import { authErrorResponse, requireTenantAuth } from '@/lib/auth';
-import { checkLikeRequirement } from '@/lib/like-gates';
+import { checkCharLimit } from '@/lib/char-limits';
+import {
+  checkLikeRequirement,
+  getCharBonusFromPurchases,
+  isExemptFromLikeGates,
+} from '@/lib/like-gates';
 import { fetchTenantMedia } from '@/lib/media';
 import { normalizePointsEconomy } from '@/lib/points-economy';
 import { normalizeWallSettings } from '@/lib/wall-settings';
@@ -281,7 +286,10 @@ export async function POST(
       );
     }
 
-    const settings = await scope.getSettings();
+    const [settings, activePurchases] = await Promise.all([
+      scope.getSettings(),
+      scope.listActivePurchasesForMember(authCtx.memberId),
+    ]);
     const wallCfg = normalizeWallSettings(settings?.wallSettingsJson);
     const economyCfg = normalizePointsEconomy(settings?.pointsEconomyJson);
     const isWallManagerPost = canManageWall(authCtx);
@@ -298,25 +306,14 @@ export async function POST(
         { status: 403 }
       );
     }
-    if (
-      wallCfg.minLikesToPost > 0 &&
-      !isWallManagerPost &&
-      member.likesCount < wallCfg.minLikesToPost
-    ) {
-      return NextResponse.json(
-        {
-          error: `يتطلب النشر على الحائط توفر ${wallCfg.minLikesToPost} لايك على الأقل (لديك حالياً ${member.likesCount})`,
-          code: 'MIN_LIKES_REQUIRED',
-        },
-        { status: 403 }
-      );
-    }
 
     const wallGate = checkLikeRequirement({
       actor: authCtx,
       currentLikes: member.likesCount,
       rawRequirements: settings?.likeRequirementsJson,
       feature: 'wallPost',
+      extraMinimum: wallCfg.minLikesToPost,
+      activePurchases,
     });
     if (!wallGate.allowed) {
       return NextResponse.json(
@@ -363,17 +360,39 @@ export async function POST(
       );
     }
     const rawContent = typeof body.content === 'string' ? body.content.trim() : '';
-    if (rawContent.length > 2000) {
-      return NextResponse.json(
-        {
-          error: 'محتوى المنشور طويل جداً (الحد الأقصى 2000 حرف)',
-          code: 'CONTENT_TOO_LONG',
-        },
-        { status: 400 }
-      );
+    if (rawContent.length > 0) {
+      const charCheck = checkCharLimit({
+        text: rawContent,
+        channel: 'wallPost',
+        likesCount: member.likesCount,
+        isExempt: isExemptFromLikeGates(authCtx),
+        rawConfig: settings?.charLimitsJson,
+        bonusChars: getCharBonusFromPurchases(activePurchases),
+      });
+      if (!charCheck.ok) {
+        return NextResponse.json(
+          { error: charCheck.error, code: 'CHAR_LIMIT_EXCEEDED', maxChars: charCheck.maxChars },
+          { status: 400 }
+        );
+      }
     }
 
     const ytCheck = sanitizeYoutubeUrl(body.youtubeUrl);
+    if (ytCheck.ok && ytCheck.url) {
+      const ytGate = checkLikeRequirement({
+        actor: authCtx,
+        currentLikes: member.likesCount,
+        rawRequirements: settings?.likeRequirementsJson,
+        feature: 'youtubeEmbed',
+        activePurchases,
+      });
+      if (!ytGate.allowed) {
+        return NextResponse.json(
+          { error: ytGate.error, code: 'MIN_LIKES_REQUIRED' },
+          { status: 403 }
+        );
+      }
+    }
     if (!ytCheck.ok) {
       return NextResponse.json(
         { error: ytCheck.error, code: 'INVALID_YOUTUBE_URL' },

@@ -4,12 +4,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Activity,
+  AlertTriangle,
   Archive,
   Check,
   Copy,
   Crown,
   EyeOff,
   FileText,
+  Globe,
   HardDrive,
   MessageSquare,
   PauseCircle,
@@ -19,10 +21,15 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
 import type { PlatformContext } from '@/lib/auth';
+import { ALL_COUNTRIES, getCountryInfo } from '@/lib/countries';
+import { getNickGradientClass, NICK_GRADIENT_PRESETS } from '@/lib/name-gradients';
 import PlatformNavbar from './PlatformNavbar';
 
 interface TenantItem {
@@ -141,9 +148,32 @@ export default function SuperAdminDashboard({
   const [visibleUsersCount, setVisibleUsersCount] = useState(50);
   const [auditScope, setAuditScope] = useState<'all' | 'platform' | 'tenants'>('all');
 
+  const [activeUser, setActiveUser] = useState<PlatformContext>(currentUser);
   const [stealthEntry, setStealthEntry] = useState(false);
   const [enteringTenantId, setEnteringTenantId] = useState<number | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+
+  // Super Admin Identity / Profile Editor Modal
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [syncingIdentity, setSyncingIdentity] = useState(false);
+  const [profileDisplayName, setProfileDisplayName] = useState(currentUser.displayName);
+  const [profileChatNickname, setProfileChatNickname] = useState(currentUser.displayName);
+  const [profileUsername, setProfileUsername] = useState(currentUser.username);
+  const [profileEmail, setProfileEmail] = useState('');
+  const [profileNewPassword, setProfileNewPassword] = useState('');
+  const [profileCountry, setProfileCountry] = useState('IQ');
+  const [profileNickColor, setProfileNickColor] = useState('#f59e0b');
+  const [profileNickGradient, setProfileNickGradient] = useState('');
+  const [profileStatusBio, setProfileStatusBio] = useState('إدارة المنصة');
+  const [profileSyncOnSave, setProfileSyncOnSave] = useState(true);
+  const [linkedTenantsCount, setLinkedTenantsCount] = useState(0);
+
+  // Permanent Tenant Delete Double-Confirmation Modal
+  const [deletingTenant, setDeletingTenant] = useState<TenantItem | null>(null);
+  const [confirmDeleteSlug, setConfirmDeleteSlug] = useState('');
+  const [deletingTenantBusy, setDeletingTenantBusy] = useState(false);
 
   // Create Tenant Modal
   const [showCreateTenant, setShowCreateTenant] = useState(false);
@@ -181,11 +211,12 @@ export default function SuperAdminDashboard({
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [overviewRes, tenantsRes, usersRes, auditRes] = await Promise.all([
+      const [overviewRes, tenantsRes, usersRes, auditRes, profileRes] = await Promise.all([
         fetch('/api/platform/super-admin/overview'),
         fetch('/api/platform/super-admin/tenants'),
         fetch('/api/platform/super-admin/users'),
         fetch('/api/platform/super-admin/audit?limit=100'),
+        fetch('/api/platform/super-admin/profile'),
       ]);
 
       if (overviewRes.ok) {
@@ -204,6 +235,27 @@ export default function SuperAdminDashboard({
         const d = await auditRes.json();
         setAuditLogs(d.logs || []);
       }
+      if (profileRes.ok) {
+        const d = await profileRes.json();
+        if (d.user) {
+          setActiveUser((prev) => ({
+            ...prev,
+            username: d.user.username ?? prev.username,
+            displayName: d.user.displayName ?? prev.displayName,
+          }));
+          setProfileDisplayName(d.user.displayName ?? '');
+          setProfileUsername(d.user.username ?? '');
+          setProfileEmail(d.user.email ?? '');
+        }
+        if (d.profile) {
+          setProfileChatNickname(d.profile.chatNickname ?? '');
+          setProfileCountry(d.profile.country ?? 'IQ');
+          setProfileNickColor(d.profile.nickColor ?? '#f59e0b');
+          setProfileNickGradient(d.profile.nickGradient ?? '');
+          setProfileStatusBio(d.profile.statusBio ?? 'إدارة المنصة');
+        }
+        setLinkedTenantsCount(Number(d.linkedTenantsCount ?? 0));
+      }
     } catch {
       setFeedback({ type: 'error', text: 'تعذر تحميل بيانات لوحة الإدارة' });
     } finally {
@@ -215,11 +267,12 @@ export default function SuperAdminDashboard({
     let active = true;
     (async () => {
       try {
-        const [overviewRes, tenantsRes, usersRes, auditRes] = await Promise.all([
+        const [overviewRes, tenantsRes, usersRes, auditRes, profileRes] = await Promise.all([
           fetch('/api/platform/super-admin/overview'),
           fetch('/api/platform/super-admin/tenants'),
           fetch('/api/platform/super-admin/users'),
           fetch('/api/platform/super-admin/audit?limit=100'),
+          fetch('/api/platform/super-admin/profile'),
         ]);
         if (!active) return;
 
@@ -238,6 +291,29 @@ export default function SuperAdminDashboard({
         if (auditRes.ok) {
           const d = await auditRes.json();
           if (active) setAuditLogs(d.logs || []);
+        }
+        if (profileRes.ok) {
+          const d = await profileRes.json();
+          if (active && d.user) {
+            setActiveUser((prev) => ({
+              ...prev,
+              username: d.user.username ?? prev.username,
+              displayName: d.user.displayName ?? prev.displayName,
+            }));
+            setProfileDisplayName(d.user.displayName ?? '');
+            setProfileUsername(d.user.username ?? '');
+            setProfileEmail(d.user.email ?? '');
+          }
+          if (active && d.profile) {
+            setProfileChatNickname(d.profile.chatNickname ?? '');
+            setProfileCountry(d.profile.country ?? 'IQ');
+            setProfileNickColor(d.profile.nickColor ?? '#f59e0b');
+            setProfileNickGradient(d.profile.nickGradient ?? '');
+            setProfileStatusBio(d.profile.statusBio ?? 'إدارة المنصة');
+          }
+          if (active) {
+            setLinkedTenantsCount(Number(d.linkedTenantsCount ?? 0));
+          }
         }
       } catch {
         if (active) {
@@ -316,7 +392,10 @@ export default function SuperAdminDashboard({
       const res = await fetch(`/api/platform/tenants/${tenant.id}/enter`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stealth: stealthEntry }),
+        body: JSON.stringify({
+          stealth: stealthEntry,
+          identityMode: stealthEntry ? 'stealth' : 'official',
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -467,6 +546,152 @@ export default function SuperAdminDashboard({
     }
   }
 
+  async function openProfileModal() {
+    setShowProfileModal(true);
+    setLoadingProfile(true);
+    setProfileNewPassword('');
+    try {
+      const res = await fetch('/api/platform/super-admin/profile');
+      if (res.ok) {
+        const d = await res.json();
+        if (d.user) {
+          setProfileDisplayName(d.user.displayName ?? '');
+          setProfileUsername(d.user.username ?? '');
+          setProfileEmail(d.user.email ?? '');
+        }
+        if (d.profile) {
+          setProfileChatNickname(d.profile.chatNickname ?? '');
+          setProfileCountry(d.profile.country ?? 'IQ');
+          setProfileNickColor(d.profile.nickColor ?? '#f59e0b');
+          setProfileNickGradient(d.profile.nickGradient ?? '');
+          setProfileStatusBio(d.profile.statusBio ?? 'إدارة المنصة');
+        }
+        setLinkedTenantsCount(Number(d.linkedTenantsCount ?? 0));
+      }
+    } finally {
+      setLoadingProfile(false);
+    }
+  }
+
+  async function handleSaveSuperAdminProfile(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingProfile(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/platform/super-admin/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName: profileDisplayName,
+          chatNickname: profileChatNickname,
+          username: profileUsername,
+          email: profileEmail || null,
+          newPassword: profileNewPassword || undefined,
+          country: profileCountry,
+          nickColor: profileNickColor,
+          nickGradient: profileNickGradient || null,
+          statusBio: profileStatusBio,
+          syncAllTenants: profileSyncOnSave,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: data.error || 'تعذر حفظ بيانات الحساب' });
+        return;
+      }
+      if (data.user) {
+        setActiveUser((prev) => ({
+          ...prev,
+          username: data.user.username,
+          displayName: data.user.displayName,
+        }));
+      }
+      setProfileNewPassword('');
+      setShowProfileModal(false);
+      setFeedback({
+        type: 'success',
+        text: profileSyncOnSave
+          ? `تم تحديث هويتك ومزامنتها على ${data.syncedTenantsCount ?? 0} شات بنجاح ✨`
+          : 'تم تحديث بيانات حساب المدير الأعلى بنجاح ✨',
+      });
+      await loadAll();
+    } catch {
+      setFeedback({ type: 'error', text: 'تعذر الاتصال بالخادم' });
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function handleSyncIdentityAllTenants() {
+    setSyncingIdentity(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/platform/super-admin/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'sync_all_tenants' }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: data.error || 'تعذر المزامنة' });
+        return;
+      }
+      setFeedback({
+        type: 'success',
+        text: `تم تطبيق هويتك (${data.profile?.chatNickname ?? profileChatNickname}) والعلم المختار على ${data.updatedCount ?? 0} عضوية شات حالية 👑`,
+      });
+      await loadAll();
+    } catch {
+      setFeedback({ type: 'error', text: 'حدث خطأ أثناء الاتصال بالخادم' });
+    } finally {
+      setSyncingIdentity(false);
+    }
+  }
+
+  async function handlePermanentDeleteTenant(e: React.FormEvent) {
+    e.preventDefault();
+    if (!deletingTenant) return;
+    if (confirmDeleteSlug.trim().toLowerCase() !== deletingTenant.slug.toLowerCase()) {
+      setFeedback({
+        type: 'error',
+        text: `يرجى كتابة معرف الشات بدقة (${deletingTenant.slug}) لتأكيد الحذف النهائي`,
+      });
+      return;
+    }
+    setDeletingTenantBusy(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/platform/super-admin/tenants/${deletingTenant.id}?permanent=1`,
+        {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            permanent: true,
+            confirmSlug: confirmDeleteSlug.trim(),
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: data.error || 'فشل الحذف النهائي للشات' });
+        return;
+      }
+      const deletedName = deletingTenant.name;
+      setDeletingTenant(null);
+      setConfirmDeleteSlug('');
+      setFeedback({
+        type: 'success',
+        text: `تم حذف الشات "${deletedName}" وجميع بياناته نهائياً من قاعدة البيانات`,
+      });
+      await loadAll();
+    } catch {
+      setFeedback({ type: 'error', text: 'حدث خطأ في الاتصال بالخادم' });
+    } finally {
+      setDeletingTenantBusy(false);
+    }
+  }
+
   async function handleArchiveTenant(t: TenantItem) {
     if (!confirm(`هل تريد أرشفة الشات "${t.name}"؟ لن يظهر للزوار بعد الأرشفة.`)) {
       return;
@@ -548,7 +773,11 @@ export default function SuperAdminDashboard({
 
   return (
     <div className="min-h-screen flex flex-col">
-      <PlatformNavbar user={currentUser} activeSection="super-admin" />
+      <PlatformNavbar
+        user={activeUser}
+        activeSection="super-admin"
+        onEditProfile={() => void openProfileModal()}
+      />
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8 space-y-6">
         {/* Top Banner */}
@@ -567,6 +796,15 @@ export default function SuperAdminDashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void openProfileModal()}
+              data-testid="open-super-admin-profile-btn"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/10 px-4 py-2.5 text-sm font-bold text-amber-200 transition hover:bg-amber-500/20"
+            >
+              <UserCog className="h-4 w-4" />
+              <span>هويتي وحسابي</span>
+            </button>
             <button
               type="button"
               onClick={() => void loadAll()}
@@ -725,16 +963,40 @@ export default function SuperAdminDashboard({
                 </select>
               </div>
 
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-purple-500/30 bg-purple-500/10 px-3.5 py-2 text-xs font-semibold text-purple-200">
-                <input
-                  type="checkbox"
-                  checked={stealthEntry}
-                  onChange={(e) => setStealthEntry(e.target.checked)}
-                  className="rounded border-white/20"
-                />
-                <EyeOff className="h-3.5 w-3.5" />
-                <span>الدخول بوضع مخفي (Stealth)</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className="inline-flex items-center rounded-xl border border-white/15 bg-slate-950/80 p-1 text-xs"
+                  data-testid="entry-identity-selector"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setStealthEntry(false)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-bold transition ${
+                      !stealthEntry
+                        ? 'bg-amber-500 text-slate-950 shadow'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Crown className="h-3.5 w-3.5" />
+                    <span>
+                      {getCountryInfo(profileCountry).emoji}{' '}
+                      {profileChatNickname || activeUser.displayName}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStealthEntry(true)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-bold transition ${
+                      stealthEntry
+                        ? 'bg-purple-500 text-white shadow'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <EyeOff className="h-3.5 w-3.5" />
+                    <span>وضع مخفي (Stealth)</span>
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div className="grid gap-4">
@@ -880,13 +1142,25 @@ export default function SuperAdminDashboard({
                               <button
                                 type="button"
                                 onClick={() => void handleArchiveTenant(tenant)}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20"
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
                               >
                                 <Archive className="h-3.5 w-3.5" />
                                 <span>أرشفة</span>
                               </button>
                             </>
                           )}
+                          <button
+                            type="button"
+                            data-testid={`permanent-delete-tenant-${tenant.slug}`}
+                            onClick={() => {
+                              setDeletingTenant(tenant);
+                              setConfirmDeleteSlug('');
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-600/20 px-3 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-600/35"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>حذف نهائي</span>
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -1143,6 +1417,360 @@ export default function SuperAdminDashboard({
           </section>
         )}
       </main>
+
+      {/* SUPER ADMIN PROFILE & IDENTITY MODAL */}
+      {showProfileModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          data-testid="super-admin-profile-modal"
+        >
+          <div className="w-full max-w-xl rounded-3xl border border-amber-500/35 bg-slate-900 p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
+            <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <Crown className="h-5 w-5 text-amber-400" />
+                <h2 className="font-display text-lg font-extrabold text-white">
+                  تعديل حساب وهوية المدير الأعلى
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProfileModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {loadingProfile ? (
+              <div className="py-10 text-center text-sm text-slate-400">
+                جاري تحميل بيانات الهوية...
+              </div>
+            ) : (
+              <form onSubmit={handleSaveSuperAdminProfile} className="space-y-4">
+                {/* Live Identity Preview */}
+                <div className="rounded-2xl border border-amber-500/30 bg-gradient-to-l from-amber-500/10 via-slate-950/90 to-slate-950/90 p-3.5">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] text-amber-300/80">
+                    <span>معاينة ظهورك داخل كل الشاتات</span>
+                    <span>مرتبط بـ {linkedTenantsCount} شات</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/20 text-lg border border-amber-400/40">
+                        👑
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`truncate text-sm font-extrabold ${
+                              profileNickGradient
+                                ? getNickGradientClass(profileNickGradient)
+                                : ''
+                            }`}
+                            style={
+                              profileNickGradient
+                                ? undefined
+                                : { color: profileNickColor || '#f59e0b' }
+                            }
+                          >
+                            👑 {profileChatNickname || profileDisplayName}
+                          </span>
+                          <span className="text-base" title={getCountryInfo(profileCountry).nameAr}>
+                            {getCountryInfo(profileCountry).emoji}
+                          </span>
+                        </div>
+                        <div className="truncate text-xs text-slate-400">
+                          {profileStatusBio || 'إدارة المنصة'}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300">
+                      {getCountryInfo(profileCountry).nameAr}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-300">
+                      الاسم في لوحة المنصة
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={profileDisplayName}
+                      onChange={(e) => setProfileDisplayName(e.target.value)}
+                      placeholder="حيدر ادارة المنصة"
+                      className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-300">
+                      الاسم الظاهر داخل الشاتات
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={profileChatNickname}
+                      onChange={(e) => setProfileChatNickname(e.target.value)}
+                      placeholder="حيدر ادارة المنصة"
+                      className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-300">
+                      اسم المستخدم (للدخول)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      dir="ltr"
+                      value={profileUsername}
+                      onChange={(e) => setProfileUsername(e.target.value)}
+                      className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-300">
+                      <Globe className="h-3.5 w-3.5 text-amber-400" />
+                      <span>الدولة والعلم الرسمي</span>
+                    </label>
+                    <select
+                      value={profileCountry}
+                      onChange={(e) => setProfileCountry(e.target.value)}
+                      data-testid="super-admin-country-select"
+                      className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white"
+                    >
+                      {ALL_COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.emoji} {c.nameAr} ({c.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-300">
+                      لون الاسم الأساسي
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={profileNickColor}
+                        onChange={(e) => setProfileNickColor(e.target.value)}
+                        className="h-9 w-12 cursor-pointer rounded-lg border border-white/15 bg-slate-950 p-0.5"
+                      />
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={profileNickColor}
+                        onChange={(e) => setProfileNickColor(e.target.value)}
+                        className="flex-1 rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs font-mono text-white"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-300">
+                      <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                      <span>تدرّج الاسم المتحرك</span>
+                    </label>
+                    <select
+                      value={profileNickGradient}
+                      onChange={(e) => setProfileNickGradient(e.target.value)}
+                      className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white"
+                    >
+                      <option value="">بدون تدرّج (لون ثابت)</option>
+                      {NICK_GRADIENT_PRESETS.map((g) => (
+                        <option key={g.key} value={g.key}>
+                          {g.emoji} {g.labelAr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-300">
+                    الحالة / الصفة (أسفل الاسم)
+                  </label>
+                  <input
+                    type="text"
+                    value={profileStatusBio}
+                    onChange={(e) => setProfileStatusBio(e.target.value)}
+                    placeholder="إدارة المنصة"
+                    className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-300">
+                      البريد الإلكتروني (اختياري)
+                    </label>
+                    <input
+                      type="email"
+                      dir="ltr"
+                      value={profileEmail}
+                      onChange={(e) => setProfileEmail(e.target.value)}
+                      className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-300">
+                      كلمة مرور جديدة (اتركها فارغة للإبقاء)
+                    </label>
+                    <input
+                      type="password"
+                      dir="ltr"
+                      minLength={8}
+                      value={profileNewPassword}
+                      onChange={(e) => setProfileNewPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-200">
+                  <input
+                    type="checkbox"
+                    checked={profileSyncOnSave}
+                    onChange={(e) => setProfileSyncOnSave(e.target.checked)}
+                    className="rounded border-white/20"
+                  />
+                  <span>مزامنة الاسم والعلم واللون تلقائياً على جميع الشاتات الحالية عند الحفظ</span>
+                </label>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+                  <button
+                    type="button"
+                    disabled={syncingIdentity}
+                    data-testid="sync-identity-all-tenants-btn"
+                    onClick={() => void handleSyncIdentityAllTenants()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncingIdentity ? 'animate-spin' : ''}`} />
+                    <span>
+                      {syncingIdentity
+                        ? 'جاري التطبيق...'
+                        : 'تطبيق هويتي على كل الشاتات الحالية'}
+                    </span>
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowProfileModal(false)}
+                      className="rounded-xl border border-white/15 px-4 py-2 text-sm text-slate-300"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingProfile}
+                      data-testid="save-super-admin-profile-btn"
+                      className="rounded-xl bg-gradient-to-l from-amber-400 to-amber-600 px-5 py-2 text-sm font-extrabold text-slate-950 disabled:opacity-60"
+                    >
+                      {savingProfile ? 'جاري الحفظ...' : 'حفظ الهوية'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* PERMANENT TENANT DELETE DOUBLE-CONFIRMATION MODAL */}
+      {deletingTenant && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          data-testid="permanent-delete-tenant-modal"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-rose-500/50 bg-slate-900 p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-rose-500/20 pb-3">
+              <div className="flex items-center gap-2 text-rose-300">
+                <AlertTriangle className="h-5 w-5" />
+                <h2 className="font-display text-lg font-extrabold text-white">
+                  حذف الشات نهائياً
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeletingTenant(null);
+                  setConfirmDeleteSlug('');
+                }}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handlePermanentDeleteTenant} className="space-y-4">
+              <div className="rounded-2xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs leading-relaxed text-rose-100">
+                تحذير خطير: سيتم حذف الشات{' '}
+                <strong className="text-white">{deletingTenant.name}</strong>{' '}
+                (<code dir="ltr">/c/{deletingTenant.slug}</code>) وجميع غرفه ورسائله وأعضائه
+                وملفاته وإعداداته <strong className="text-rose-300">نهائياً بلا إمكانية للاسترجاع</strong>.
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                  للتأكيد، اكتب معرف الرابط التالي بالضبط:{' '}
+                  <code
+                    dir="ltr"
+                    className="rounded bg-slate-950 px-1.5 py-0.5 text-amber-300 select-all"
+                  >
+                    {deletingTenant.slug}
+                  </code>
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  required
+                  autoFocus
+                  data-testid="confirm-delete-slug-input"
+                  value={confirmDeleteSlug}
+                  onChange={(e) => setConfirmDeleteSlug(e.target.value)}
+                  placeholder={deletingTenant.slug}
+                  className="w-full rounded-xl border border-rose-500/40 bg-slate-950 px-3 py-2.5 text-sm font-mono text-white focus:border-rose-400 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeletingTenant(null);
+                    setConfirmDeleteSlug('');
+                  }}
+                  className="rounded-xl border border-white/15 px-4 py-2 text-sm text-slate-300"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  data-testid="confirm-permanent-delete-btn"
+                  disabled={
+                    deletingTenantBusy ||
+                    confirmDeleteSlug.trim().toLowerCase() !==
+                      deletingTenant.slug.toLowerCase()
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-5 py-2 text-sm font-extrabold text-white shadow-lg shadow-rose-600/25 transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  <span>{deletingTenantBusy ? 'جاري الحذف...' : 'حذف نهائي بلا رجعة'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* CREATE TENANT MODAL */}
       {showCreateTenant && (

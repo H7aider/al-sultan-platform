@@ -2,7 +2,10 @@ import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
-import { tenantMembers, tenants } from '@/db/schema';
+import { platformUsers, tenantMembers, tenants } from '@/db/schema';
+import { normalizeArabicIdentifier } from '@/lib/arabic';
+import { normalizeCountryCode } from '@/lib/countries';
+import { normalizeNickGradient } from '@/lib/name-gradients';
 import {
   AuthError,
   buildTenantCookie,
@@ -93,6 +96,20 @@ export async function handleEnterTenant(
     let member: typeof tenantMembers.$inferSelect | null =
       await scope.getMemberByPlatformUserId(auth.userId);
 
+    const [platformUserRow] = await db
+      .select({
+        profileJson: platformUsers.profileJson,
+        displayName: platformUsers.displayName,
+      })
+      .from(platformUsers)
+      .where(eq(platformUsers.id, auth.userId))
+      .limit(1);
+
+    const rawProfile =
+      platformUserRow?.profileJson && typeof platformUserRow.profileJson === 'object'
+        ? (platformUserRow.profileJson as Record<string, unknown>)
+        : {};
+
     if (auth.role === 'super_admin') {
       isPlatformOverride = true;
       platformRole = 'super_admin';
@@ -100,8 +117,28 @@ export async function handleEnterTenant(
       rankWeight = 999;
       permissionsMask = ALL_PERMISSIONS_MASK;
       ttlSeconds = OVERRIDE_SESSION_TTL_SECONDS;
-      isStealth = body.stealth === true;
+      const identityMode =
+        body.identityMode === 'stealth' || body.stealth === true ? 'stealth' : 'official';
+      isStealth = identityMode === 'stealth';
       auditAction = 'platform.tenant.super_override_enter';
+
+      const chatNick =
+        typeof rawProfile.chatNickname === 'string' && rawProfile.chatNickname.trim().length > 0
+          ? rawProfile.chatNickname.trim().slice(0, 60)
+          : (platformUserRow?.displayName || auth.displayName || 'حيدر ادارة المنصة').trim();
+      const customCountry = normalizeCountryCode(
+        typeof rawProfile.country === 'string' ? rawProfile.country : null,
+        'IQ'
+      );
+      const customNickColor =
+        typeof rawProfile.nickColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(rawProfile.nickColor.trim())
+          ? rawProfile.nickColor.trim()
+          : '#f59e0b';
+      const customNickGradient = normalizeNickGradient(rawProfile.nickGradient);
+      const customStatusBio =
+        typeof rawProfile.statusBio === 'string' && rawProfile.statusBio.trim().length > 0
+          ? rawProfile.statusBio.trim().slice(0, 140)
+          : 'إدارة المنصة';
 
       const ownerRank = await scope.getRankByKey('owner');
       const sysUsername = `__platform_super_${auth.userId}`;
@@ -113,18 +150,28 @@ export async function handleEnterTenant(
         member = await scope.createMember({
           platformUserId: auth.userId,
           username: sysUsername,
-          nickname: auth.displayName || 'إدارة المنصة',
-          decoratedNick: `👑 ${auth.displayName || 'إدارة المنصة'}`,
+          nickname: chatNick,
+          decoratedNick: `👑 ${chatNick}`,
           isGuest: false,
           rankId: ownerRank?.id ?? null,
-          nickColor: '#f59e0b',
+          nickColor: customNickColor,
+          nickGradient: customNickGradient,
           msgColor: '#fef3c7',
+          statusBio: customStatusBio,
+          country: customCountry,
           currentRoomId: defaultRoomId,
           isStealth,
         });
       } else {
         member = await scope.updateMember(member.id, {
           platformUserId: auth.userId,
+          nickname: chatNick,
+          nicknameNormalized: normalizeArabicIdentifier(chatNick),
+          decoratedNick: `👑 ${chatNick}`,
+          country: customCountry,
+          nickColor: customNickColor,
+          nickGradient: customNickGradient,
+          statusBio: customStatusBio,
           isActive: true,
           isStealth,
           currentRoomId: member.currentRoomId ?? defaultRoomId,

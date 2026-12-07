@@ -61,12 +61,14 @@ interface SettingsDrawerProps {
   fontFamily?: string;
   fontSize?: number;
   uiZoom?: number;
+  ultraCompact?: boolean;
   tapToRevealMedia?: boolean;
   keepScreenAwake?: boolean;
   soundsMuted?: boolean;
   onChangeFontFamily?: (fontId: string) => void;
   onChangeFontSize?: (sizePx: number) => void;
   onChangeUiZoom?: (zoomPct: number) => void;
+  onChangeUltraCompact?: (enabled: boolean) => void;
   onChangeTapToRevealMedia?: (enabled: boolean) => void;
   onChangeKeepScreenAwake?: (enabled: boolean) => void;
   onChangeSoundsMuted?: (muted: boolean) => void;
@@ -88,12 +90,14 @@ export function SettingsDrawer({
   fontFamily = 'cairo',
   fontSize = 14,
   uiZoom = 100,
+  ultraCompact = false,
   tapToRevealMedia = false,
   keepScreenAwake = false,
   soundsMuted = false,
   onChangeFontFamily,
   onChangeFontSize,
   onChangeUiZoom,
+  onChangeUltraCompact,
   onChangeTapToRevealMedia,
   onChangeKeepScreenAwake,
   onChangeSoundsMuted,
@@ -331,73 +335,65 @@ export function SettingsDrawer({
             </div>
           )}
 
-          {/* Chat Style Switcher (Unified 7 Presets + Default) */}
+          {/* Chat Style Switcher (Compact Inline Dropdown!) */}
           {onChangeStyleOverride && (
             <div
-              className={`rounded-2xl border p-3 space-y-2 ${
+              className={`rounded-2xl border p-3 space-y-2.5 ${
                 isLight
                   ? 'border-slate-200 bg-slate-50'
                   : 'border-white/10 bg-slate-950/60'
               }`}
             >
-              <div className="flex items-center gap-1.5 text-xs font-extrabold">
-                <Palette className={`h-4 w-4 ${isLight ? 'text-slate-900' : 'text-amber-400'}`} />
-                <span className={isLight ? 'text-slate-900' : 'text-white'}>
-                  ستايل الشات (المظهر)
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5" data-testid="settings-theme-switcher">
-                {(
-                  [
-                    { id: 'khaleej-classic', label: 'خليج كلاسيك أنيق ✨' },
-                    { id: 'classic-banoota', label: 'كلاسيك أبيض وأسود' },
-                    { id: 'royal-dark', label: 'الداكن الملكي 🌙' },
-                    { id: 'royal-gold', label: 'ذهبي سلطاني 👑' },
-                    { id: 'rose-banoota', label: 'وردي بنوتة 🌸' },
-                    { id: 'tech-blue', label: 'الأزرق التقني 💎' },
-                    { id: 'emerald-night', label: 'الليل الزمردي 🌿' },
-                    { id: 'auto', label: 'افتراضي الشات' },
-                  ] as const
-                ).map((opt) => {
-                  const selected = styleOverride === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      data-testid={`theme-preset-${opt.id}`}
-                      onClick={() => onChangeStyleOverride(opt.id)}
-                      className={`rounded-xl border px-2 py-2 text-[11px] font-bold transition ${
-                        selected
-                          ? isKhaleej
-                            ? 'border-[#2d3b4e] bg-[#2d3b4e] text-white shadow'
-                            : isClassic
-                              ? 'border-slate-900 bg-[#111318] text-white shadow'
-                              : 'border-amber-400 bg-amber-500/20 text-amber-200 shadow'
-                          : isLight
-                            ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                            : 'border-white/10 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+              <div
+                className="flex items-center justify-between gap-2"
+                data-testid="settings-theme-switcher"
+              >
+                <label
+                  htmlFor="settings-theme-select"
+                  className="flex items-center gap-1.5 text-xs font-extrabold shrink-0"
+                >
+                  <Palette className={`h-4 w-4 ${isLight ? 'text-slate-900' : 'text-amber-400'}`} />
+                  <span className={isLight ? 'text-slate-900' : 'text-white'}>
+                    ستايل الشات
+                  </span>
+                </label>
+                <select
+                  id="settings-theme-select"
+                  data-testid="settings-theme-select"
+                  value={styleOverride}
+                  onChange={(e) => onChangeStyleOverride(e.target.value as ChatStyleOverride)}
+                  className={`min-w-0 flex-1 max-w-[200px] rounded-xl border px-2.5 py-1.5 text-xs font-bold focus:border-amber-500 focus:outline-none ${
+                    isLight
+                      ? 'border-slate-300 bg-white text-slate-900'
+                      : 'border-white/15 bg-slate-900 text-amber-200'
+                  }`}
+                >
+                  <option value="khaleej-classic">خليج كلاسيك أنيق ✨</option>
+                  <option value="classic-banoota">كلاسيك أبيض وأسود</option>
+                  <option value="royal-dark">الداكن الملكي 🌙</option>
+                  <option value="royal-gold">ذهبي سلطاني 👑</option>
+                  <option value="rose-banoota">وردي بنوتة 🌸</option>
+                  <option value="tech-blue">الأزرق التقني 💎</option>
+                  <option value="emerald-night">الليل الزمردي 🌿</option>
+                  <option value="auto">افتراضي الشات</option>
+                </select>
               </div>
 
-              {/* UI Zoom + Tap-to-Reveal Media + Wake Lock + Sounds */}
-              {(onChangeUiZoom || onChangeTapToRevealMedia || onChangeKeepScreenAwake || onChangeSoundsMuted) && (
-                <div className="mt-2.5 space-y-2 border-t border-slate-300/25 pt-2.5">
+              {/* UI Zoom (85%..120%) + Ultra-Compact + Tap-to-Reveal + Wake Lock + Sounds */}
+              {(onChangeUiZoom || onChangeUltraCompact || onChangeTapToRevealMedia || onChangeKeepScreenAwake || onChangeSoundsMuted) && (
+                <div className="space-y-2 border-t border-slate-300/25 pt-2.5">
                   {onChangeUiZoom && (
                     <div className="flex items-center justify-between gap-2 text-[11px]">
                       <span className={`inline-flex items-center gap-1 font-bold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
                         <ZoomIn className="h-3.5 w-3.5 text-amber-500" />
-                        تكبير الواجهة
+                        حجم الواجهة
                       </span>
                       <div className="flex items-center gap-1">
-                        {[90, 100, 110, 120].map((z) => (
+                        {[85, 90, 100, 110, 120].map((z) => (
                           <button
                             key={z}
                             type="button"
+                            data-testid={`ui-zoom-${z}`}
                             onClick={() => onChangeUiZoom(z)}
                             className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                               uiZoom === z
@@ -412,6 +408,25 @@ export function SettingsDrawer({
                         ))}
                       </div>
                     </div>
+                  )}
+
+                  {onChangeUltraCompact && (
+                    <label
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-[11px] cursor-pointer ${
+                        isLight
+                          ? 'border-slate-200 bg-white text-slate-800'
+                          : 'border-white/10 bg-slate-900/70 text-slate-200'
+                      }`}
+                    >
+                      <span>وضع مضغوط فائق (طي شريط القصص والتحكم السريع)</span>
+                      <input
+                        type="checkbox"
+                        data-testid="settings-ultra-compact-toggle"
+                        checked={ultraCompact}
+                        onChange={(e) => onChangeUltraCompact(e.target.checked)}
+                        className="alsultan-checkbox"
+                      />
+                    </label>
                   )}
 
                   {onChangeTapToRevealMedia && (
@@ -492,55 +507,53 @@ export function SettingsDrawer({
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                <label
+                  htmlFor="settings-font-select"
+                  className="flex items-center gap-1.5 text-xs font-extrabold shrink-0"
+                >
                   <Type className={`h-4 w-4 ${isLight ? 'text-slate-900' : 'text-amber-400'}`} />
                   <span className={isLight ? 'text-slate-900' : 'text-white'}>
-                    نوع الخط وحجم الخط
+                    نوع الخط
                   </span>
-                </div>
-                <span className="rounded-md bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-500">
-                  {fontSize}px
-                </span>
-              </div>
-
-              {onChangeFontFamily && (
-                <div className="grid grid-cols-2 gap-1.5">
-                  {CHAT_FONT_OPTIONS.map((opt) => {
-                    const active = fontFamily === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => onChangeFontFamily(opt.id)}
-                        style={{ fontFamily: opt.cssFamily }}
-                        className={`rounded-xl border px-2.5 py-1.5 text-right text-xs font-bold transition ${
-                          active
-                            ? isLight
-                              ? 'border-slate-900 bg-[#111318] text-white shadow'
-                              : 'border-amber-400 bg-amber-500/20 text-amber-200 shadow'
-                            : isLight
-                              ? 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
-                              : 'border-white/10 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                        }`}
-                      >
+                </label>
+                {onChangeFontFamily ? (
+                  <select
+                    id="settings-font-select"
+                    data-testid="settings-font-select"
+                    value={fontFamily}
+                    onChange={(e) => onChangeFontFamily(e.target.value)}
+                    style={{ fontFamily: resolveChatFontCss(fontFamily) }}
+                    className={`min-w-0 flex-1 max-w-[200px] rounded-xl border px-2.5 py-1.5 text-xs font-bold focus:border-amber-500 focus:outline-none ${
+                      isLight
+                        ? 'border-slate-300 bg-white text-slate-900'
+                        : 'border-white/15 bg-slate-900 text-white'
+                    }`}
+                  >
+                    {CHAT_FONT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
                         {opt.labelAr}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="rounded-md bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-500">
+                    {fontSize}px
+                  </span>
+                )}
+              </div>
 
               {onChangeFontSize && (
                 <div className="space-y-1.5 pt-1">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>
-                      حجم الخط (كلما صغر زادت الرسائل الظاهرة)
+                      حجم الخط ({fontSize}px)
                     </span>
                     <div className="flex items-center gap-1">
-                      {[12, 14, 17, 20].map((sz) => (
+                      {[10, 12, 14, 17, 20].map((sz) => (
                         <button
                           key={sz}
                           type="button"
+                          data-testid={`font-size-${sz}`}
                           onClick={() => onChangeFontSize(sz)}
                           className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                             fontSize === sz
@@ -766,7 +779,7 @@ export function SettingsDrawer({
               </div>
             </div>
 
-            {/* Luxury Animated Gradient Nickname Selector */}
+            {/* Luxury Animated Gradient Nickname Selector (Compact Dropdown + Preview) */}
             <div
               data-testid="settings-animated-gradient-box"
               className={`rounded-2xl border p-3 space-y-2 ${
@@ -776,11 +789,33 @@ export function SettingsDrawer({
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${isLight ? 'text-slate-900' : 'text-amber-300'}`}>
+                <label
+                  htmlFor="settings-gradient-select"
+                  className={`inline-flex items-center gap-1.5 text-xs font-extrabold shrink-0 ${isLight ? 'text-slate-900' : 'text-amber-300'}`}
+                >
                   <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-                  تدرّج لوني متحرك للاسم (جريدنت فخم)
-                </span>
-                {!canUseGradient && (
+                  <span>تدرّج الاسم المتحرك</span>
+                </label>
+                {canUseGradient ? (
+                  <select
+                    id="settings-gradient-select"
+                    data-testid="settings-gradient-select"
+                    value={nickGradient}
+                    onChange={(e) => setNickGradient(e.target.value)}
+                    className={`min-w-0 flex-1 max-w-[195px] rounded-xl border px-2.5 py-1.5 text-xs font-bold focus:border-amber-500 focus:outline-none ${
+                      isLight
+                        ? 'border-slate-300 bg-white text-slate-900'
+                        : 'border-white/15 bg-slate-900 text-amber-200'
+                    }`}
+                  >
+                    <option value="">بدون تدرّج (لون عادي)</option>
+                    {NICK_GRADIENT_PRESETS.map((preset) => (
+                      <option key={preset.key} value={preset.key}>
+                        {preset.emoji} {preset.labelAr}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
                   <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-500">
                     <Lock className="h-2.5 w-2.5" />
                     متجر / صلاحية
@@ -789,43 +824,19 @@ export function SettingsDrawer({
               </div>
 
               {canUseGradient ? (
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setNickGradient('')}
-                    className={`rounded-xl border px-2 py-1.5 text-[11px] font-bold transition ${
-                      !nickGradient
-                        ? 'border-amber-500 bg-amber-500/20 text-amber-500'
-                        : isLight
-                          ? 'border-slate-200 bg-white text-slate-600'
-                          : 'border-white/10 bg-slate-900 text-slate-400'
+                nickGradient && (
+                  <div
+                    className={`rounded-xl border px-2.5 py-1.5 text-center ${
+                      isLight
+                        ? 'border-amber-200 bg-white'
+                        : 'border-white/10 bg-slate-900/80'
                     }`}
                   >
-                    بدون تدرّج (لون عادي)
-                  </button>
-                  {NICK_GRADIENT_PRESETS.map((preset) => {
-                    const active = nickGradient === (preset.key as NickGradientKey);
-                    return (
-                      <button
-                        key={preset.key}
-                        type="button"
-                        data-testid={`gradient-preset-${preset.key}`}
-                        onClick={() => setNickGradient(preset.key)}
-                        className={`rounded-xl border px-2 py-1.5 text-center transition ${
-                          active
-                            ? 'border-amber-400 bg-amber-500/15 ring-1 ring-amber-400/50'
-                            : isLight
-                              ? 'border-slate-200 bg-white hover:bg-slate-50'
-                              : 'border-white/10 bg-slate-900 hover:bg-slate-800'
-                        }`}
-                      >
-                        <span className={`text-xs ${getNickGradientClass(preset.key)}`}>
-                          {preset.emoji} {preset.labelAr}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                    <span className={`text-xs font-extrabold ${getNickGradientClass(nickGradient as NickGradientKey)}`}>
+                      {decoratedNick || viewer.nickname}
+                    </span>
+                  </div>
+                )
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>

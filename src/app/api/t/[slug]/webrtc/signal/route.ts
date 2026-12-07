@@ -64,15 +64,17 @@ export async function POST(
       (signalType === 'ring' || signalType === 'offer') &&
       (callMode === 'audio' || callMode === 'video')
     ) {
-      const [caller, settings] = await Promise.all([
+      const [caller, settings, activePurchases] = await Promise.all([
         scope.getMemberById(authCtx.memberId),
         scope.getSettings(),
+        scope.listActivePurchasesForMember(authCtx.memberId),
       ]);
       const gate = checkLikeRequirement({
         actor: authCtx,
         currentLikes: caller?.likesCount ?? 0,
         rawRequirements: settings?.likeRequirementsJson,
         feature: callMode === 'video' ? 'videoCall' : 'voiceCall',
+        activePurchases,
       });
       if (!gate.allowed) {
         return NextResponse.json(

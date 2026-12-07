@@ -62,6 +62,24 @@ const EFFECT_TYPE_OPTIONS: Array<{
     valHint: 'royal',
   },
   {
+    value: 'royal_entrance_sound',
+    labelAr: 'دخول ملكي فاخر بإطار وصوت 🎺',
+    defaultVal: 'royal_chime',
+    valHint: 'royal_chime',
+  },
+  {
+    value: 'permission_pass',
+    labelAr: 'تذكرة فتح صلاحية (مايك / لحظات / خاص / VIP شامل) 🎟️',
+    defaultVal: 'mic',
+    valHint: 'mic / moments / sendPm / wallPost / voiceCall / videoCall / all_vip (يمكن فصل عدة مفاتيح بفاصلة)',
+  },
+  {
+    value: 'char_boost',
+    labelAr: 'باقة زيادة حد الحروف (+N حرف إضافي) ✍️',
+    defaultVal: '150',
+    valHint: 'عدد الحروف الإضافية مثل 150 أو 250',
+  },
+  {
     value: 'vip_badge',
     labelAr: 'شارة تميّز VIP خاصة',
     defaultVal: 'نجم التميز',
@@ -460,6 +478,140 @@ export function StoreEconomyPanel({
                   />
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* Unified Smart Economy: Points -> Likes Exchange (Anti-Inflation) + Reactions + Star of the Day */}
+          <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-extrabold text-amber-300">
+                🔄 مكتب تحويل النقاط إلى لايكات (الربط الذكي بين النقاط واللايكات والصلاحيات)
+              </h3>
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="economy-points-to-like-toggle"
+                  checked={economy.pointsToLikeEnabled}
+                  onChange={(e) =>
+                    setEconomy((p) => ({ ...p, pointsToLikeEnabled: e.target.checked }))
+                  }
+                  className="alsultan-checkbox"
+                />
+                <span>تفعيل شراء اللايكات بالنقاط</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="block rounded-xl border border-white/10 bg-slate-950/75 p-3">
+                <span className="text-[11px] font-bold text-slate-300">
+                  سعر اللايك الواحد (بالنقاط)
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={10000}
+                  data-testid="economy-points-per-like-input"
+                  value={economy.pointsPerPurchasedLike}
+                  onChange={(e) =>
+                    setEconomy((p) => ({
+                      ...p,
+                      pointsPerPurchasedLike: Math.max(1, Number(e.target.value) || 10),
+                    }))
+                  }
+                  className="mt-1.5 w-full rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 text-sm font-bold text-amber-300"
+                />
+                <span className="mt-1 block text-[10px] text-slate-400">
+                  مثال: 10 نقاط = 1 لايك
+                </span>
+              </label>
+
+              <label className="block rounded-xl border border-white/10 bg-slate-950/75 p-3">
+                <span className="text-[11px] font-bold text-slate-300">
+                  الحد اليومي لشراء اللايكات (0 = مفتوح)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  value={economy.maxPurchasedLikesPerDay}
+                  onChange={(e) =>
+                    setEconomy((p) => ({
+                      ...p,
+                      maxPurchasedLikesPerDay: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  className="mt-1.5 w-full rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 text-sm font-bold text-amber-300"
+                />
+                <span className="mt-1 block text-[10px] text-slate-400">
+                  حماية ضد التضخم (اللايك المشترى لا يعيد توليد نقاط)
+                </span>
+              </label>
+
+              <div className="rounded-xl border border-white/10 bg-slate-950/75 p-3 space-y-2">
+                <label className="flex items-center justify-between text-[11px] font-bold text-slate-300 cursor-pointer">
+                  <span>نقاط التفاعل بالرياكشنات 🔥</span>
+                  <input
+                    type="checkbox"
+                    checked={economy.reactionPointsEnabled}
+                    onChange={(e) =>
+                      setEconomy((p) => ({ ...p, reactionPointsEnabled: e.target.checked }))
+                    }
+                    className="alsultan-checkbox"
+                  />
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  disabled={!economy.reactionPointsEnabled}
+                  value={economy.pointsPerReaction}
+                  onChange={(e) =>
+                    setEconomy((p) => ({
+                      ...p,
+                      pointsPerReaction: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 text-sm font-bold text-emerald-300 disabled:opacity-40"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 pt-1">
+              <label className="block rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
+                <span className="text-[11px] font-bold text-amber-300">🥇 جائزة نجم اليوم #1</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={economy.honorTop1Points}
+                  onChange={(e) =>
+                    setEconomy((p) => ({ ...p, honorTop1Points: Math.max(0, Number(e.target.value) || 0) }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-bold text-white"
+                />
+              </label>
+              <label className="block rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
+                <span className="text-[11px] font-bold text-slate-300">🥈 جائزة نجم اليوم #2</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={economy.honorTop2Points}
+                  onChange={(e) =>
+                    setEconomy((p) => ({ ...p, honorTop2Points: Math.max(0, Number(e.target.value) || 0) }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-bold text-white"
+                />
+              </label>
+              <label className="block rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
+                <span className="text-[11px] font-bold text-orange-300">🥉 جائزة نجم اليوم #3</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={economy.honorTop3Points}
+                  onChange={(e) =>
+                    setEconomy((p) => ({ ...p, honorTop3Points: Math.max(0, Number(e.target.value) || 0) }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-bold text-white"
+                />
+              </label>
             </div>
           </div>
 

@@ -13,7 +13,6 @@ import {
   DoorOpen,
   Eye,
   EyeOff,
-  Flame,
   Gift,
   Headphones,
   Heart,
@@ -498,33 +497,38 @@ export function MemberContextMenu({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl border border-white/15 bg-slate-900 shadow-2xl"
       >
-        {/* Hero-Portrait Profile Header (200px tall with blurred backdrop & sharp portrait) */}
+        {/* Full-Bleed 1:1 Square Hero Portrait Header */}
         <div
           data-testid="member-hero-portrait"
-          className="relative h-52 w-full overflow-hidden border-b border-white/10"
+          className="relative aspect-square w-full max-h-[380px] overflow-hidden border-b border-white/10 bg-slate-950"
         >
           {target.avatarMediaId ? (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={`/api/t/${slug}/media/${target.avatarMediaId}`}
-                alt=""
-                aria-hidden="true"
-                className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl opacity-55"
+                alt={target.nickname}
+                data-testid="member-hero-avatar-img"
+                className="h-full w-full object-cover object-center"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/55 to-slate-950/35" />
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/60 via-black/25 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-900 via-slate-900/30 to-transparent" />
             </>
           ) : (
             <div
-              className="absolute inset-0"
+              className="flex h-full w-full items-center justify-center"
               style={{
-                background: `radial-gradient(circle at 50% 30%, ${target.nickColor || '#38bdf8'}55, #0f172a 75%)`,
+                background: `radial-gradient(circle at 50% 42%, ${target.nickColor || '#38bdf8'}cc, ${target.nickColor || '#1e293b'}55 58%, #0f172a 100%)`,
               }}
-            />
+            >
+              <span className="select-none text-8xl font-black text-white/95 drop-shadow-[0_6px_24px_rgba(0,0,0,0.45)]">
+                {getAvatarInitial(target.nickname)}
+              </span>
+            </div>
           )}
 
-          {/* Top Bar inside Hero: Live Status Pill + Close Button */}
-          <div className="relative z-10 flex items-center justify-between px-4 pt-3">
+          {/* Floating Top Bar inside 1:1 Hero: Live Status Pill + Close Button */}
+          <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between px-4 pt-3">
             <span
               data-testid="member-profile-status-pill"
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold backdrop-blur-md ${presenceBadge.cls}`}
@@ -536,33 +540,10 @@ export function MemberContextMenu({
               type="button"
               onClick={onClose}
               aria-label="إغلاق"
-              className="rounded-xl bg-black/45 p-1.5 text-slate-200 backdrop-blur hover:bg-black/70 hover:text-white"
+              className="rounded-xl bg-black/55 p-1.5 text-slate-100 backdrop-blur hover:bg-black/80 hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
-          </div>
-
-          {/* Centered Sharp Portrait */}
-          <div className="relative z-10 flex flex-col items-center justify-center pt-2">
-            {target.avatarMediaId ? (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img
-                src={`/api/t/${slug}/media/${target.avatarMediaId}`}
-                alt={target.nickname}
-                className={`h-32 w-32 rounded-2xl object-cover shadow-2xl border-2 ${
-                  target.isFeaturedVip
-                    ? 'border-amber-400 ring-4 ring-amber-400/35'
-                    : 'border-white/30'
-                }`}
-              />
-            ) : (
-              <div
-                className="flex h-28 w-28 items-center justify-center rounded-2xl text-4xl font-black text-white shadow-2xl border-2 border-white/25"
-                style={{ backgroundColor: target.nickColor || '#38bdf8' }}
-              >
-                {getAvatarInitial(target.nickname)}
-              </div>
-            )}
           </div>
         </div>
 
@@ -1105,24 +1086,94 @@ export function MemberContextMenu({
             </div>
 
             {!viewer.isGuest && (
-              <button
-                type="button"
-                disabled={busy}
-                data-testid="toggle-block-target-moments-btn"
-                onClick={() => void handleToggleBlockTargetFromMyMoments()}
-                className={`w-full inline-flex items-center justify-center gap-1.5 rounded-xl border py-1.5 text-[11px] font-bold transition ${
-                  isTargetBlockedByMe
-                    ? 'border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
-                    : 'border-white/10 bg-slate-950/60 text-slate-300 hover:border-amber-400/40 hover:text-amber-200'
-                }`}
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="gift-likes-friend-toggle-btn"
+                  onClick={() =>
+                    setSubPanel((prev) => (prev === 'gift_likes_friend' ? null : 'gift_likes_friend'))
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 py-1.5 text-[11px] font-extrabold text-amber-200 hover:bg-amber-500/25 transition"
+                >
+                  <Gift className="h-3.5 w-3.5" />
+                  <span>إهداء لايكات بنقاطي 🎁</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="toggle-block-target-moments-btn"
+                  onClick={() => void handleToggleBlockTargetFromMyMoments()}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl border py-1.5 text-[11px] font-bold transition ${
+                    isTargetBlockedByMe
+                      ? 'border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                      : 'border-white/10 bg-slate-950/60 text-slate-300 hover:border-amber-400/40 hover:text-amber-200'
+                  }`}
+                >
+                  <ShieldOff className="h-3.5 w-3.5" />
+                  <span>
+                    {isTargetBlockedByMe ? 'فك حظر لحظاتي' : 'حظر من لحظاتي'}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {subPanel === 'gift_likes_friend' && (
+              <div
+                data-testid="gift-likes-friend-panel"
+                className="rounded-xl border border-amber-400/35 bg-slate-950/90 p-3 space-y-2"
               >
-                <ShieldOff className="h-3.5 w-3.5" />
-                <span>
-                  {isTargetBlockedByMe
-                    ? 'محظور من مشاهدة لحظاتك — اضغط لفك الحظر'
-                    : 'حظر هذا العضو من مشاهدة لحظاتي ومعرضي'}
-                </span>
-              </button>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-amber-200">
+                    أهدِ باقة لايكات إلى {target.decoratedNick} من نقاطك (رصيدك: ⭐ {viewer.points})
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[1, 5, 10, 20].map((qty) => (
+                    <button
+                      key={qty}
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const res = await fetch(
+                            `/api/t/${encodeURIComponent(slug)}/rewards`,
+                            {
+                              method: 'POST',
+                              headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+                              body: JSON.stringify({
+                                action: 'exchange_points_to_likes',
+                                likesQty: qty,
+                                targetMemberId: target.id,
+                                roomId: target.currentRoomId ?? viewer.currentRoomId,
+                              }),
+                            }
+                          );
+                          const d = (await res.json().catch(() => ({}))) as {
+                            error?: string;
+                            message?: string;
+                          };
+                          setFeedback(
+                            res.ok
+                              ? d.message || `تم إهداء ${qty} لايك بنجاح ❤️`
+                              : d.error || 'تعذر الإهداء'
+                          );
+                          if (res.ok) {
+                            setSubPanel(null);
+                            await onRefreshSync();
+                          }
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="rounded-lg border border-rose-400/35 bg-rose-500/15 py-1.5 text-[11px] font-extrabold text-rose-200 hover:bg-rose-500/25"
+                    >
+                      +{qty} ❤️
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -1216,23 +1267,32 @@ export function MemberContextMenu({
           </form>
         )}
 
-        {/* EXTENDED 4x OWNER / ADMIN MENU (ONLY RENDERED WHEN mode === 'extended' AND NOT viewing self!) */}
+        {/* COMPACT UNIFIED MODERATION GRID (No section headings; excludes stealth/create_temp_room/freeze_room which belong in Settings & Rooms!) */}
         {menu.mode === 'extended' && !isSelf && (
-          <div data-testid="member-extended-groups" className="mt-5 space-y-4 border-t border-white/10 pt-4">
-            {menu.extendedGroups.map((group) => (
-              <div key={group.groupKey} data-testid={`extended-group-${group.groupKey}`}>
-                <h4 className="mb-2 text-[11px] font-extrabold text-amber-300">
-                  {group.groupLabelAr}
-                </h4>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {group.actions.map((act) => (
+          <div data-testid="member-extended-groups" className="mt-4 space-y-3 border-t border-white/10 pt-3.5">
+            {(() => {
+              const EXCLUDED_PROFILE_ACTIONS = new Set([
+                'stealth_mode',
+                'create_temp_room',
+                'freeze_room',
+              ]);
+              const flatActions = menu.extendedGroups
+                .flatMap((g) => g.actions)
+                .filter((act) => !EXCLUDED_PROFILE_ACTIONS.has(act.key));
+              if (flatActions.length === 0) return null;
+              return (
+                <div
+                  data-testid="member-permissions-flat-grid"
+                  className="grid grid-cols-2 sm:grid-cols-3 gap-1.5"
+                >
+                  {flatActions.map((act) => (
                     <button
                       key={act.key}
                       type="button"
                       disabled={busy}
                       data-testid={`member-ext-${act.key}`}
                       onClick={() => handleExtendedClick(act.key)}
-                      className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/60 px-2.5 py-2 text-[11px] font-semibold text-slate-200 hover:border-amber-400/50 hover:bg-slate-800 transition text-right"
+                      className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/65 px-2.5 py-2 text-[11px] font-semibold text-slate-200 hover:border-amber-400/50 hover:bg-slate-800 transition text-right"
                     >
                       {act.key === 'ban_user' && <Ban className="h-3.5 w-3.5 text-rose-400 shrink-0" />}
                       {act.key === 'kick_room' && <UserX className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
@@ -1252,16 +1312,13 @@ export function MemberContextMenu({
                       {act.key === 'send_gift' && <Gift className="h-3.5 w-3.5 text-pink-400 shrink-0" />}
                       {act.key === 'official_warn' && <Bell className="h-3.5 w-3.5 text-rose-400 shrink-0" />}
                       {act.key === 'ghost_whisper' && <Sparkles className="h-3.5 w-3.5 text-purple-400 shrink-0" />}
-                      {act.key === 'stealth_mode' && <EyeOff className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
-                      {act.key === 'create_temp_room' && <Flame className="h-3.5 w-3.5 text-purple-400 shrink-0" />}
                       {act.key === 'move_user' && <Shield className="h-3.5 w-3.5 text-emerald-400 shrink-0" />}
-                      {act.key === 'freeze_room' && <Lock className="h-3.5 w-3.5 text-cyan-400 shrink-0" />}
                       <span className="truncate">{act.labelAr}</span>
                     </button>
                   ))}
                 </div>
-              </div>
-            ))}
+              );
+            })()}
 
             {/* Sub-panels for parameterized extended actions */}
             {subPanel === 'ban_user' && (
