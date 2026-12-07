@@ -20,6 +20,7 @@ import {
   mapMessageToDTO,
   releaseMemberMics,
   resolveDefaultRoomId,
+  serializeNameGiftRow,
   serializeSelfContext,
   serializeSmileyRow,
   serializeWatchSessionRow,
@@ -134,7 +135,9 @@ export async function GET(
       );
     }
 
-    let effectiveRoomId: number | null = member.currentRoomId ?? defaultRoomId;
+    let effectiveRoomId: number | null = member.isRoomless
+      ? null
+      : (member.currentRoomId ?? defaultRoomId);
 
     if (effectiveRoomId !== null) {
       const roomExists = await scope.getRoomById(effectiveRoomId);
@@ -193,6 +196,10 @@ export async function GET(
       authCtx.rankWeight >= 50 ||
       hasPermission(authCtx, 'MANAGE_EVENTS');
 
+    const nameGiftsRows = await scope.listNameGifts(true);
+    const nameGiftsDtos = nameGiftsRows.map((g) => serializeNameGiftRow(g, tenant.slug));
+    const nameGiftsMap = new Map(nameGiftsDtos.map((g) => [g.id, g]));
+
     const [
       ranksList,
       onlineMembers,
@@ -211,12 +218,15 @@ export async function GET(
       wallUnreadStats,
       smileysRows,
       watchSessionsRows,
+      hasGradientPurchase,
     ] = await Promise.all([
       scope.listRanks(),
       getEnrichedOnlineMembers(scope, {
         includeStealth: canSeeStealth,
         selfMemberId: authCtx.memberId,
         limit: 500,
+        slug: tenant.slug,
+        nameGiftsMap,
       }),
       scope.listIgnoredIds(authCtx.memberId),
       scope.listRooms(),
@@ -242,6 +252,7 @@ export async function GET(
       scope.getWallUnreadStats(afterWallPostId, authCtx.memberId),
       scope.listSmileys(true),
       scope.listActiveWatchSessionsForViewer(effectiveRoomId, authCtx.memberId),
+      scope.hasActivePurchaseEffect(member.id, 'animated_gradient'),
     ]);
 
     const roomsList = buildSanitizedRoomsWithCounts(allRooms, onlineMembers);
@@ -317,10 +328,19 @@ export async function GET(
         }
       : null;
 
+    const canUseAnimatedGradient =
+      hasPermission(authCtx, 'ANIMATED_GRADIENT_NAME') || hasGradientPurchase;
+    const selfNameGift = member.activeNameGiftId
+      ? nameGiftsMap.get(member.activeNameGiftId) ?? null
+      : null;
+
     return NextResponse.json({
       appVersion: APP_BUILD_VERSION,
       serverTime: new Date().toISOString(),
-      self: serializeSelfContext(authCtx, member, ranksMap),
+      self: serializeSelfContext(authCtx, member, ranksMap, {
+        canUseAnimatedGradient,
+        nameGift: selfNameGift,
+      }),
       onlineMembers,
       ignoredIds,
       rooms: roomsList,
@@ -402,6 +422,7 @@ export async function GET(
       wallUnreadCount: wallUnreadStats.unreadCount,
       latestWallPostId: wallUnreadStats.latestWallPostId,
       smileys: smileysRows.map((s) => serializeSmileyRow(s, tenant.slug)),
+      nameGifts: nameGiftsDtos,
       activeWatchSessions: watchSessionsRows.map(serializeWatchSessionRow),
     });
   } catch (err) {

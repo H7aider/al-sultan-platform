@@ -27,6 +27,7 @@ import type {
   ChatRoomDTO,
   GiftDTO,
   LobbyPreviewMember,
+  NameGiftDTO,
   RoomMicDTO,
   SerializableViewer,
   SmileyDTO,
@@ -48,6 +49,7 @@ import {
   releaseMemberMics,
   resolveDefaultRoomId,
   resolveMemberEffectiveRank,
+  serializeNameGiftRow,
   serializeSelfContext,
   serializeSmileyRow,
   serializeWatchSessionRow,
@@ -116,13 +118,20 @@ export async function loadLobbyPreview(slug: string): Promise<{
   const tenant = await resolveTenantBySlug(slug, { includeSuspended: false });
   if (!tenant) return null;
   const scope = createTenantScope(tenant.id);
-  const [onlineMembers, ranksList, loginBanners, roomsList] = await Promise.all([
+  const [onlineMembers, ranksList, loginBanners, roomsList, nameGiftsRows] = await Promise.all([
     scope.listOnlineMembers({ includeStealth: false, limit: 30 }),
     scope.listRanks(),
     getActiveBannersForTenant(scope, 'login_top'),
     scope.listRooms(),
+    scope.listNameGifts(true),
   ]);
 
+  const nameGiftsMap = new Map(
+    nameGiftsRows.map((g) => {
+      const dto = serializeNameGiftRow(g, tenant.slug);
+      return [dto.id, dto] as const;
+    })
+  );
   const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
   const platformIds = onlineMembers
     .map((m) => m.platformUserId)
@@ -134,14 +143,20 @@ export async function loadLobbyPreview(slug: string): Promise<{
     const effectivePlatform =
       pRole === 'super_admin' || pRole === 'support' ? pRole : null;
     const eff = resolveMemberEffectiveRank(m, ranksMap, effectivePlatform);
+    const ng = m.activeNameGiftId ? nameGiftsMap.get(m.activeNameGiftId) ?? null : null;
     return {
       id: m.id,
       nickname: m.nickname,
       decoratedNick: m.decoratedNick ?? m.nickname,
       nickColor: m.nickColor,
+      nickGradient: m.nickGradient ?? null,
       rankNameAr: eff.rankNameAr,
       rankColor: eff.rankColor,
       avatarMediaId: m.avatarMediaId,
+      country: m.country,
+      memberNumber: m.memberNumber ?? null,
+      activeNameGiftSrc: ng?.src ?? null,
+      activeNameGiftName: ng?.name ?? null,
       isFeaturedVip: m.isFeaturedVip,
       platformBadge: toPlatformBadge(effectivePlatform),
     };
@@ -169,6 +184,7 @@ export interface TenantBootstrapData {
   initialMessageCursor: number;
   latestWallPostId: number;
   smileys: SmileyDTO[];
+  nameGifts: NameGiftDTO[];
   activeWatchSessions: WatchSessionDTO[];
   ignoredIds: number[];
   gifts: GiftDTO[];
@@ -256,8 +272,8 @@ export async function loadChatBootstrap(
   if (!member) return null;
 
   const defaultRoomId = await resolveDefaultRoomId(scope);
-  const activeRoomId = member.currentRoomId ?? defaultRoomId;
-  if (member.currentRoomId === null && activeRoomId !== null) {
+  const activeRoomId = member.isRoomless ? null : (member.currentRoomId ?? defaultRoomId);
+  if (!member.isRoomless && member.currentRoomId === null && activeRoomId !== null) {
     await scope.touchPresence(member.id, authCtx.sessionId, activeRoomId);
     member.currentRoomId = activeRoomId;
   } else {
@@ -279,6 +295,10 @@ export async function loadChatBootstrap(
     authCtx.rankWeight >= 50 ||
     hasPermission(authCtx, 'MANAGE_EVENTS');
 
+  const nameGiftsRows = await scope.listNameGifts(true);
+  const nameGiftsList = nameGiftsRows.map((g) => serializeNameGiftRow(g, tenant.slug));
+  const nameGiftsMap = new Map(nameGiftsList.map((g) => [g.id, g]));
+
   const [
     ranksList,
     roomsList,
@@ -294,12 +314,15 @@ export async function loadChatBootstrap(
     latestWallPostId,
     smileysRows,
     watchSessionsRows,
+    hasGradientPurchase,
   ] = await Promise.all([
     scope.listRanks(),
     getSanitizedRoomsWithCounts(scope),
     getEnrichedOnlineMembers(scope, {
       includeStealth: canSeeStealth,
       selfMemberId: authCtx.memberId,
+      slug: tenant.slug,
+      nameGiftsMap,
     }),
     scope.listIgnoredIds(authCtx.memberId),
     scope.listGifts(),
@@ -317,6 +340,7 @@ export async function loadChatBootstrap(
     scope.getLatestWallPostId(),
     scope.listSmileys(true),
     scope.listActiveWatchSessionsForViewer(activeRoomId, authCtx.memberId),
+    scope.hasActivePurchaseEffect(member.id, 'animated_gradient'),
   ]);
 
   const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
@@ -325,12 +349,20 @@ export async function loadChatBootstrap(
     rawMessages.length > 0
       ? Math.max(rawMessages[rawMessages.length - 1].id, latestRoomMessageId)
       : latestRoomMessageId;
+  const canUseAnimatedGradient =
+    hasPermission(authCtx, 'ANIMATED_GRADIENT_NAME') || hasGradientPurchase;
+  const selfNameGift = member.activeNameGiftId
+    ? nameGiftsMap.get(member.activeNameGiftId) ?? null
+    : null;
 
   return {
     appVersion: APP_BUILD_VERSION,
     sessionId: authCtx.sessionId,
     sessionCreatedAt: authCtx.sessionCreatedAt.toISOString(),
-    viewer: serializeSelfContext(authCtx, member, ranksMap),
+    viewer: serializeSelfContext(authCtx, member, ranksMap, {
+      canUseAnimatedGradient,
+      nameGift: selfNameGift,
+    }),
     ranks: mapRanksToDTO(ranksList),
     rooms: roomsList,
     activeRoomId,
@@ -342,6 +374,7 @@ export async function loadChatBootstrap(
     initialMessageCursor,
     latestWallPostId,
     smileys: smileysRows.map((s) => serializeSmileyRow(s, tenant.slug)),
+    nameGifts: nameGiftsList,
     activeWatchSessions: watchSessionsRows.map(serializeWatchSessionRow),
     ignoredIds,
     gifts: giftsList.map((g) => ({

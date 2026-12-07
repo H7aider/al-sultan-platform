@@ -9,6 +9,17 @@ export type { SmileyDTO };
 
 export type PlatformRoleType = 'super_admin' | 'support' | 'owner';
 export type PlatformBadgeType = 'super_admin' | 'support' | null;
+export type MemberPresenceStatus = 'online' | 'away' | 'pm_closed' | 'disconnected';
+
+export interface NameGiftDTO {
+  id: number;
+  name: string;
+  src: string;
+  mediaId: string | null;
+  imageUrl: string | null;
+  sortOrder: number;
+  isActive: boolean;
+}
 
 export interface TenantPublicInfo {
   id: number;
@@ -67,12 +78,22 @@ export interface SerializableViewer {
   nickColor: string;
   msgColor: string;
   msgBg: string | null;
+  rowBgColor?: string | null;
+  nickGradient?: string | null;
+  canUseAnimatedGradient?: boolean;
+  activeNameGiftId?: number | null;
+  activeNameGiftSrc?: string | null;
+  activeNameGiftName?: string | null;
+  memberNumber?: number | null;
   fontFamily: string;
   fontSize: number;
   statusBio: string | null;
   country: string;
   pmDisabled: boolean;
   alertsDisabled: boolean;
+  isAway?: boolean;
+  awaySinceAt?: string | null;
+  isRoomless?: boolean;
   likesCount: number;
   points: number;
   currentRoomId: number | null;
@@ -112,6 +133,12 @@ export interface ChatMemberDTO {
   nickColor: string;
   msgColor: string;
   msgBg: string | null;
+  rowBgColor?: string | null;
+  nickGradient?: string | null;
+  activeNameGiftId?: number | null;
+  activeNameGiftSrc?: string | null;
+  activeNameGiftName?: string | null;
+  memberNumber?: number | null;
   fontFamily?: string;
   vipStyleJson: Record<string, unknown> | null;
   isFeaturedVip: boolean;
@@ -125,6 +152,10 @@ export interface ChatMemberDTO {
   ratingCount: number;
   pmDisabled: boolean;
   alertsDisabled: boolean;
+  isAway?: boolean;
+  awaySinceAt?: string | null;
+  isRoomless?: boolean;
+  presenceStatus?: MemberPresenceStatus;
   isMutedUntil: string | null;
   isWatched: boolean;
   isStealth: boolean;
@@ -311,9 +342,14 @@ export interface LobbyPreviewMember {
   nickname: string;
   decoratedNick: string;
   nickColor: string;
+  nickGradient?: string | null;
   rankNameAr: string;
   rankColor: string;
   avatarMediaId: string | null;
+  country?: string;
+  memberNumber?: number | null;
+  activeNameGiftSrc?: string | null;
+  activeNameGiftName?: string | null;
   isFeaturedVip: boolean;
   platformBadge: PlatformBadgeType;
 }

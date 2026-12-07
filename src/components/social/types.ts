@@ -4,8 +4,14 @@ export interface SocialAuthorDTO {
   memberId: number;
   nickname: string;
   decoratedNick: string;
+  memberNumber?: number | null;
+  country?: string;
   avatarMediaId: string | null;
   nickColor: string;
+  nickGradient?: string | null;
+  activeNameGiftMediaId?: string | null;
+  activeNameGiftImageUrl?: string | null;
+  activeNameGiftName?: string | null;
   rankNameAr: string;
   rankColor: string;
   platformBadge: PlatformBadgeType;

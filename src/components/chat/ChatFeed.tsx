@@ -4,8 +4,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   Crown,
+  DoorOpen,
   Gift,
   Headphones,
+  Image as ImageIcon,
   Megaphone,
   Reply,
   SmilePlus,
@@ -13,11 +15,13 @@ import {
   X,
 } from 'lucide-react';
 import { resolveChatFontCss } from '@/lib/chat-fonts';
+import { getNickGradientClass } from '@/lib/name-gradients';
 import { hasPermission } from '@/lib/permissions';
 import { SmileyText } from './SmileyText';
 import type {
   ChatMemberDTO,
   ChatMessageDTO,
+  ChatRoomDTO,
   SerializableViewer,
   SmileyDTO,
 } from './types';
@@ -28,9 +32,13 @@ interface ChatFeedProps {
   chatLogoMediaId?: string | null;
   primaryColor?: string;
   isClassic?: boolean;
+  isKhaleej?: boolean;
+  isRoomless?: boolean;
+  tapToRevealMedia?: boolean;
   viewerFontSize?: number;
   viewerFontFamily?: string;
   smileys?: SmileyDTO[];
+  rooms?: ChatRoomDTO[];
   tenantWelcomeMessage?: string | null;
   roomWelcomeMessage?: string | null;
   showGlobalWelcome?: boolean;
@@ -41,6 +49,8 @@ interface ChatFeedProps {
   onReactMessage: (messageId: number, emoji: string) => Promise<void>;
   onDeleteMessage: (messageId: number) => Promise<void>;
   onMemberClick: (memberId: number) => void;
+  onJoinRoom?: (roomId: number) => void;
+  onOpenRoomsList?: () => void;
 }
 
 const QUICK_REACTIONS = ['❤️', '😂', '👑', '🔥', '👏', '🌹'];
@@ -105,15 +115,27 @@ function parsePresenceContent(content: string): {
   return { isPresence: false, isRoyal: false, prefix: content, roomBadge: null };
 }
 
+function hexToRowTint(hex: string | null | undefined, alpha = 0.06): string | undefined {
+  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return undefined;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export function ChatFeed({
   slug,
   chatTitle,
   chatLogoMediaId,
   primaryColor = '#d97706',
   isClassic = false,
+  isKhaleej = false,
+  isRoomless = false,
+  tapToRevealMedia = false,
   viewerFontSize = 14,
   viewerFontFamily = 'cairo',
   smileys = [],
+  rooms = [],
   tenantWelcomeMessage,
   roomWelcomeMessage,
   showGlobalWelcome = true,
@@ -124,10 +146,14 @@ export function ChatFeed({
   onReactMessage,
   onDeleteMessage,
   onMemberClick,
+  onJoinRoom,
+  onOpenRoomsList,
 }: ChatFeedProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [lightboxMediaId, setLightboxMediaId] = useState<string | null>(null);
+  const [revealedMediaIds, setRevealedMediaIds] = useState<Record<number, boolean>>({});
+  const isLight = isClassic || isKhaleej;
 
   const memberMap = new Map(onlineMembers.map((m) => [m.id, m]));
   const messageMap = new Map(messages.map((m) => [m.id, m]));
@@ -200,8 +226,8 @@ export function ChatFeed({
       : null;
 
   const renderWelcomeCards = () => {
-    if (!welcomeBannerText) return null;
-    if (isClassic) {
+    if (!welcomeBannerText || isRoomless) return null;
+    if (isLight) {
       return (
         <div
           key="local-welcome-cards"
@@ -303,22 +329,62 @@ export function ChatFeed({
   };
 
   return (
-    <div className={`relative flex-1 min-h-0 flex flex-col ${isClassic ? 'bg-white' : ''}`}>
+    <div
+      className={`relative flex-1 min-h-0 flex flex-col ${
+        isKhaleej ? 'bg-[#f4f6f9]' : isClassic ? 'bg-white' : ''
+      }`}
+    >
       <div
         ref={scrollRef}
         onScroll={handleScroll}
         data-testid="chat-feed"
         className={
-          isClassic
-            ? 'flex-1 overflow-y-auto bg-white text-slate-900 divide-y divide-slate-200 px-0 py-0'
-            : 'flex-1 overflow-y-auto px-3 md:px-5 py-3 space-y-2.5'
+          isLight
+            ? `flex-1 overflow-y-auto ${
+                isKhaleej ? 'bg-[#f4f6f9]' : 'bg-white'
+              } text-slate-900 divide-y divide-slate-200/80 px-0 py-0`
+            : 'flex-1 overflow-y-auto px-3 md:px-5 py-3 space-y-2'
         }
       >
-        {messages.length === 0 ? (
+        {isRoomless ? (
+          <div
+            data-testid="roomless-feed-banner"
+            className="flex h-full flex-col items-center justify-center p-6 text-center"
+          >
+            <div
+              className={`max-w-sm rounded-3xl border p-6 shadow-sm space-y-3 ${
+                isLight
+                  ? 'border-slate-200 bg-white text-slate-800'
+                  : 'border-white/10 bg-slate-900/80 text-slate-200'
+              }`}
+            >
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-500">
+                <DoorOpen className="h-6 w-6" />
+              </div>
+              <h3 className={`text-sm font-extrabold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                أنت خارج الغرف حالياً
+              </h3>
+              <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                يمكنك تصفح الحائط، المحادثات الخاصة، وقائمة المتواجدين بكل حرية، أو الدخول لأي غرفة للعودة للدردشة العامة.
+              </p>
+              {onOpenRoomsList && (
+                <button
+                  type="button"
+                  data-testid="roomless-pick-room-btn"
+                  onClick={onOpenRoomsList}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 transition"
+                >
+                  <DoorOpen className="h-4 w-4" />
+                  <span>اختيار غرفة للدخول</span>
+                </button>
+              )}
+            </div>
+          </div>
+        ) : messages.length === 0 ? (
           !welcomeBannerText ? (
             <div
               className={`flex h-full items-center justify-center text-center text-sm ${
-                isClassic ? 'text-slate-500' : 'text-slate-400'
+                isLight ? 'text-slate-500' : 'text-slate-400'
               }`}
             >
               لا توجد رسائل بعد في هذه الغرفة — ابدأ المحادثة الآن!
@@ -333,17 +399,28 @@ export function ChatFeed({
               const presence = parsePresenceContent(msg.content);
               if (presence.isPresence) {
                 const sender = memberMap.get(msg.senderMemberId);
+                const meta = (msg.metadataJson ?? {}) as {
+                  targetRoomId?: number | null;
+                  targetRoomName?: string | null;
+                };
+                const targetRoomId =
+                  typeof meta.targetRoomId === 'number' && meta.targetRoomId > 0
+                    ? meta.targetRoomId
+                    : presence.roomBadge
+                      ? rooms.find((r) => r.name === presence.roomBadge)?.id ?? null
+                      : null;
+                const presenceGradClass = getNickGradientClass(sender?.nickGradient);
                 return (
                   <React.Fragment key={msg.id}>
                     <div
                       data-testid={`message-${msg.id}`}
                       className={
                         presence.isRoyal
-                          ? isClassic
-                            ? 'flex items-center gap-2.5 border-y border-amber-400 bg-gradient-to-l from-amber-100 via-yellow-50 to-amber-100 px-3 py-2.5 shadow-sm'
-                            : 'flex items-center gap-2.5 rounded-2xl border border-amber-400/60 bg-gradient-to-l from-amber-500/25 via-yellow-500/15 to-amber-500/20 px-3.5 py-2.5 shadow-[0_0_20px_-6px_rgba(245,158,11,0.65)]'
-                          : isClassic
-                            ? 'flex items-center gap-2.5 bg-[#fff9f0] px-3 py-2'
+                          ? isLight
+                            ? 'flex items-center gap-2.5 border-y border-amber-400 bg-gradient-to-l from-amber-100 via-yellow-50 to-amber-100 px-3 py-2 shadow-sm'
+                            : 'flex items-center gap-2.5 rounded-2xl border border-amber-400/60 bg-gradient-to-l from-amber-500/25 via-yellow-500/15 to-amber-500/20 px-3.5 py-2 shadow-[0_0_20px_-6px_rgba(245,158,11,0.65)]'
+                          : isLight
+                            ? 'flex items-center gap-2.5 bg-[#fff9f0] px-3 py-1.5'
                             : 'flex items-center gap-2.5 rounded-2xl border border-white/5 bg-slate-900/55 px-3.5 py-2'
                       }
                     >
@@ -357,7 +434,7 @@ export function ChatFeed({
                             src={`/api/t/${slug}/media/${sender.avatarMediaId}`}
                             alt={msg.senderNickSnapshot}
                             className={
-                              isClassic
+                              isLight
                                 ? 'h-10 w-10 rounded-lg object-cover border border-slate-300 bg-white'
                                 : 'h-9 w-9 rounded-xl object-cover border border-white/15'
                             }
@@ -365,12 +442,12 @@ export function ChatFeed({
                         ) : (
                           <div
                             className={`flex items-center justify-center font-extrabold text-white ${
-                              isClassic
+                              isLight
                                 ? 'h-10 w-10 rounded-lg text-sm'
                                 : 'h-9 w-9 rounded-xl text-xs'
                             }`}
                             style={{
-                              backgroundColor: isClassic
+                              backgroundColor: isLight
                                 ? readableOnLight(msg.senderColorSnapshot, '#111318')
                                 : msg.senderColorSnapshot || '#38bdf8',
                             }}
@@ -380,16 +457,28 @@ export function ChatFeed({
                         )}
                       </button>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
+                          {sender?.activeNameGiftSrc && (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={sender.activeNameGiftSrc}
+                              alt={sender.activeNameGiftName || 'هدية'}
+                              className="h-4 w-4 shrink-0 object-contain"
+                            />
+                          )}
                           <button
                             type="button"
                             onClick={() => onMemberClick(msg.senderMemberId)}
-                            className="text-xs md:text-sm font-extrabold hover:underline truncate"
-                            style={{
-                              color: isClassic
-                                ? readableOnLight(msg.senderColorSnapshot, '#111827')
-                                : msg.senderColorSnapshot || '#f8fafc',
-                            }}
+                            className={`text-xs md:text-sm font-extrabold hover:underline truncate ${presenceGradClass}`}
+                            style={
+                              presenceGradClass
+                                ? undefined
+                                : {
+                                    color: isLight
+                                      ? readableOnLight(msg.senderColorSnapshot, '#111827')
+                                      : msg.senderColorSnapshot || '#f8fafc',
+                                  }
+                            }
                           >
                             {sender?.bannerMediaId ? (
                               // eslint-disable-next-line @next/next/no-img-element
@@ -404,10 +493,10 @@ export function ChatFeed({
                           </button>
                           <span
                             className={`mr-auto text-[10px] ${
-                              isClassic ? 'font-semibold text-slate-400' : 'text-slate-500'
+                              isLight ? 'font-semibold text-slate-400' : 'text-slate-500'
                             }`}
                           >
-                            {isClassic
+                            {isLight
                               ? formatRelMin(msg.createdAt)
                               : new Date(msg.createdAt).toLocaleTimeString('ar-SA', {
                                   hour: '2-digit',
@@ -417,21 +506,39 @@ export function ChatFeed({
                         </div>
                         <div
                           className={`mt-0.5 flex flex-wrap items-center gap-1.5 text-xs ${
-                            isClassic ? 'font-bold text-slate-800' : 'text-slate-300'
+                            isLight ? 'font-bold text-slate-800' : 'text-slate-300'
                           }`}
                         >
                           <span>{presence.prefix}</span>
-                          {presence.roomBadge && (
-                            <span
-                              className={
-                                isClassic
-                                  ? 'inline-flex items-center rounded bg-[#111318] px-2 py-0.5 text-[11px] font-bold text-white'
-                                  : 'inline-flex items-center rounded-md bg-slate-950 border border-white/15 px-2 py-0.5 text-[11px] font-bold text-white'
-                              }
-                            >
-                              {presence.roomBadge}
-                            </span>
-                          )}
+                          {presence.roomBadge &&
+                            (targetRoomId && onJoinRoom ? (
+                              <button
+                                type="button"
+                                data-testid={`presence-room-pill-${msg.id}`}
+                                onClick={() => onJoinRoom(targetRoomId)}
+                                title="اضغط للانتقال إلى هذه الغرفة فوراً"
+                                className={
+                                  isKhaleej
+                                    ? 'inline-flex items-center gap-1 rounded-md bg-[#2d3b4e] px-2 py-0.5 text-[11px] font-bold text-white hover:bg-[#1e293b] transition'
+                                    : isClassic
+                                      ? 'inline-flex items-center gap-1 rounded bg-[#111318] px-2 py-0.5 text-[11px] font-bold text-white hover:bg-slate-800 transition'
+                                      : 'inline-flex items-center gap-1 rounded-md bg-slate-950 border border-amber-400/40 px-2 py-0.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/20 transition'
+                                }
+                              >
+                                <DoorOpen className="h-3 w-3" />
+                                <span>{presence.roomBadge}</span>
+                              </button>
+                            ) : (
+                              <span
+                                className={
+                                  isLight
+                                    ? 'inline-flex items-center rounded bg-[#111318] px-2 py-0.5 text-[11px] font-bold text-white'
+                                    : 'inline-flex items-center rounded-md bg-slate-950 border border-white/15 px-2 py-0.5 text-[11px] font-bold text-white'
+                                }
+                              >
+                                {presence.roomBadge}
+                              </span>
+                            ))}
                         </div>
                       </div>
                     </div>
@@ -529,21 +636,27 @@ export function ChatFeed({
             }
 
             if (msg.kind === 'gift') {
+              const gMeta = (msg.metadataJson ?? {}) as { nameGiftSrc?: string };
               return (
                 <div
                   key={msg.id}
                   className={
-                    isClassic
+                    isLight
                       ? 'bg-pink-50 px-3.5 py-2 text-xs md:text-sm text-pink-900'
                       : 'rounded-2xl border border-pink-400/35 bg-gradient-to-l from-pink-500/15 to-amber-500/10 px-4 py-2.5 text-xs md:text-sm text-pink-100 shadow'
                   }
                 >
                   <span
                     className={`inline-flex items-center gap-1.5 font-bold ${
-                      isClassic ? 'text-pink-700' : 'text-pink-300'
+                      isLight ? 'text-pink-700' : 'text-pink-300'
                     }`}
                   >
-                    <Gift className="h-4 w-4" />
+                    {gMeta.nameGiftSrc ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img src={gMeta.nameGiftSrc} alt="" className="h-5 w-5 object-contain" />
+                    ) : (
+                      <Gift className="h-4 w-4" />
+                    )}
                     {msg.content}
                   </span>
                 </div>
@@ -561,27 +674,44 @@ export function ChatFeed({
             const whisperPeer = msg.whisperTargetMemberId
               ? memberMap.get(msg.whisperTargetMemberId)
               : null;
+            const senderGradClass = getNickGradientClass(sender?.nickGradient);
+            const rowTintBg = !isWhisper
+              ? hexToRowTint(sender?.rowBgColor, isLight ? 0.06 : 0.12)
+              : undefined;
+            const mentionsViewer =
+              !isMine &&
+              Boolean(
+                (viewer.nickname && msg.content.includes(`@${viewer.nickname}`)) ||
+                  (viewer.memberNumber && msg.content.includes(`#${viewer.memberNumber}`))
+              );
+            const isMediaRevealed = !tapToRevealMedia || Boolean(revealedMediaIds[msg.id]);
 
             return (
               <article
                 key={msg.id}
                 data-testid={`message-${msg.id}`}
+                data-mentioned-viewer={mentionsViewer ? '1' : '0'}
+                style={rowTintBg ? { backgroundColor: rowTintBg } : undefined}
                 className={
                   isWhisper
-                    ? isClassic
-                      ? `group border-r-4 border-purple-600 bg-purple-50 px-3 ${viewerFontSize <= 13 ? 'py-1' : 'py-2.5'} transition`
+                    ? isLight
+                      ? `group border-r-4 border-purple-600 bg-purple-50 px-3 ${viewerFontSize <= 13 ? 'py-1' : 'py-2'} transition`
                       : `group rounded-2xl border border-purple-400/60 border-r-4 border-r-purple-400 bg-[#1e1033] px-3.5 ${viewerFontSize <= 13 ? 'py-1' : 'py-2.5'} shadow-md transition`
-                    : isClassic
-                      ? `group px-3 ${viewerFontSize <= 13 ? 'py-1' : viewerFontSize >= 18 ? 'py-3' : 'py-2'} transition ${
-                          sender?.isFeaturedVip
-                            ? 'bg-amber-50/70 hover:bg-amber-50'
-                            : 'bg-white hover:bg-slate-50/80'
-                        }`
-                      : `group rounded-2xl border px-3.5 ${viewerFontSize <= 13 ? 'py-1' : viewerFontSize >= 18 ? 'py-3' : 'py-2.5'} transition ${
-                          sender?.isFeaturedVip
-                            ? 'border-amber-400/35 bg-amber-500/5 shadow-[0_0_15px_-5px_rgba(245,158,11,0.35)]'
-                            : 'border-white/5 bg-slate-900/65 hover:border-white/15'
-                        }`
+                    : mentionsViewer
+                      ? isLight
+                        ? `group border-r-4 border-amber-500 bg-amber-50/90 px-3 ${viewerFontSize <= 13 ? 'py-1' : 'py-2'} transition`
+                        : `group rounded-2xl border border-amber-400/50 border-r-4 border-r-amber-400 bg-amber-500/10 px-3.5 ${viewerFontSize <= 13 ? 'py-1' : 'py-2'} transition`
+                      : isLight
+                        ? `group px-3 ${viewerFontSize <= 13 ? 'py-1' : viewerFontSize >= 18 ? 'py-2.5' : 'py-2'} transition ${
+                            sender?.isFeaturedVip
+                              ? 'bg-amber-50/65 hover:bg-amber-50'
+                              : 'bg-white hover:bg-slate-50/80'
+                          }`
+                        : `group rounded-2xl border px-3.5 ${viewerFontSize <= 13 ? 'py-1' : viewerFontSize >= 18 ? 'py-2.5' : 'py-2'} transition ${
+                            sender?.isFeaturedVip
+                              ? 'border-amber-400/35 bg-amber-500/5 shadow-[0_0_15px_-5px_rgba(245,158,11,0.35)]'
+                              : 'border-white/5 bg-slate-900/65 hover:border-white/15'
+                          }`
                 }
               >
                 <div className="flex items-start gap-2.5">
@@ -595,13 +725,13 @@ export function ChatFeed({
                         src={`/api/t/${slug}/media/${sender.avatarMediaId}`}
                         alt={msg.senderNickSnapshot}
                         className={
-                          isClassic
-                            ? `h-10 w-10 rounded-lg object-cover border ${
+                          isLight
+                            ? `h-11 w-11 rounded-lg object-cover border ${
                                 sender.isFeaturedVip
                                   ? 'border-amber-500 ring-2 ring-amber-400/40'
                                   : 'border-slate-300'
                               }`
-                            : `h-9 w-9 rounded-full object-cover border ${
+                            : `h-10 w-10 rounded-xl object-cover border ${
                                 sender.isFeaturedVip
                                   ? 'border-amber-400 ring-2 ring-amber-400/40'
                                   : 'border-white/15'
@@ -611,12 +741,12 @@ export function ChatFeed({
                     ) : (
                       <div
                         className={`flex items-center justify-center font-extrabold text-white ${
-                          isClassic
-                            ? 'h-10 w-10 rounded-lg text-sm'
-                            : 'h-9 w-9 rounded-full text-xs'
+                          isLight
+                            ? 'h-11 w-11 rounded-lg text-sm'
+                            : 'h-10 w-10 rounded-xl text-xs'
                         }`}
                         style={{
-                          backgroundColor: isClassic
+                          backgroundColor: isLight
                             ? readableOnLight(msg.senderColorSnapshot, '#111318')
                             : msg.senderColorSnapshot || '#38bdf8',
                         }}
@@ -628,15 +758,28 @@ export function ChatFeed({
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {sender?.activeNameGiftSrc && (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={sender.activeNameGiftSrc}
+                          alt={sender.activeNameGiftName || 'هدية'}
+                          title={sender.activeNameGiftName || 'هدية اسم'}
+                          className="h-5 w-5 shrink-0 object-contain"
+                        />
+                      )}
                       <button
                         type="button"
                         onClick={() => onMemberClick(msg.senderMemberId)}
-                        className="text-xs md:text-sm font-extrabold hover:underline"
-                        style={{
-                          color: isClassic
-                            ? readableOnLight(msg.senderColorSnapshot, '#111827')
-                            : msg.senderColorSnapshot || '#ffffff',
-                        }}
+                        className={`text-xs md:text-sm font-extrabold hover:underline ${senderGradClass}`}
+                        style={
+                          senderGradClass
+                            ? undefined
+                            : {
+                                color: isLight
+                                  ? readableOnLight(msg.senderColorSnapshot, '#111827')
+                                  : msg.senderColorSnapshot || '#ffffff',
+                              }
+                        }
                       >
                         {sender?.bannerMediaId ? (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -750,21 +893,39 @@ export function ChatFeed({
                     )}
 
                     {msg.mediaId && (
-                      <button
-                        type="button"
-                        onClick={() => setLightboxMediaId(msg.mediaId)}
-                        className={`mt-2 block overflow-hidden rounded-xl border transition ${
-                          isClassic
-                            ? 'border-slate-300 hover:border-slate-900'
-                            : 'border-white/10 hover:border-amber-400/50'
-                        }`}
-                      >
-                        <img
-                          src={`/api/t/${slug}/media/${msg.mediaId}`}
-                          alt="صورة مرفقة"
-                          className="max-h-64 max-w-full object-contain bg-black/10"
-                        />
-                      </button>
+                      isMediaRevealed ? (
+                        <button
+                          type="button"
+                          onClick={() => setLightboxMediaId(msg.mediaId)}
+                          className={`mt-2 block overflow-hidden rounded-xl border transition ${
+                            isLight
+                              ? 'border-slate-300 hover:border-slate-900'
+                              : 'border-white/10 hover:border-amber-400/50'
+                          }`}
+                        >
+                          <img
+                            src={`/api/t/${slug}/media/${msg.mediaId}`}
+                            alt="صورة مرفقة"
+                            className="max-h-64 max-w-full object-contain bg-black/10"
+                          />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid={`reveal-media-btn-${msg.id}`}
+                          onClick={() =>
+                            setRevealedMediaIds((prev) => ({ ...prev, [msg.id]: true }))
+                          }
+                          className={`mt-2 inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                            isLight
+                              ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+                              : 'border-white/15 bg-slate-950/70 text-amber-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          <ImageIcon className="h-4 w-4 text-amber-500" />
+                          <span>عرض الصورة المرفقة (توفير البيانات)</span>
+                        </button>
+                      )
                     )}
 
                     {/* Reactions & Actions */}

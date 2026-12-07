@@ -14,6 +14,7 @@ import {
   verifyPassword,
   type PlatformRole,
 } from '@/lib/auth';
+import { detectCountryFromRequest } from '@/lib/countries';
 import { hasPermission } from '@/lib/permissions';
 import { createTenantScope, requireActiveTenantBySlug } from '@/lib/tenant-dal';
 import {
@@ -177,12 +178,22 @@ export async function POST(
     }
 
     const targetRoomId = member.currentRoomId ?? defaultRoomId;
+    const detectedCountry = detectCountryFromRequest(req, '');
+    const assignedNumber =
+      member.memberNumber ?? (await scope.allocateMemberNumber(false));
+    const now = new Date();
     await scope.updateMember(member.id, {
       lastIpHash: ipHash ?? member.lastIpHash,
       deviceFingerprint: fp ?? member.deviceFingerprint,
       currentRoomId: targetRoomId,
+      isRoomless: false,
+      isAway: false,
+      awaySinceAt: null,
       isStealth: requestedStealth,
-      lastSeenAt: new Date(),
+      memberNumber: assignedNumber,
+      ...(detectedCountry ? { country: detectedCountry } : {}),
+      lastActivityAt: now,
+      lastSeenAt: now,
     });
 
     const expiresAt = new Date(Date.now() + DEFAULT_SESSION_TTL_SECONDS * 1000);

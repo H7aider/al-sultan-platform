@@ -35,6 +35,7 @@ import { BansPanel } from './panels/BansPanel';
 import { GiftsEventsPanel } from './panels/GiftsEventsPanel';
 import { MembersPanel } from './panels/MembersPanel';
 import { ModeratorsPanel } from './panels/ModeratorsPanel';
+import { NameGiftsPanel } from './panels/NameGiftsPanel';
 import { RanksPanel } from './panels/RanksPanel';
 import { RoomsPanel } from './panels/RoomsPanel';
 import { RulesBuilderPanel } from './panels/RulesBuilderPanel';
@@ -63,6 +64,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { key: 'word-filters', label: 'حظر الكلمات والفلاتر', group: 'r4', icon: ShieldBan },
   { key: 'rules', label: 'منشئ صفحة القوانين', group: 'r4', icon: BookOpen },
   { key: 'smileys', label: 'السمايلات', group: 'r4', icon: Smile },
+  { key: 'name-gifts', label: 'هدايا الأسماء المتحركة', group: 'r4', icon: Gift },
   { key: 'staff-login', label: 'صفحة دخول الإدارة', group: 'r4', icon: KeyRound },
   // 10x Additional
   { key: 'analytics', label: 'التحليلات اللحظية', group: '10x', icon: BarChart3 },
@@ -270,6 +272,7 @@ export function AdminShell({
           {activeTab === 'word-filters' && <WordFiltersPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'rules' && <RulesBuilderPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'smileys' && <SmileysPanel slug={slug} onNotify={onNotify} />}
+          {activeTab === 'name-gifts' && <NameGiftsPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'staff-login' && <StaffLoginPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'theme' && <ThemeStudioPanel slug={slug} onNotify={onNotify} />}
           {activeTab === 'rooms' && <RoomsPanel slug={slug} onNotify={onNotify} />}

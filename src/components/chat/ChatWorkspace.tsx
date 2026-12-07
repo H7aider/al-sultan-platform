@@ -13,6 +13,8 @@ import { useRouter } from 'next/navigation';
 import {
   Bell,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   Crown,
   DoorOpen,
   Headphones,
@@ -21,6 +23,7 @@ import {
   Megaphone,
   MessageCircle,
   MessageSquare,
+  Mic,
   RefreshCw,
   Settings,
   Shield,
@@ -38,6 +41,7 @@ import {
   resolveChatFontCss,
 } from '@/lib/chat-fonts';
 import { hasPermission } from '@/lib/permissions';
+import { getNickGradientClass } from '@/lib/name-gradients';
 import type { TenantBootstrapData } from './server/tenant-server';
 import { buildTenantFetchHeaders } from './fingerprint';
 import { ChatComposer } from './ChatComposer';
@@ -71,6 +75,7 @@ import type {
   ChatMessageDTO,
   ChatRoomDTO,
   M5WorkspaceSlots,
+  NameGiftDTO,
   PrivateMessageDTO,
   RoomMicDTO,
   SerializableViewer,
@@ -127,6 +132,15 @@ export function ChatWorkspace({
     initialData.activeEvent
   );
   const [smileys, setSmileys] = useState<SmileyDTO[]>(initialData.smileys ?? []);
+  const [nameGifts, setNameGifts] = useState<NameGiftDTO[]>(initialData.nameGifts ?? []);
+  const [insertTextSignal, setInsertTextSignal] = useState<{
+    text: string;
+    nonce: number;
+  } | null>(null);
+  const [mobileMicsCollapsed, setMobileMicsCollapsed] = useState(false);
+  const [quickStatusBusy, setQuickStatusBusy] = useState(false);
+  const [uiZoom, setUiZoom] = useState<number>(100);
+  const [tapToRevealMedia, setTapToRevealMedia] = useState<boolean>(false);
   const [activeWatchSessions, setActiveWatchSessions] = useState<WatchSessionDTO[]>(
     initialData.activeWatchSessions ?? []
   );
@@ -189,7 +203,12 @@ export function ChatWorkspace({
     useCallback((): ChatStyleOverride => {
       try {
         const saved = window.localStorage.getItem(styleStorageKey);
-        if (saved === 'auto' || saved === 'classic-banoota' || saved === 'royal-dark') {
+        if (
+          saved === 'auto' ||
+          saved === 'classic-banoota' ||
+          saved === 'khaleej-classic' ||
+          saved === 'royal-dark'
+        ) {
           return saved;
         }
       } catch {
@@ -212,11 +231,17 @@ export function ChatWorkspace({
     [styleStorageKey]
   );
 
+  const isKhaleej =
+    styleOverride === 'khaleej-classic' ||
+    (styleOverride === 'auto' && tenant.settings.themePreset === 'khaleej-classic');
+
   const isClassic =
     styleOverride === 'classic-banoota' ||
     (styleOverride === 'auto' &&
       (tenant.settings.themePreset === 'classic-banoota' ||
         tenant.settings.themePreset === 'light-classic'));
+
+  const isLightTheme = isClassic || isKhaleej;
 
   // Incremental cursors (start strictly from session join / latest room cursor)
   const afterMessageIdRef = useRef<number>(
@@ -284,11 +309,50 @@ export function ChatWorkspace({
           window.setTimeout(() => setChatFontFamily(parsed), 0);
         }
       }
+      const savedZoom = window.localStorage.getItem(`alsultan_ui_zoom_${tenant.slug}`);
+      if (savedZoom) {
+        const parsedZoom = Number(savedZoom);
+        if ([90, 100, 110, 120].includes(parsedZoom)) {
+          window.setTimeout(() => setUiZoom(parsedZoom), 0);
+        }
+      }
+      const savedTapMedia = window.localStorage.getItem(`alsultan_tap_media_${tenant.slug}`);
+      if (savedTapMedia === '1') {
+        window.setTimeout(() => setTapToRevealMedia(true), 0);
+      }
     } catch {
       // ignore storage errors
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenant.slug]);
+
+  const handleChangeUiZoom = useCallback(
+    (zoomPct: number) => {
+      const safe = [90, 100, 110, 120].includes(zoomPct) ? zoomPct : 100;
+      setUiZoom(safe);
+      try {
+        window.localStorage.setItem(`alsultan_ui_zoom_${tenant.slug}`, String(safe));
+      } catch {
+        // ignore
+      }
+    },
+    [tenant.slug]
+  );
+
+  const handleChangeTapToRevealMedia = useCallback(
+    (enabled: boolean) => {
+      setTapToRevealMedia(enabled);
+      try {
+        window.localStorage.setItem(
+          `alsultan_tap_media_${tenant.slug}`,
+          enabled ? '1' : '0'
+        );
+      } catch {
+        // ignore
+      }
+    },
+    [tenant.slug]
+  );
 
   const handleChangeFontFamily = useCallback(
     (nextFont: string) => {
@@ -660,6 +724,7 @@ export function ChatWorkspace({
           wallUnreadCount?: number;
           latestWallPostId?: number;
           smileys?: SmileyDTO[];
+          nameGifts?: NameGiftDTO[];
           activeWatchSessions?: WatchSessionDTO[];
         };
 
@@ -685,6 +750,9 @@ export function ChatWorkspace({
         setActiveEvent(data.activeEvent);
         if (Array.isArray(data.smileys)) {
           setSmileys(data.smileys);
+        }
+        if (Array.isArray(data.nameGifts)) {
+          setNameGifts(data.nameGifts);
         }
         if (Array.isArray(data.activeWatchSessions)) {
           setActiveWatchSessions(data.activeWatchSessions);
@@ -1057,7 +1125,7 @@ export function ChatWorkspace({
   }
 
   async function handleLeaveRoom() {
-    if (!activeRoomId || activeRoom?.isDefault) return;
+    if (!activeRoomId) return;
     const res = await fetch(
       `/api/t/${encodeURIComponent(tenant.slug)}/rooms/${activeRoomId}/leave`,
       {
@@ -1065,40 +1133,52 @@ export function ChatWorkspace({
         headers: buildTenantFetchHeaders(),
       }
     );
-    const data = (await res.json().catch(() => ({}))) as {
-      fallbackRoomId?: number | null;
-      leaveMessage?: ChatMessageDTO | null;
-      joinMessage?: ChatMessageDTO | null;
-      roomCursorId?: number;
-    };
-    if (res.ok && data.fallbackRoomId) {
+    if (res.ok) {
       syncEpochRef.current += 1;
-      activeRoomIdRef.current = data.fallbackRoomId;
-      setActiveRoomId(data.fallbackRoomId);
-      const appended = [data.leaveMessage, data.joinMessage].filter(
-        (m): m is ChatMessageDTO => Boolean(m)
-      );
-      if (appended.length > 0) {
-        setMessages((prev) => {
-          const seen = new Set(prev.map((m) => m.id));
-          const next = [...prev];
-          for (const m of appended) {
-            if (!seen.has(m.id)) {
-              next.push(m);
-              seen.add(m.id);
-            }
-          }
-          next.sort((a, b) => a.id - b.id);
-          return next.slice(-50);
-        });
-      }
+      activeRoomIdRef.current = null;
+      setActiveRoomId(null);
+      setMics([]);
+      setMessages([]);
       setReplyTo(null);
-      afterMessageIdRef.current = data.roomCursorId ?? data.joinMessage?.id ?? 0;
-      lastCelebratedGiftIdRef.current = Math.max(
-        lastCelebratedGiftIdRef.current,
-        afterMessageIdRef.current
+      afterMessageIdRef.current = 0;
+      setViewer((prev) => ({ ...prev, currentRoomId: null, isRoomless: true }));
+      setSystemToast(
+        'غادرت الغرفة — يمكنك تصفح الحائط والخاص والمتواجدين بحرية أو اختيار غرفة أخرى'
       );
-      await runSync({ forceRoomId: data.fallbackRoomId });
+      await runSync({ forceRoomId: null });
+    }
+  }
+
+  async function handleCycleQuickStatus() {
+    if (quickStatusBusy) return;
+    // Cycle: Online (available) -> Away -> PM Closed -> Online
+    let nextAway = false;
+    let nextPmDisabled = false;
+    let toastMsg = '🟢 حالتك الآن: متاح والخاص مفتوح';
+    if (!viewer.pmDisabled && !viewer.isAway) {
+      nextAway = true;
+      nextPmDisabled = false;
+      toastMsg = '🟡 حالتك الآن: بعيد مؤقتاً';
+    } else if (viewer.isAway && !viewer.pmDisabled) {
+      nextAway = false;
+      nextPmDisabled = true;
+      toastMsg = '🔴 حالتك الآن: مغلق الخاص';
+    }
+    setQuickStatusBusy(true);
+    try {
+      const res = await fetch(`/api/t/${encodeURIComponent(tenant.slug)}/auth/profile`, {
+        method: 'PATCH',
+        headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify({ isAway: nextAway, pmDisabled: nextPmDisabled }),
+      });
+      if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { self?: SerializableViewer };
+        if (data.self) setViewer(data.self);
+        setSystemToast(toastMsg);
+        void runSync();
+      }
+    } finally {
+      setQuickStatusBusy(false);
     }
   }
 
@@ -1199,17 +1279,27 @@ export function ChatWorkspace({
   return (
     <div
       ref={workspaceRootRef}
-      style={{ fontFamily: resolveChatFontCss(chatFontFamily) }}
+      data-theme-preset={isKhaleej ? 'khaleej-classic' : isClassic ? 'classic-banoota' : 'royal-dark'}
+      style={{
+        fontFamily: resolveChatFontCss(chatFontFamily),
+        zoom: uiZoom !== 100 ? `${uiZoom}%` : undefined,
+      }}
       className={`fixed inset-x-0 top-0 flex h-[100dvh] flex-col overflow-hidden ${
-        isClassic ? 'bg-white text-slate-900' : 'bg-slate-950'
+        isKhaleej
+          ? 'bg-[#f4f6f9] text-slate-900'
+          : isClassic
+            ? 'bg-white text-slate-900'
+            : 'bg-slate-950'
       }`}
     >
       {/* Top Header */}
       <header
         className={`relative z-20 shrink-0 border-b px-3 md:px-4 h-14 flex items-center justify-between gap-2 ${
-          isClassic
-            ? 'border-slate-800 bg-[#111318] text-white'
-            : 'border-white/10 bg-slate-900'
+          isKhaleej
+            ? 'border-[#1e293b] bg-[#2d3b4e] text-white'
+            : isClassic
+              ? 'border-slate-800 bg-[#111318] text-white'
+              : 'border-white/10 bg-slate-900'
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
@@ -1232,7 +1322,7 @@ export function ChatWorkspace({
             <h1 className="truncate text-sm md:text-base font-extrabold text-white">
               {tenant.settings.chatTitle}
             </h1>
-            {activeRoom && (
+            {activeRoom ? (
               <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
                 <span className="truncate">#{activeRoom.name}</span>
                 {activeRoom.isFrozen && (
@@ -1241,20 +1331,32 @@ export function ChatWorkspace({
                     مجمدة
                   </span>
                 )}
-                {!activeRoom.isDefault && (
-                  <button
-                    type="button"
-                    onClick={handleLeaveRoom}
-                    className="inline-flex items-center gap-0.5 text-[10px] text-rose-300 hover:underline"
-                    title="مغادرة الغرفة"
-                  >
-                    <DoorOpen className="h-3 w-3" />
-                    مغادرة
-                  </button>
-                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-1 text-[11px] text-amber-300 font-semibold">
+                <span className="truncate">خارج الغرف (وضع التصفح الحر)</span>
               </div>
             )}
           </div>
+
+          {/* Mobile 1-Tap Return to Chat button when browsing Members / Rooms / Events */}
+          {(mobileTab !== 'chat' || centerTab !== 'chat') && (
+            <button
+              type="button"
+              data-testid="mobile-back-to-chat-btn"
+              onClick={() => {
+                setMobileTab('chat');
+                setCenterTab('chat');
+                setWallOpen(false);
+                setPmInboxOpen(false);
+                setSettingsOpen(false);
+              }}
+              className="lg:hidden inline-flex items-center gap-1 rounded-xl bg-amber-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 shadow shrink-0"
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>الدردشة</span>
+            </button>
+          )}
         </div>
 
         {/* Center Chat Top Banner */}
@@ -1267,13 +1369,77 @@ export function ChatWorkspace({
 
         {/* Left controls */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/60 px-2.5 py-1 text-xs">
+          {/* 1-Tap Quick Status Pill (Available / Away / PM Closed) */}
+          <button
+            type="button"
+            data-testid="quick-status-pill"
+            disabled={quickStatusBusy}
+            onClick={() => void handleCycleQuickStatus()}
+            title="تبديل حالتك السريعة بضغطة واحدة (متاح / بعيد / إغلاق الخاص)"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-[11px] font-bold transition disabled:opacity-60 ${
+              viewer.pmDisabled
+                ? 'border-rose-400/50 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                : viewer.isAway
+                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                  : 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+            }`}
+          >
             <span
-              className="font-bold max-w-28 truncate"
-              style={{ color: viewer.nickColor }}
+              className={`h-2 w-2 rounded-full ${
+                viewer.pmDisabled
+                  ? 'bg-rose-500'
+                  : viewer.isAway
+                    ? 'bg-amber-400'
+                    : 'bg-emerald-400'
+              }`}
+            />
+            <span className="hidden sm:inline">
+              {viewer.pmDisabled ? 'مغلق الخاص' : viewer.isAway ? 'بعيد' : 'متاح'}
+            </span>
+          </button>
+
+          {/* Mobile quick access to Events & Points Store */}
+          <button
+            type="button"
+            data-testid="header-events-btn"
+            onClick={() => {
+              const nextEvents = centerTab !== 'events';
+              setWallOpen(false);
+              setPmInboxOpen(false);
+              setSettingsOpen(false);
+              setCenterTab(nextEvents ? 'events' : 'chat');
+              setMobileTab(nextEvents ? 'events' : 'chat');
+            }}
+            className={`lg:hidden inline-flex items-center justify-center rounded-xl border p-2 transition ${
+              centerTab === 'events'
+                ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                : 'border-white/10 bg-slate-950/60 text-amber-300 hover:bg-white/10'
+            }`}
+            title="الفعاليات ومتجر النقاط"
+          >
+            <Trophy className="h-4 w-4" />
+          </button>
+
+          <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/60 px-2.5 py-1 text-xs">
+            {viewer.activeNameGiftSrc && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={viewer.activeNameGiftSrc}
+                alt={viewer.activeNameGiftName || 'هدية'}
+                className="h-4 w-4 shrink-0 object-contain"
+              />
+            )}
+            <span
+              className={`font-bold max-w-28 truncate ${getNickGradientClass(viewer.nickGradient)}`}
+              style={viewer.nickGradient ? undefined : { color: viewer.nickColor }}
             >
               {viewer.decoratedNick}
             </span>
+            {viewer.memberNumber && (
+              <span className="font-mono text-[10px] font-bold text-amber-300/90">
+                #{viewer.memberNumber}
+              </span>
+            )}
             {viewer.platformRole === 'super_admin' ? (
               <Crown className="h-3.5 w-3.5 text-amber-400" />
             ) : viewer.platformRole === 'support' ? (
@@ -1515,6 +1681,8 @@ export function ChatWorkspace({
             wallUnreadCount={wallUnreadCount}
             sidebarBanners={sidebarBanners}
             primaryColor={tenant.settings.primaryColor}
+            isClassic={isClassic}
+            isKhaleej={isKhaleej}
             onSelectCenterTab={(tab) => {
               if (tab === 'wall') {
                 openOrToggleWall(true);
@@ -1542,7 +1710,7 @@ export function ChatWorkspace({
           className={`${
             mobileTab === 'rooms' || mobileTab === 'members' ? 'hidden' : 'flex flex-1'
           } lg:flex lg:flex-none min-h-0 flex-col ${
-            isClassic ? 'bg-white' : 'bg-slate-950'
+            isKhaleej ? 'bg-[#f4f6f9]' : isClassic ? 'bg-white' : 'bg-slate-950'
           }`}
         >
           <div
@@ -1555,31 +1723,74 @@ export function ChatWorkspace({
               <StoriesBar
                 slug={tenant.slug}
                 viewer={viewer}
-                isClassic={isClassic}
+                isClassic={isLightTheme}
               />
-              <RoomMicStage
-                slug={tenant.slug}
-                viewer={viewer}
-                room={activeRoom}
-                mics={mics}
-                roomOccupants={onlineMembers}
-                incomingMicSignals={signals}
-                isClassic={isClassic}
-                canHostWatchParty={canHostRoomWatch}
-                activeRoomWatchSession={activeRoomWatchSession}
-                onOpenWatchParty={() => {
-                  if (!activeRoom) return;
-                  setWatchLaunchRequest({
-                    scopeType: 'room',
-                    roomId: activeRoom.id,
-                  });
-                }}
-                onFocusWatchParty={(sessionId) =>
-                  setFocusWatchSignal({ id: sessionId, nonce: Date.now() })
-                }
-                onMicsUpdated={setMics}
-                onRefreshMics={() => runSync()}
-              />
+
+              {/* Collapsible Mobile Mic Bar Toggle (Maximizes Phone Chat Reading Area!) */}
+              {activeRoom && activeRoom.voiceEnabled && (
+                <div
+                  className={`lg:hidden flex items-center justify-between border-b px-3 py-1 text-[11px] ${
+                    isLightTheme
+                      ? 'border-slate-200 bg-slate-50 text-slate-700'
+                      : 'border-white/10 bg-slate-900/80 text-slate-300'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5 font-bold">
+                    <Mic className="h-3.5 w-3.5 text-rose-500" />
+                    <span>
+                      المايكات الصوتية ({mics.filter((m) => m.holderMemberId !== null).length}/{mics.length})
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="mobile-mics-toggle-btn"
+                    onClick={() => setMobileMicsCollapsed((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-extrabold transition ${
+                      isLightTheme
+                        ? 'bg-slate-200 text-slate-800 hover:bg-slate-300'
+                        : 'bg-slate-800 text-amber-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {mobileMicsCollapsed ? (
+                      <>
+                        <span>إظهار المايكات</span>
+                        <ChevronDown className="h-3 w-3" />
+                      </>
+                    ) : (
+                      <>
+                        <span>إخفاء المايكات</span>
+                        <ChevronUp className="h-3 w-3" />
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              <div className={mobileMicsCollapsed ? 'hidden lg:block' : 'block'}>
+                <RoomMicStage
+                  slug={tenant.slug}
+                  viewer={viewer}
+                  room={activeRoom}
+                  mics={mics}
+                  roomOccupants={onlineMembers}
+                  incomingMicSignals={signals}
+                  isClassic={isLightTheme}
+                  canHostWatchParty={canHostRoomWatch}
+                  activeRoomWatchSession={activeRoomWatchSession}
+                  onOpenWatchParty={() => {
+                    if (!activeRoom) return;
+                    setWatchLaunchRequest({
+                      scopeType: 'room',
+                      roomId: activeRoom.id,
+                    });
+                  }}
+                  onFocusWatchParty={(sessionId) =>
+                    setFocusWatchSignal({ id: sessionId, nonce: Date.now() })
+                  }
+                  onMicsUpdated={setMics}
+                  onRefreshMics={() => runSync()}
+                />
+              </div>
               <RoomEffectsOverlay
                 ambianceEffect={activeRoom?.ambianceEffect}
                 spotlightText={activeRoom?.spotlightText}
@@ -1621,9 +1832,13 @@ export function ChatWorkspace({
                 chatLogoMediaId={tenant.logoMediaId}
                 primaryColor={tenant.settings.primaryColor}
                 isClassic={isClassic}
+                isKhaleej={isKhaleej}
+                isRoomless={activeRoomId === null}
+                tapToRevealMedia={tapToRevealMedia}
                 viewerFontSize={chatFontSize}
                 viewerFontFamily={chatFontFamily}
                 smileys={smileys}
+                rooms={rooms}
                 tenantWelcomeMessage={tenant.settings.welcomeMessage}
                 roomWelcomeMessage={activeRoom?.welcomeMessage ?? null}
                 showGlobalWelcome={!hasSwitchedRoom}
@@ -1634,6 +1849,18 @@ export function ChatWorkspace({
                 onReactMessage={handleReactMessage}
                 onDeleteMessage={handleDeleteMessage}
                 onMemberClick={handleMemberClickById}
+                onJoinRoom={(rid) => {
+                  void handleJoinRoom(rid).then((r) => {
+                    if (r.ok) {
+                      setCenterTab('chat');
+                      setMobileTab('chat');
+                    }
+                  });
+                }}
+                onOpenRoomsList={() => {
+                  setMobileTab('rooms');
+                  setCenterTab('chat');
+                }}
               />
               <ChatComposer
                 slug={tenant.slug}
@@ -1642,7 +1869,14 @@ export function ChatWorkspace({
                 replyTo={replyTo}
                 primaryColor={tenant.settings.primaryColor}
                 isClassic={isClassic}
+                isKhaleej={isKhaleej}
                 smileys={smileys}
+                insertTextSignal={insertTextSignal}
+                onLeaveRoom={handleLeaveRoom}
+                onOpenRoomsList={() => {
+                  setMobileTab('rooms');
+                  setCenterTab('chat');
+                }}
                 onCancelReply={(expectedId) =>
                   setReplyTo((prev) =>
                     expectedId === undefined || (prev?.id ?? null) === expectedId
@@ -1694,8 +1928,10 @@ export function ChatWorkspace({
             viewer={viewer}
             members={onlineMembers}
             rooms={rooms}
+            activeRoomId={activeRoomId}
             unreadPmCount={unreadPmCount}
             isClassic={isClassic}
+            isKhaleej={isKhaleej}
             onSelectMember={setSelectedMember}
             onOpenPmDrawer={openPmInbox}
           />
@@ -1718,7 +1954,7 @@ export function ChatWorkspace({
                   viewer={viewer}
                   primaryColor={tenant.settings.primaryColor}
                   variant="drawer"
-                  isClassic={isClassic}
+                  isClassic={isLightTheme}
                   smileys={smileys}
                   onClose={() => setWallOpen(false)}
                   onRefreshSync={() => runSync()}
@@ -1760,12 +1996,23 @@ export function ChatWorkspace({
             activeRoomId={activeRoomId}
             primaryColor={tenant.settings.primaryColor}
             isClassic={isClassic}
+            isKhaleej={isKhaleej}
             styleOverride={styleOverride}
             onChangeStyleOverride={handleChangeStyleOverride}
             fontFamily={chatFontFamily}
             fontSize={chatFontSize}
+            uiZoom={uiZoom}
+            tapToRevealMedia={tapToRevealMedia}
             onChangeFontFamily={handleChangeFontFamily}
             onChangeFontSize={handleChangeFontSize}
+            onChangeUiZoom={handleChangeUiZoom}
+            onChangeTapToRevealMedia={handleChangeTapToRevealMedia}
+            onOpenStore={() => {
+              setCenterTab('events');
+              setMobileTab('events');
+              setWallOpen(false);
+              setPmInboxOpen(false);
+            }}
             onClose={() => setSettingsOpen(false)}
             onRefreshSync={() => runSync()}
             onLogout={handleLogout}
@@ -1773,27 +2020,24 @@ export function ChatWorkspace({
         )}
       </div>
 
-      {/* Mobile Bottom Nav (Always flush at bottom of visible viewport — above keyboard when open, full bottom when closed) */}
+      {/* Modern Glassy 5-Button Mobile Bottom Nav (Clear, Spacious, Zero-Overlap) */}
       <nav
         aria-label="التنقل السفلي"
-        className={`relative z-40 lg:hidden shrink-0 grid grid-cols-7 border-t pb-[env(safe-area-inset-bottom)] text-[10px] ${
-          isClassic
-            ? 'border-slate-800 bg-[#0e1015] text-white'
-            : 'border-white/10 bg-slate-900'
+        data-testid="mobile-bottom-nav"
+        className={`relative z-40 lg:hidden shrink-0 grid grid-cols-5 border-t backdrop-blur-md pb-[env(safe-area-inset-bottom)] text-[11px] ${
+          isKhaleej
+            ? 'border-[#1e293b] bg-[#2d3b4e]/95 text-white'
+            : isClassic
+              ? 'border-slate-800 bg-[#0e1015]/95 text-white'
+              : 'border-white/10 bg-slate-900/95 text-slate-200'
         }`}
       >
         {(
           [
-            { key: 'chat', label: 'الدردشة', icon: MessageSquare },
-            {
-              key: 'members',
-              label: `${onlineMembers.length}`,
-              icon: Users,
-            },
+            { key: 'members', label: 'المتواجدين', icon: Users },
             { key: 'pm', label: 'خاص', icon: MessageCircle },
             { key: 'rooms', label: 'الغرف', icon: DoorOpen },
             { key: 'wall', label: 'الحائط', icon: Sparkles },
-            { key: 'events', label: 'الفعاليات', icon: Trophy },
             { key: 'settings', label: 'الضبط', icon: Settings },
           ] as const
         ).map((item) => {
@@ -1805,10 +2049,12 @@ export function ChatWorkspace({
             (!wallOpen && !pmInboxOpen && !settingsOpen && mobileTab === item.key);
           const showPmBadge = item.key === 'pm' && unreadPmCount > 0;
           const showWallBadge = item.key === 'wall' && wallUnreadCount > 0 && !wallOpen;
+          const showOnlineCount = item.key === 'members';
           return (
             <button
               key={item.key}
               type="button"
+              data-testid={`mobile-nav-${item.key}`}
               onClick={() => {
                 if (item.key === 'wall') {
                   openOrToggleWall();
@@ -1831,27 +2077,36 @@ export function ChatWorkspace({
                 setWallOpen(false);
                 setPmInboxOpen(false);
                 setSettingsOpen(false);
-                setMobileTab(item.key);
-                if (item.key === 'chat' || item.key === 'events') {
-                  setCenterTab(item.key);
+                // Tapping active Members or Rooms tab toggles cleanly back to Chat Feed!
+                if (mobileTab === item.key) {
+                  setMobileTab('chat');
+                  setCenterTab('chat');
+                } else {
+                  setMobileTab(item.key);
                 }
               }}
               className={`relative flex flex-col items-center justify-center gap-0.5 py-2 transition ${
-                showPmBadge || showWallBadge
-                  ? 'text-amber-400 font-extrabold'
-                  : active
-                    ? 'text-amber-400 font-bold'
-                    : isClassic
-                      ? 'text-slate-200 hover:text-white'
-                      : 'text-slate-400'
+                active
+                  ? 'text-amber-300 font-extrabold bg-white/10'
+                  : showPmBadge || showWallBadge
+                    ? 'text-amber-400 font-extrabold'
+                    : 'text-slate-200/85 hover:text-white'
               }`}
             >
               <div className="relative">
                 <Icon className="h-4 w-4" />
+                {showOnlineCount && (
+                  <span
+                    data-testid="mobile-online-count-badge"
+                    className="absolute -top-1.5 -left-3 rounded-full bg-emerald-500 px-1.5 text-[9px] font-extrabold text-white"
+                  >
+                    {onlineMembers.length}
+                  </span>
+                )}
                 {showPmBadge && (
                   <span
                     data-testid="mobile-unread-pm-badge"
-                    className="absolute -top-1.5 -left-2.5 rounded-full bg-amber-500 px-1 text-[9px] font-extrabold text-slate-950"
+                    className="absolute -top-1.5 -left-2.5 rounded-full bg-rose-500 px-1.5 text-[9px] font-extrabold text-white"
                   >
                     {unreadPmCount}
                   </span>
@@ -1859,18 +2114,14 @@ export function ChatWorkspace({
                 {showWallBadge && (
                   <span
                     data-testid="mobile-unread-wall-badge"
-                    className="absolute -top-1.5 -left-2.5 rounded-full bg-amber-500 px-1 text-[9px] font-extrabold text-slate-950"
+                    className="absolute -top-1.5 -left-2.5 rounded-full bg-amber-500 px-1.5 text-[9px] font-extrabold text-slate-950"
                   >
                     {wallUnreadCount}
                   </span>
                 )}
               </div>
-              <span className="truncate max-w-full px-0.5">
-                {showPmBadge
-                  ? `خاص ${unreadPmCount}`
-                  : showWallBadge
-                    ? `الحائط ${wallUnreadCount}`
-                    : item.label}
+              <span className="truncate max-w-full px-0.5 text-[10px] font-bold">
+                {item.label}
               </span>
             </button>
           );
@@ -2006,7 +2257,30 @@ export function ChatWorkspace({
           rooms={rooms}
           ranks={initialData.ranks}
           gifts={initialData.gifts}
+          nameGifts={nameGifts}
           ignoredIds={ignoredIds}
+          onQuickMention={(target) => {
+            setInsertTextSignal({
+              text: `@${target.nickname}${target.memberNumber ? ` (#${target.memberNumber})` : ''} `,
+              nonce: Date.now(),
+            });
+            setWallOpen(false);
+            setPmInboxOpen(false);
+            setSettingsOpen(false);
+            setCenterTab('chat');
+            setMobileTab('chat');
+          }}
+          onJoinRoom={(rid) => {
+            void handleJoinRoom(rid).then((r) => {
+              if (r.ok) {
+                setWallOpen(false);
+                setPmInboxOpen(false);
+                setSettingsOpen(false);
+                setCenterTab('chat');
+                setMobileTab('chat');
+              }
+            });
+          }}
           memberCardRatingSlot={
             slots?.memberCardRatingSlot ??
             ((member) => (

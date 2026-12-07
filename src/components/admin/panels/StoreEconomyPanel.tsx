@@ -50,6 +50,12 @@ const EFFECT_TYPE_OPTIONS: Array<{
     valHint: 'لون التوهج مثل #f59e0b أو #ec4899',
   },
   {
+    value: 'animated_gradient',
+    labelAr: 'اسم متدرّج متحرك فاخر (Animated Gradient)',
+    defaultVal: 'gold_royal',
+    valHint: 'gold_royal / violet_aurora / emerald_sky / ruby_fire / ocean_pearl / sunset_crown',
+  },
+  {
     value: 'royal_entrance',
     labelAr: 'تصريح الدخول الملكي للغرف',
     defaultVal: 'royal',

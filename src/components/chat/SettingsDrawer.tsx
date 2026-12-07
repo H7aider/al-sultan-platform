@@ -6,15 +6,19 @@ import {
   Camera,
   Eye,
   EyeOff,
+  Lock,
   LogOut,
   Megaphone,
   Palette,
   Send,
   Settings,
   Shield,
+  ShoppingBag,
+  Sparkles,
   Trash2,
   Type,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import {
   CHAT_FONT_OPTIONS,
@@ -22,12 +26,17 @@ import {
   MIN_CHAT_FONT_SIZE,
   resolveChatFontCss,
 } from '@/lib/chat-fonts';
+import {
+  getNickGradientClass,
+  NICK_GRADIENT_PRESETS,
+  type NickGradientKey,
+} from '@/lib/name-gradients';
 import { hasPermission } from '@/lib/permissions';
 import { buildTenantFetchHeaders } from './fingerprint';
 import { uploadTenantMediaClient } from './media-client';
 import type { SerializableViewer } from './types';
 
-export type ChatStyleOverride = 'auto' | 'classic-banoota' | 'royal-dark';
+export type ChatStyleOverride = 'auto' | 'classic-banoota' | 'khaleej-classic' | 'royal-dark';
 
 interface SettingsDrawerProps {
   slug: string;
@@ -35,12 +44,18 @@ interface SettingsDrawerProps {
   activeRoomId?: number | null;
   primaryColor: string;
   isClassic?: boolean;
+  isKhaleej?: boolean;
   styleOverride?: ChatStyleOverride;
   onChangeStyleOverride?: (mode: ChatStyleOverride) => void;
   fontFamily?: string;
   fontSize?: number;
+  uiZoom?: number;
+  tapToRevealMedia?: boolean;
   onChangeFontFamily?: (fontId: string) => void;
   onChangeFontSize?: (sizePx: number) => void;
+  onChangeUiZoom?: (zoomPct: number) => void;
+  onChangeTapToRevealMedia?: (enabled: boolean) => void;
+  onOpenStore?: () => void;
   onClose: () => void;
   onRefreshSync: () => Promise<void>;
   onLogout: () => Promise<void>;
@@ -52,12 +67,18 @@ export function SettingsDrawer({
   activeRoomId = null,
   primaryColor,
   isClassic = false,
+  isKhaleej = false,
   styleOverride = 'auto',
   onChangeStyleOverride,
   fontFamily = 'cairo',
   fontSize = 14,
+  uiZoom = 100,
+  tapToRevealMedia = false,
   onChangeFontFamily,
   onChangeFontSize,
+  onChangeUiZoom,
+  onChangeTapToRevealMedia,
+  onOpenStore,
   onClose,
   onRefreshSync,
   onLogout,
@@ -66,11 +87,16 @@ export function SettingsDrawer({
   const [statusBio, setStatusBio] = useState(viewer.statusBio ?? '');
   const [nickColor, setNickColor] = useState(viewer.nickColor);
   const [msgColor, setMsgColor] = useState(viewer.msgColor);
+  const [rowBgColor, setRowBgColor] = useState(viewer.rowBgColor ?? '');
+  const [nickGradient, setNickGradient] = useState<string>(viewer.nickGradient ?? '');
   const [pmDisabled, setPmDisabled] = useState(viewer.pmDisabled);
   const [alertsDisabled, setAlertsDisabled] = useState(viewer.alertsDisabled);
+  const [isAway, setIsAway] = useState(Boolean(viewer.isAway));
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const isLight = isClassic || isKhaleej;
+  const canUseGradient = Boolean(viewer.canUseAnimatedGradient);
 
   // Quick inline announcement form (for SEND_ANNOUNCEMENT holders)
   const [annTitle, setAnnTitle] = useState('إعلان');
@@ -138,10 +164,13 @@ export function SettingsDrawer({
           statusBio: statusBio.trim() || null,
           nickColor,
           msgColor,
+          rowBgColor: rowBgColor.trim() || null,
+          ...(canUseGradient ? { nickGradient: nickGradient || null } : {}),
           fontFamily,
           fontSize,
           pmDisabled,
           alertsDisabled,
+          isAway,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -224,17 +253,20 @@ export function SettingsDrawer({
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        data-testid="settings-drawer"
         className={`flex h-full w-full max-w-md flex-col shadow-2xl ${
-          isClassic
+          isLight
             ? 'border-r border-slate-300 bg-white text-slate-900'
             : 'border-r border-white/15 bg-slate-900'
         }`}
       >
         <header
           className={`flex items-center justify-between border-b px-4 py-3 ${
-            isClassic
-              ? 'border-slate-800 bg-[#111318] text-white'
-              : 'border-white/10'
+            isKhaleej
+              ? 'border-[#1e293b] bg-[#2d3b4e] text-white'
+              : isClassic
+                ? 'border-slate-800 bg-[#111318] text-white'
+                : 'border-white/10'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -282,9 +314,10 @@ export function SettingsDrawer({
                   ستايل الشات (المظهر)
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5" data-testid="settings-theme-switcher">
                 {(
                   [
+                    { id: 'khaleej-classic', label: 'خليج كلاسيك أنيق ✨' },
                     { id: 'classic-banoota', label: 'كلاسيك أبيض وأسود' },
                     { id: 'royal-dark', label: 'الداكن الملكي' },
                     { id: 'auto', label: 'افتراضي الشات' },
@@ -295,13 +328,16 @@ export function SettingsDrawer({
                     <button
                       key={opt.id}
                       type="button"
+                      data-testid={`theme-preset-${opt.id}`}
                       onClick={() => onChangeStyleOverride(opt.id)}
                       className={`rounded-xl border px-2 py-2 text-[11px] font-bold transition ${
                         selected
-                          ? isClassic
-                            ? 'border-slate-900 bg-[#111318] text-white shadow'
-                            : 'border-amber-400 bg-amber-500/20 text-amber-200 shadow'
-                          : isClassic
+                          ? isKhaleej
+                            ? 'border-[#2d3b4e] bg-[#2d3b4e] text-white shadow'
+                            : isClassic
+                              ? 'border-slate-900 bg-[#111318] text-white shadow'
+                              : 'border-amber-400 bg-amber-500/20 text-amber-200 shadow'
+                          : isLight
                             ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
                             : 'border-white/10 bg-slate-900 text-slate-300 hover:bg-slate-800'
                       }`}
@@ -311,6 +347,57 @@ export function SettingsDrawer({
                   );
                 })}
               </div>
+
+              {/* UI Zoom + Tap-to-Reveal Media */}
+              {(onChangeUiZoom || onChangeTapToRevealMedia) && (
+                <div className="mt-2.5 space-y-2 border-t border-slate-300/25 pt-2.5">
+                  {onChangeUiZoom && (
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className={`inline-flex items-center gap-1 font-bold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                        <ZoomIn className="h-3.5 w-3.5 text-amber-500" />
+                        تكبير الواجهة
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {[90, 100, 110, 120].map((z) => (
+                          <button
+                            key={z}
+                            type="button"
+                            onClick={() => onChangeUiZoom(z)}
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              uiZoom === z
+                                ? 'bg-amber-500 text-slate-950'
+                                : isLight
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : 'bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            {z}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {onChangeTapToRevealMedia && (
+                    <label
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-[11px] cursor-pointer ${
+                        isLight
+                          ? 'border-slate-200 bg-white text-slate-800'
+                          : 'border-white/10 bg-slate-900/70 text-slate-200'
+                      }`}
+                    >
+                      <span>عرض صور الشات بالضغط فقط (توفير البيانات)</span>
+                      <input
+                        type="checkbox"
+                        data-testid="settings-tap-media-toggle"
+                        checked={tapToRevealMedia}
+                        onChange={(e) => onChangeTapToRevealMedia(e.target.checked)}
+                        className="h-4 w-4 accent-amber-500"
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -527,11 +614,11 @@ export function SettingsDrawer({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-2">
               <div>
                 <label
-                  className={`mb-1 block text-xs font-semibold ${
-                    isClassic ? 'text-slate-700' : 'text-slate-300'
+                  className={`mb-1 block text-[11px] font-semibold ${
+                    isLight ? 'text-slate-700' : 'text-slate-300'
                   }`}
                 >
                   لون الاسم
@@ -541,7 +628,7 @@ export function SettingsDrawer({
                   value={nickColor}
                   onChange={(e) => setNickColor(e.target.value)}
                   className={`h-9 w-full rounded-xl border p-1 ${
-                    isClassic
+                    isLight
                       ? 'border-slate-300 bg-white'
                       : 'border-white/10 bg-slate-950'
                   }`}
@@ -549,8 +636,8 @@ export function SettingsDrawer({
               </div>
               <div>
                 <label
-                  className={`mb-1 block text-xs font-semibold ${
-                    isClassic ? 'text-slate-700' : 'text-slate-300'
+                  className={`mb-1 block text-[11px] font-semibold ${
+                    isLight ? 'text-slate-700' : 'text-slate-300'
                   }`}
                 >
                   لون الرسائل
@@ -560,13 +647,142 @@ export function SettingsDrawer({
                   value={msgColor}
                   onChange={(e) => setMsgColor(e.target.value)}
                   className={`h-9 w-full rounded-xl border p-1 ${
-                    isClassic
+                    isLight
+                      ? 'border-slate-300 bg-white'
+                      : 'border-white/10 bg-slate-950'
+                  }`}
+                />
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label
+                    className={`block text-[11px] font-semibold ${
+                      isLight ? 'text-slate-700' : 'text-slate-300'
+                    }`}
+                  >
+                    خلفية الصف
+                  </label>
+                  {rowBgColor && (
+                    <button
+                      type="button"
+                      onClick={() => setRowBgColor('')}
+                      className="text-[9px] font-bold text-rose-500 hover:underline"
+                    >
+                      مسح
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="color"
+                  value={rowBgColor || '#f59e0b'}
+                  onChange={(e) => setRowBgColor(e.target.value)}
+                  className={`h-9 w-full rounded-xl border p-1 ${
+                    isLight
                       ? 'border-slate-300 bg-white'
                       : 'border-white/10 bg-slate-950'
                   }`}
                 />
               </div>
             </div>
+
+            {/* Luxury Animated Gradient Nickname Selector */}
+            <div
+              data-testid="settings-animated-gradient-box"
+              className={`rounded-2xl border p-3 space-y-2 ${
+                isLight
+                  ? 'border-amber-200 bg-amber-50/50'
+                  : 'border-amber-400/25 bg-slate-950/60'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${isLight ? 'text-slate-900' : 'text-amber-300'}`}>
+                  <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                  تدرّج لوني متحرك للاسم (جريدنت فخم)
+                </span>
+                {!canUseGradient && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-500">
+                    <Lock className="h-2.5 w-2.5" />
+                    متجر / صلاحية
+                  </span>
+                )}
+              </div>
+
+              {canUseGradient ? (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setNickGradient('')}
+                    className={`rounded-xl border px-2 py-1.5 text-[11px] font-bold transition ${
+                      !nickGradient
+                        ? 'border-amber-500 bg-amber-500/20 text-amber-500'
+                        : isLight
+                          ? 'border-slate-200 bg-white text-slate-600'
+                          : 'border-white/10 bg-slate-900 text-slate-400'
+                    }`}
+                  >
+                    بدون تدرّج (لون عادي)
+                  </button>
+                  {NICK_GRADIENT_PRESETS.map((preset) => {
+                    const active = nickGradient === (preset.key as NickGradientKey);
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        data-testid={`gradient-preset-${preset.key}`}
+                        onClick={() => setNickGradient(preset.key)}
+                        className={`rounded-xl border px-2 py-1.5 text-center transition ${
+                          active
+                            ? 'border-amber-400 bg-amber-500/15 ring-1 ring-amber-400/50'
+                            : isLight
+                              ? 'border-slate-200 bg-white hover:bg-slate-50'
+                              : 'border-white/10 bg-slate-900 hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className={`text-xs ${getNickGradientClass(preset.key)}`}>
+                          {preset.emoji} {preset.labelAr}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>
+                    زيّن اسمك بتدرّج متحرك فاخر عبر شرائه بنقاطك من المتجر!
+                  </span>
+                  {onOpenStore && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenStore();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[10px] font-extrabold text-slate-950 hover:bg-amber-400"
+                    >
+                      <ShoppingBag className="h-3 w-3" />
+                      <span>فتح المتجر</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <label
+              className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs cursor-pointer ${
+                isLight
+                  ? 'border-slate-200 bg-slate-50 text-slate-800'
+                  : 'border-white/10 bg-slate-950/60 text-slate-200'
+              }`}
+            >
+              <span>🟡 وضع بعيد (يُظهر شريطاً أصفر بجانب اسمك)</span>
+              <input
+                type="checkbox"
+                data-testid="settings-away-toggle"
+                checked={isAway}
+                onChange={(e) => setIsAway(e.target.checked)}
+                className="h-4 w-4 accent-amber-500"
+              />
+            </label>
 
             <label
               className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs cursor-pointer ${

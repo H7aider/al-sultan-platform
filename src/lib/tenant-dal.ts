@@ -37,6 +37,7 @@ import {
   storeItems,
   tenantMedia,
   tenantMembers,
+  tenantNameGifts,
   tenantRanks,
   tenants,
   tenantSessions,
@@ -453,6 +454,61 @@ export function createTenantScope(tenantId: number) {
       );
     },
 
+    async allocateMemberNumber(isGuest: boolean): Promise<number> {
+      const activeCutoff = new Date(Date.now() - 120_000);
+      const takenRows = await db
+        .select({ memberNumber: tenantMembers.memberNumber })
+        .from(tenantMembers)
+        .where(
+          and(
+            eq(tenantMembers.tenantId, tid),
+            isNotNull(tenantMembers.memberNumber),
+            or(eq(tenantMembers.isGuest, false), gte(tenantMembers.lastSeenAt, activeCutoff))!
+          )
+        );
+      const taken = new Set<number>(
+        takenRows
+          .map((r) => Number(r.memberNumber))
+          .filter((n) => Number.isFinite(n) && n > 0)
+      );
+
+      if (isGuest) {
+        for (let attempt = 0; attempt < 30; attempt++) {
+          const candidate = 10 + crypto.randomInt(990); // 10..999
+          if (!taken.has(candidate)) return candidate;
+        }
+        for (let attempt = 0; attempt < 30; attempt++) {
+          const candidate = 1000 + crypto.randomInt(9000); // 1000..9999
+          if (!taken.has(candidate)) return candidate;
+        }
+      }
+
+      let maxNum = 100;
+      for (const n of taken) {
+        if (n > maxNum && n < 999_999) maxNum = n;
+      }
+      let next = maxNum + 1;
+      while (taken.has(next)) next += 1;
+      return next;
+    },
+
+    async isMemberNumberTaken(num: number, excludeMemberId?: number): Promise<boolean> {
+      const conds: SQL[] = [
+        eq(tenantMembers.tenantId, tid),
+        eq(tenantMembers.memberNumber, num),
+        eq(tenantMembers.isGuest, false),
+      ];
+      if (excludeMemberId !== undefined) {
+        conds.push(ne(tenantMembers.id, excludeMemberId));
+      }
+      const [row] = await db
+        .select({ id: tenantMembers.id })
+        .from(tenantMembers)
+        .where(and(...conds))
+        .limit(1);
+      return Boolean(row);
+    },
+
     async createMember(input: {
       platformUserId?: number | null;
       username: string;
@@ -464,6 +520,7 @@ export function createTenantScope(tenantId: number) {
       nickColor?: string;
       msgColor?: string;
       country?: string;
+      memberNumber?: number | null;
       currentRoomId?: number | null;
       lastIpHash?: string | null;
       deviceFingerprint?: string | null;
@@ -472,6 +529,10 @@ export function createTenantScope(tenantId: number) {
       const now = new Date();
       const usernameNorm = input.username.trim().toLowerCase();
       const nicknameNorm = normalizeArabicIdentifier(input.nickname);
+      const assignedNumber =
+        input.memberNumber && input.memberNumber > 0
+          ? Math.trunc(input.memberNumber)
+          : await this.allocateMemberNumber(input.isGuest ?? false);
 
       const [res] = await db.insert(tenantMembers).values({
         tenantId: tid,
@@ -488,11 +549,16 @@ export function createTenantScope(tenantId: number) {
         nickColor: input.nickColor ?? '#ffffff',
         msgColor: input.msgColor ?? '#e2e8f0',
         country: input.country ?? 'SA',
+        memberNumber: assignedNumber,
         currentRoomId: input.currentRoomId ?? null,
+        isRoomless: false,
+        isAway: false,
+        awaySinceAt: null,
         lastIpHash: input.lastIpHash ?? null,
         deviceFingerprint: input.deviceFingerprint ?? null,
         isStealth: input.isStealth ?? false,
         previousNicksJson: [input.nickname.trim()],
+        lastActivityAt: now,
         lastSeenAt: now,
         createdAt: now,
       });
@@ -527,6 +593,9 @@ export function createTenantScope(tenantId: number) {
       const memberPatch: Record<string, unknown> = { lastSeenAt: now };
       if (roomId !== undefined) {
         memberPatch.currentRoomId = roomId;
+        if (roomId !== null) {
+          memberPatch.isRoomless = false;
+        }
       }
       await db
         .update(tenantMembers)
@@ -545,6 +614,18 @@ export function createTenantScope(tenantId: number) {
             )
           );
       }
+    },
+
+    async touchActivity(memberId: number) {
+      const now = new Date();
+      await db
+        .update(tenantMembers)
+        .set({
+          lastActivityAt: now,
+          isAway: false,
+          awaySinceAt: null,
+        })
+        .where(and(eq(tenantMembers.tenantId, tid), eq(tenantMembers.id, memberId)));
     },
 
     // ========================
@@ -2183,6 +2264,76 @@ export function createTenantScope(tenantId: number) {
       const [res] = await db
         .delete(tenantSmileys)
         .where(and(eq(tenantSmileys.tenantId, tid), eq(tenantSmileys.id, id)));
+      return res.affectedRows > 0;
+    },
+
+    // ========================
+    // Name Gifts (Custom / Animated Icons Displayed In Front Of Names)
+    // ========================
+    async listNameGifts(onlyActive = true) {
+      const conds: SQL[] = [eq(tenantNameGifts.tenantId, tid)];
+      if (onlyActive) conds.push(eq(tenantNameGifts.isActive, true));
+      return withDbRetry(() =>
+        db
+          .select()
+          .from(tenantNameGifts)
+          .where(and(...conds))
+          .orderBy(asc(tenantNameGifts.sortOrder), asc(tenantNameGifts.id))
+      );
+    },
+
+    async getNameGiftById(id: number) {
+      const [row] = await db
+        .select()
+        .from(tenantNameGifts)
+        .where(and(eq(tenantNameGifts.tenantId, tid), eq(tenantNameGifts.id, id)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async createNameGift(input: {
+      name: string;
+      mediaId?: string | null;
+      imageUrl?: string | null;
+      sortOrder?: number;
+    }) {
+      const now = new Date();
+      const [res] = await db.insert(tenantNameGifts).values({
+        tenantId: tid,
+        name: input.name.trim().slice(0, 80),
+        mediaId: input.mediaId ?? null,
+        imageUrl: input.imageUrl ?? null,
+        sortOrder: input.sortOrder ?? 100,
+        isActive: true,
+        createdAt: now,
+      });
+      return this.getNameGiftById(Number(res.insertId));
+    },
+
+    async updateNameGift(
+      id: number,
+      patch: Partial<Omit<typeof tenantNameGifts.$inferInsert, 'id' | 'tenantId'>>
+    ) {
+      await db
+        .update(tenantNameGifts)
+        .set(patch)
+        .where(and(eq(tenantNameGifts.tenantId, tid), eq(tenantNameGifts.id, id)));
+      return this.getNameGiftById(id);
+    },
+
+    async deleteNameGift(id: number): Promise<boolean> {
+      await db
+        .update(tenantMembers)
+        .set({ activeNameGiftId: null })
+        .where(
+          and(
+            eq(tenantMembers.tenantId, tid),
+            eq(tenantMembers.activeNameGiftId, id)
+          )
+        );
+      const [res] = await db
+        .delete(tenantNameGifts)
+        .where(and(eq(tenantNameGifts.tenantId, tid), eq(tenantNameGifts.id, id)));
       return res.affectedRows > 0;
     },
 

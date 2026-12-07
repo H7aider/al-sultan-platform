@@ -4,6 +4,7 @@ import type { LikeRequirementsConfig } from '@/lib/like-gates';
 export type ThemePresetKey =
   | 'royal-dark'
   | 'classic-banoota'
+  | 'khaleej-classic'
   | 'light-classic'
   | 'rose-banoota'
   | 'tech-blue'
@@ -27,6 +28,15 @@ export const THEME_PRESETS: readonly ThemePresetDefinition[] = [
     primaryColor: '#111827',
     accentColor: '#e11d48',
     bgColor: '#ffffff',
+    isLight: true,
+  },
+  {
+    key: 'khaleej-classic',
+    labelAr: 'خليج كلاسيك أنيق (بصمة خليجية)',
+    descriptionAr: 'واجهة ناصعة مريحة مع شريط كحلي رمادي هادئ وبطاقات واضحة ومثالية للجوال',
+    primaryColor: '#2d3b4e',
+    accentColor: '#3b82f6',
+    bgColor: '#f4f6f9',
     isLight: true,
   },
   {
@@ -115,6 +125,8 @@ export const PERMISSION_META: readonly PermissionMetaItem[] = [
   { key: 'ROOM_AMBIANCE', bit: 28, labelAr: 'مؤثرات جو الغرفة (ثلج/ورد/نجوم)', categoryAr: 'المميزات المبتكرة' },
   { key: 'PIN_ROOM_SPOTLIGHT', bit: 29, labelAr: 'أضواء الغرفة والتصفيق الجماعي', categoryAr: 'المميزات المبتكرة' },
   { key: 'HOST_WATCH_PARTY', bit: 30, labelAr: 'البث المباشر وسينما الغرفة', categoryAr: 'المميزات المبتكرة' },
+  { key: 'SEND_PUBLIC_IMAGE', bit: 31, labelAr: 'إرسال الصور في الشات العام', categoryAr: 'التواصل والإدارة' },
+  { key: 'ANIMATED_GRADIENT_NAME', bit: 32, labelAr: 'تدرّج لوني متحرك للاسم (جريدنت فخم)', categoryAr: 'المميزات المبتكرة' },
 ] as const;
 
 export type AdminTabKey =
@@ -133,6 +145,7 @@ export type AdminTabKey =
   | 'store-economy'
   | 'announcements'
   | 'smileys'
+  | 'name-gifts'
   | 'bans'
   | 'gifts-events'
   | 'audit-logs';
@@ -195,6 +208,7 @@ export interface AdminMemberItem {
   username: string;
   nickname: string;
   decoratedNick: string | null;
+  memberNumber?: number | null;
   isGuest: boolean;
   isActive: boolean;
   rankId: number | null;

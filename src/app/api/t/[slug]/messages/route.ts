@@ -221,6 +221,20 @@ export async function POST(
     }
 
     if (kind === 'image' || verifiedMediaId) {
+      const canSendPublicImage =
+        authCtx.platformRole === 'super_admin' ||
+        authCtx.rankWeight >= 100 ||
+        hasPermission(authCtx, 'SEND_PUBLIC_IMAGE');
+      if (!canSendPublicImage) {
+        return NextResponse.json(
+          {
+            error: 'لا تملك صلاحية إرسال الصور في الشات العام — متاح للرتب المصرح لها فقط',
+            code: 'SEND_PUBLIC_IMAGE_FORBIDDEN',
+          },
+          { status: 403 }
+        );
+      }
+
       const settings = await scope.getSettings();
       const imgGate = checkLikeRequirement({
         actor: authCtx,
@@ -409,6 +423,7 @@ export async function POST(
     });
 
     await scope.updateRoom(roomId, { lastActivityAt: new Date() });
+    void scope.touchActivity(member.id);
     void scope.recordDailyActivity(member.id, 'message');
 
     if (member.isWatched) {

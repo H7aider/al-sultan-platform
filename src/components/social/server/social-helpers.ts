@@ -7,6 +7,7 @@ import {
   platformUsers,
   roomMics,
   tenantMembers,
+  tenantNameGifts,
   tenantRanks,
 } from '@/db/schema';
 import { matchWordFilters } from '@/lib/arabic';
@@ -367,7 +368,7 @@ export async function resolveSocialAuthorsMap(
   const result = new Map<number, SocialAuthorDTO>();
   if (uniqueIds.length === 0) return result;
 
-  const [membersRows, ranksRows] = await Promise.all([
+  const [membersRows, ranksRows, nameGiftRows] = await Promise.all([
     db
       .select()
       .from(tenantMembers)
@@ -381,9 +382,14 @@ export async function resolveSocialAuthorsMap(
       .select()
       .from(tenantRanks)
       .where(eq(tenantRanks.tenantId, tenantId)),
+    db
+      .select()
+      .from(tenantNameGifts)
+      .where(and(eq(tenantNameGifts.tenantId, tenantId), eq(tenantNameGifts.isActive, true))),
   ]);
 
   const ranksMap = new Map(ranksRows.map((r) => [r.id, r]));
+  const nameGiftsMap = new Map(nameGiftRows.map((g) => [g.id, g]));
   const platformIds = Array.from(
     new Set(
       membersRows
@@ -435,12 +441,19 @@ export async function resolveSocialAuthorsMap(
       }
     }
 
+    const activeNg = m.activeNameGiftId ? nameGiftsMap.get(m.activeNameGiftId) ?? null : null;
     result.set(m.id, {
       memberId: m.id,
       nickname: m.nickname,
       decoratedNick: m.decoratedNick ?? m.nickname,
+      memberNumber: m.memberNumber ?? null,
+      country: m.country,
       avatarMediaId: m.avatarMediaId,
       nickColor: m.nickColor,
+      nickGradient: m.nickGradient ?? null,
+      activeNameGiftMediaId: activeNg?.mediaId ?? null,
+      activeNameGiftImageUrl: activeNg?.imageUrl ?? null,
+      activeNameGiftName: activeNg?.name ?? null,
       rankNameAr,
       rankColor,
       platformBadge,

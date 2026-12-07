@@ -17,8 +17,10 @@ import {
   X,
 } from 'lucide-react';
 import { buildTenantFetchHeaders } from '@/components/chat/fingerprint';
+import { CountryFlag } from '@/components/chat/CountryFlag';
 import { uploadTenantMediaClient } from '@/components/chat/media-client';
 import { SmileyPickerPanel, SmileyText } from '@/components/chat/SmileyText';
+import { getNickGradientClass } from '@/lib/name-gradients';
 import type { SerializableViewer, SmileyDTO } from '@/components/chat/types';
 import type { PodiumPeriod, WallPodiumLeaderDTO, WallPostDTO } from './types';
 
@@ -534,16 +536,35 @@ export function WallPanel({
                     {/* Center Content */}
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {(post.author.activeNameGiftMediaId || post.author.activeNameGiftImageUrl) && (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={
+                              post.author.activeNameGiftMediaId
+                                ? `/api/t/${slug}/media/${post.author.activeNameGiftMediaId}`
+                                : post.author.activeNameGiftImageUrl || ''
+                            }
+                            alt={post.author.activeNameGiftName || 'هدية'}
+                            className="h-4 w-4 shrink-0 object-contain"
+                          />
+                        )}
                         <span
-                          className="truncate text-xs sm:text-sm font-extrabold"
-                          style={{
-                            color: light
-                              ? readableOnLight(post.author.nickColor)
-                              : post.author.nickColor,
-                          }}
+                          className={`truncate text-xs sm:text-sm font-extrabold ${getNickGradientClass(post.author.nickGradient)}`}
+                          style={
+                            post.author.nickGradient
+                              ? undefined
+                              : {
+                                  color: light
+                                    ? readableOnLight(post.author.nickColor)
+                                    : post.author.nickColor,
+                                }
+                          }
                         >
                           {post.author.decoratedNick}
                         </span>
+                        {post.author.country && (
+                          <CountryFlag code={post.author.country} size={15} />
+                        )}
                         {post.isPinned && (
                           <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-500">
                             <Crown className="h-2.5 w-2.5" />

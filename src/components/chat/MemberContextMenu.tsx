@@ -2,9 +2,13 @@
 
 import React, { useState } from 'react';
 import {
+  AtSign,
   Ban,
   Bell,
+  Check,
+  Copy,
   Crown,
+  DoorOpen,
   Eye,
   EyeOff,
   Flame,
@@ -28,13 +32,17 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { getCountryInfo } from '@/lib/countries';
+import { getNickGradientClass } from '@/lib/name-gradients';
 import { canActOnTarget, getMemberClickMenu, hasPermission } from '@/lib/permissions';
+import { CountryFlag } from './CountryFlag';
 import { buildTenantFetchHeaders } from './fingerprint';
 import { uploadTenantMediaClient } from './media-client';
 import type {
   ChatMemberDTO,
   ChatRoomDTO,
   GiftDTO,
+  NameGiftDTO,
   SerializableViewer,
   TenantRankDTO,
 } from './types';
@@ -46,9 +54,12 @@ interface MemberContextMenuProps {
   rooms: ChatRoomDTO[];
   ranks: TenantRankDTO[];
   gifts: GiftDTO[];
+  nameGifts?: NameGiftDTO[];
   ignoredIds: number[];
   memberCardRatingSlot?: (member: ChatMemberDTO) => React.ReactNode;
   onOpenGiftModal?: (targetMember: ChatMemberDTO) => void;
+  onQuickMention?: (target: ChatMemberDTO) => void;
+  onJoinRoom?: (roomId: number) => void;
   onClose: () => void;
   onOpenPm: (target: ChatMemberDTO) => void;
   onStartCall: (target: ChatMemberDTO, mode: 'audio' | 'video') => void;
@@ -63,9 +74,12 @@ export function MemberContextMenu({
   rooms,
   ranks,
   gifts,
+  nameGifts = [],
   ignoredIds,
   memberCardRatingSlot,
   onOpenGiftModal,
+  onQuickMention,
+  onJoinRoom,
   onClose,
   onOpenPm,
   onStartCall,
@@ -74,6 +88,8 @@ export function MemberContextMenu({
 }: MemberContextMenuProps) {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copiedNum, setCopiedNum] = useState(false);
+  const [silentNameGift, setSilentNameGift] = useState(false);
 
   // Active sub-dialog inside extended/regular flows
   const [subPanel, setSubPanel] = useState<string | null>(null);
@@ -130,6 +146,41 @@ export function MemberContextMenu({
     (canActOnTarget(viewerActor, targetActor) ||
       (target.id === viewer.memberId &&
         (viewer.rankWeight >= 100 || viewer.platformRole === 'super_admin')));
+  const canAwardNameGift = hasPermission(viewerActor, 'SEND_GIFT');
+  const targetRoomObj = target.currentRoomId
+    ? rooms.find((r) => r.id === target.currentRoomId) ?? null
+    : null;
+  const countryInfo = getCountryInfo(target.country);
+  const nickGradClass = getNickGradientClass(target.nickGradient);
+
+  const presenceBadge = (() => {
+    if (target.presenceStatus === 'disconnected') {
+      return {
+        dot: 'bg-slate-400',
+        cls: 'border-slate-400/40 bg-slate-800/80 text-slate-200',
+        text: '⚪ فاقد الاتصال',
+      };
+    }
+    if (target.presenceStatus === 'pm_closed' || target.pmDisabled) {
+      return {
+        dot: 'bg-rose-500',
+        cls: 'border-rose-400/40 bg-rose-950/75 text-rose-200',
+        text: '🔴 مغلق الخاص',
+      };
+    }
+    if (target.presenceStatus === 'away' || target.isAway) {
+      return {
+        dot: 'bg-amber-400',
+        cls: 'border-amber-400/40 bg-amber-950/75 text-amber-200',
+        text: '🟡 بعيد حالياً',
+      };
+    }
+    return {
+      dot: 'bg-emerald-400',
+      cls: 'border-emerald-400/40 bg-emerald-950/75 text-emerald-200',
+      text: '🟢 متصل الآن',
+    };
+  })();
 
   const avgRating =
     target.ratingCount > 0
@@ -348,110 +399,337 @@ export function MemberContextMenu({
         data-testid="member-context-menu"
         data-menu-mode={menu.mode}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl border border-white/15 bg-slate-900 p-5 shadow-2xl"
+        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl border border-white/15 bg-slate-900 shadow-2xl"
       >
-        {/* Profile Header */}
-        <div className="mb-4 flex items-start justify-between gap-3 border-b border-white/10 pb-4">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Hero-Portrait Profile Header (200px tall with blurred backdrop & sharp portrait) */}
+        <div
+          data-testid="member-hero-portrait"
+          className="relative h-52 w-full overflow-hidden border-b border-white/10"
+        >
+          {target.avatarMediaId ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={`/api/t/${slug}/media/${target.avatarMediaId}`}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl opacity-55"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/55 to-slate-950/35" />
+            </>
+          ) : (
+            <div
+              className="absolute inset-0"
+              style={{
+                background: `radial-gradient(circle at 50% 30%, ${target.nickColor || '#38bdf8'}55, #0f172a 75%)`,
+              }}
+            />
+          )}
+
+          {/* Top Bar inside Hero: Live Status Pill + Close Button */}
+          <div className="relative z-10 flex items-center justify-between px-4 pt-3">
+            <span
+              data-testid="member-profile-status-pill"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold backdrop-blur-md ${presenceBadge.cls}`}
+            >
+              <span>{presenceBadge.text}</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق"
+              className="rounded-xl bg-black/45 p-1.5 text-slate-200 backdrop-blur hover:bg-black/70 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Centered Sharp Portrait */}
+          <div className="relative z-10 flex flex-col items-center justify-center pt-2">
             {target.avatarMediaId ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
               <img
                 src={`/api/t/${slug}/media/${target.avatarMediaId}`}
                 alt={target.nickname}
-                className={`h-14 w-14 rounded-2xl object-cover border ${
+                className={`h-32 w-32 rounded-2xl object-cover shadow-2xl border-2 ${
                   target.isFeaturedVip
-                    ? 'border-amber-400 ring-2 ring-amber-400/50'
-                    : 'border-white/15'
+                    ? 'border-amber-400 ring-4 ring-amber-400/35'
+                    : 'border-white/30'
                 }`}
               />
             ) : (
               <div
-                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-xl font-extrabold text-white"
+                className="flex h-28 w-28 items-center justify-center rounded-2xl text-4xl font-black text-white shadow-2xl border-2 border-white/25"
                 style={{ backgroundColor: target.nickColor || '#38bdf8' }}
               >
                 {target.nickname.slice(0, 1)}
               </div>
             )}
+          </div>
+        </div>
 
-            <div className="min-w-0">
-              {target.bannerMediaId ? (
-                <div className="mb-1 inline-flex items-center rounded-lg bg-white/95 px-2 py-1">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={`/api/t/${slug}/media/${target.bannerMediaId}`}
-                    alt={target.decoratedNick}
-                    className="h-7 max-w-[200px] object-contain"
-                  />
-                </div>
-              ) : (
-                <h3
-                  className="truncate text-base font-extrabold"
-                  style={{ color: target.nickColor || '#ffffff' }}
-                >
-                  {target.decoratedNick}
-                </h3>
-              )}
-
-              <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                {target.platformBadge === 'super_admin' ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                    <Crown className="h-3 w-3" />
-                    إدارة المنصة
-                  </span>
-                ) : target.platformBadge === 'support' ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/50 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
-                    <Headphones className="h-3 w-3" />
-                    دعم فني المنصة
-                  </span>
-                ) : (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold"
-                    style={{
-                      color: target.rankColor,
-                      borderColor: `${target.rankColor}55`,
-                      backgroundColor: `${target.rankColor}15`,
-                    }}
-                  >
-                    <Shield className="h-3 w-3" />
-                    {target.rankNameAr}
-                  </span>
-                )}
-
-                <span className="text-[11px] text-slate-400">
-                  ❤️ {target.likesCount} • ⭐ {target.points}
-                  {avgRating ? ` • تقييم ${avgRating}` : ''}
-                </span>
+        <div className="p-5">
+        {/* Identity, #Number, Country, Room Pill, Mention */}
+        <div className="mb-4 border-b border-white/10 pb-4 text-center">
+          <div className="flex items-center justify-center gap-1.5">
+            {target.activeNameGiftSrc && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={target.activeNameGiftSrc}
+                alt={target.activeNameGiftName || 'هدية'}
+                title={target.activeNameGiftName || 'هدية اسم'}
+                data-testid="profile-active-name-gift"
+                className="h-6 w-6 shrink-0 object-contain"
+              />
+            )}
+            {target.bannerMediaId ? (
+              <div className="inline-flex items-center rounded-lg bg-white/95 px-2 py-1">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={`/api/t/${slug}/media/${target.bannerMediaId}`}
+                  alt={target.decoratedNick}
+                  className="h-7 max-w-[200px] object-contain"
+                />
               </div>
-
-              {target.statusBio && (
-                <p className="mt-1 text-xs text-slate-300">{target.statusBio}</p>
-              )}
-
-              {Array.isArray(target.badgesJson) && target.badgesJson.length > 0 && (
-                <div
-                  data-testid="member-header-badges"
-                  className="mt-1.5 flex flex-wrap gap-1"
-                >
-                  {target.badgesJson.slice(0, 6).map((badge) => (
-                    <span
-                      key={badge}
-                      className="inline-flex items-center gap-0.5 rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200"
-                    >
-                      🏅 {badge}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
+            ) : (
+              <h3
+                className={`truncate text-lg font-extrabold ${nickGradClass}`}
+                style={nickGradClass ? undefined : { color: target.nickColor || '#ffffff' }}
+              >
+                {target.decoratedNick}
+              </h3>
+            )}
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+            {target.platformBadge === 'super_admin' ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
+                <Crown className="h-3 w-3" />
+                إدارة المنصة
+              </span>
+            ) : target.platformBadge === 'support' ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/50 bg-cyan-500/20 px-2.5 py-0.5 text-[10px] font-bold text-cyan-300">
+                <Headphones className="h-3 w-3" />
+                دعم فني المنصة
+              </span>
+            ) : (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold"
+                style={{
+                  color: target.rankColor,
+                  borderColor: `${target.rankColor}55`,
+                  backgroundColor: `${target.rankColor}15`,
+                }}
+              >
+                <Shield className="h-3 w-3" />
+                {target.rankNameAr}
+              </span>
+            )}
+
+            {/* Click-to-copy #MemberNumber */}
+            {target.memberNumber && (
+              <button
+                type="button"
+                data-testid="copy-member-number-btn"
+                onClick={() => {
+                  const txt = `#${target.memberNumber}`;
+                  if (navigator.clipboard) {
+                    void navigator.clipboard.writeText(txt).catch(() => {});
+                  }
+                  setCopiedNum(true);
+                  setFeedback(`تم نسخ الرقم ${txt} ✅`);
+                  window.setTimeout(() => setCopiedNum(false), 1800);
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-amber-300 hover:bg-amber-500/25"
+              >
+                {copiedNum ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                <span>#{target.memberNumber}</span>
+              </button>
+            )}
+
+            {/* Country Flag + Name */}
+            <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-slate-950/70 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200">
+              <CountryFlag code={target.country} size={16} />
+              <span>{countryInfo.nameAr}</span>
+            </span>
+
+            <span className="text-[11px] text-slate-300 font-semibold">
+              ❤️ {target.likesCount} • ⭐ {target.points}
+              {avgRating ? ` • تقييم ${avgRating}` : ''}
+            </span>
+          </div>
+
+          {target.statusBio && (
+            <p className="mt-2 text-xs text-slate-300">{target.statusBio}</p>
+          )}
+
+          {/* Clickable Room Pill + Quick Mention Button */}
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            {targetRoomObj ? (
+              <button
+                type="button"
+                data-testid="profile-join-room-pill"
+                onClick={() => {
+                  if (onJoinRoom) {
+                    onJoinRoom(targetRoomObj.id);
+                    onClose();
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/15 px-3 py-1.5 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 transition"
+              >
+                <DoorOpen className="h-3.5 w-3.5" />
+                <span>في غرفة: {targetRoomObj.name}</span>
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-slate-950/60 px-3 py-1.5 text-[11px] text-slate-400">
+                خارج الغرف حالياً
+              </span>
+            )}
+
+            {onQuickMention && target.id !== viewer.memberId && (
+              <button
+                type="button"
+                data-testid="profile-quick-mention-btn"
+                onClick={() => {
+                  onQuickMention(target);
+                  onClose();
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 transition"
+              >
+                <AtSign className="h-3.5 w-3.5" />
+                <span>منشن سريع</span>
+              </button>
+            )}
+          </div>
+
+          {Array.isArray(target.badgesJson) && target.badgesJson.length > 0 && (
+            <div
+              data-testid="member-header-badges"
+              className="mt-2 flex flex-wrap justify-center gap-1"
+            >
+              {target.badgesJson.slice(0, 6).map((badge) => (
+                <span
+                  key={badge}
+                  className="inline-flex items-center gap-0.5 rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200"
+                >
+                  🏅 {badge}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
+
+        {/* Name Gift Award Picker (for Staff holding SEND_GIFT) */}
+        {canAwardNameGift && (
+          <div className="mb-3">
+            <button
+              type="button"
+              data-testid="open-award-name-gift-btn"
+              onClick={() =>
+                setSubPanel((prev) => (prev === 'award_name_gift' ? null : 'award_name_gift'))
+              }
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/45 bg-gradient-to-l from-amber-500/20 to-fuchsia-500/20 py-2 text-xs font-extrabold text-amber-200 hover:from-amber-500/30 hover:to-fuchsia-500/30 transition"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+              <span>
+                {target.activeNameGiftName
+                  ? `تغيير هدية الاسم (الحالية: ${target.activeNameGiftName})`
+                  : 'منح هدية اسم متحركة أمام الاسم'}
+              </span>
+            </button>
+
+            {subPanel === 'award_name_gift' && (
+              <div
+                data-testid="award-name-gift-picker"
+                className="mt-2 rounded-2xl border border-amber-400/35 bg-slate-950/90 p-3 space-y-2.5"
+              >
+                {nameGifts.length === 0 ? (
+                  <p className="text-center text-xs text-slate-400 py-2">
+                    لا توجد هدايا أسماء مرفوعة بعد — يمكن رفعها من لوحة الإدارة » هدايا الأسماء المتحركة
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-3 gap-2 max-h-40 overflow-y-auto">
+                      {nameGifts.map((ng) => {
+                        const isSelected = target.activeNameGiftId === ng.id;
+                        return (
+                          <button
+                            key={ng.id}
+                            type="button"
+                            disabled={busy}
+                            data-testid={`award-name-gift-item-${ng.id}`}
+                            onClick={async () => {
+                              const res = await callModerationAction({
+                                action: 'award_name_gift',
+                                targetMemberId: target.id,
+                                nameGiftId: ng.id,
+                                roomId: target.currentRoomId ?? viewer.currentRoomId,
+                                silent: silentNameGift,
+                              });
+                              if (res) {
+                                setFeedback(`تم منح هدية الاسم «${ng.name}» بنجاح ✨`);
+                                setSubPanel(null);
+                              }
+                            }}
+                            className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-center transition ${
+                              isSelected
+                                ? 'border-amber-400 bg-amber-500/20'
+                                : 'border-white/10 bg-slate-900 hover:border-amber-400/50'
+                            }`}
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={ng.src}
+                              alt={ng.name}
+                              className="h-7 w-7 object-contain"
+                            />
+                            <span className="truncate w-full text-[10px] font-bold text-slate-200">
+                              {ng.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={silentNameGift}
+                          onChange={(e) => setSilentNameGift(e.target.checked)}
+                          className="accent-amber-500"
+                        />
+                        <span>منح صامت (بدون إعلان في الغرفة)</span>
+                      </label>
+
+                      {target.activeNameGiftId && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            const res = await callModerationAction({
+                              action: 'award_name_gift',
+                              targetMemberId: target.id,
+                              nameGiftId: null,
+                            });
+                            if (res) {
+                              setFeedback('تمت إزالة هدية الاسم');
+                              setSubPanel(null);
+                            }
+                          }}
+                          className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[10px] font-bold text-rose-300 hover:bg-rose-500/25"
+                        >
+                          إزالة هدية الاسم
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* M5 Rating Slot */}
         {memberCardRatingSlot && (
@@ -1311,6 +1589,7 @@ export function MemberContextMenu({
             )}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

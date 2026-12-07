@@ -1001,6 +1001,91 @@ export async function POST(
         return NextResponse.json({ ok: true, action, transactionId: tx.transactionId, gift: tx.gift });
       }
 
+      case 'award_name_gift': {
+        const denied = requirePerm('SEND_GIFT');
+        if (denied) return denied;
+        const { error, target } = await resolveTarget(false);
+        if (error || !target) return error!;
+
+        const rawNameGiftId = body.nameGiftId;
+        const silent = Boolean(body.silent);
+
+        if (rawNameGiftId === null || rawNameGiftId === '' || rawNameGiftId === 0) {
+          await scope.updateMember(target.id, { activeNameGiftId: null });
+          await scope.writeAuditLog({
+            actorPlatformUserId: authCtx.platformUserId,
+            actorMemberId: authCtx.memberId,
+            actorLabel: authCtx.decoratedNick,
+            action: 'clear_name_gift',
+            targetType: 'member',
+            targetId: String(target.id),
+            targetLabel: target.nickname,
+          });
+          return NextResponse.json({ ok: true, action, activeNameGiftId: null });
+        }
+
+        const nameGiftId = Number(rawNameGiftId);
+        if (!Number.isSafeInteger(nameGiftId) || nameGiftId <= 0) {
+          return NextResponse.json(
+            { error: 'يرجى اختيار هدية اسم صالحة', code: 'INVALID_NAME_GIFT' },
+            { status: 400 }
+          );
+        }
+
+        const nameGift = await scope.getNameGiftById(nameGiftId);
+        if (!nameGift || !nameGift.isActive) {
+          return NextResponse.json(
+            { error: 'هدية الاسم غير موجودة أو غير مفعّلة', code: 'NAME_GIFT_NOT_FOUND' },
+            { status: 404 }
+          );
+        }
+
+        await scope.updateMember(target.id, { activeNameGiftId: nameGift.id });
+
+        const roomId =
+          typeof body.roomId === 'number' && body.roomId > 0
+            ? body.roomId
+            : target.currentRoomId ?? (await resolveDefaultRoomId(scope));
+
+        if (!silent && roomId) {
+          const giftSrc = nameGift.mediaId
+            ? `/api/t/${encodeURIComponent(tenant.slug)}/media/${nameGift.mediaId}`
+            : nameGift.imageUrl || '';
+          await scope.insertMessage({
+            roomId,
+            senderMemberId: authCtx.memberId,
+            senderNickSnapshot: authCtx.decoratedNick,
+            kind: 'gift',
+            content: `🎁 منح ${authCtx.decoratedNick} هدية اسم مميزة (${nameGift.name}) إلى ${target.decoratedNick ?? target.nickname}`,
+            metadataJson: {
+              nameGiftAward: true,
+              nameGiftId: nameGift.id,
+              nameGiftName: nameGift.name,
+              nameGiftSrc: giftSrc,
+              targetMemberId: target.id,
+            },
+          });
+        }
+
+        await scope.writeAuditLog({
+          actorPlatformUserId: authCtx.platformUserId,
+          actorMemberId: authCtx.memberId,
+          actorLabel: authCtx.decoratedNick,
+          action: 'award_name_gift',
+          targetType: 'member',
+          targetId: String(target.id),
+          targetLabel: target.nickname,
+          metadataJson: { nameGiftId: nameGift.id, nameGiftName: nameGift.name, silent },
+        });
+
+        return NextResponse.json({
+          ok: true,
+          action,
+          activeNameGiftId: nameGift.id,
+          nameGiftName: nameGift.name,
+        });
+      }
+
       case 'official_warn': {
         const denied = requirePerm('OFFICIAL_WARN');
         if (denied) return denied;

@@ -45,6 +45,7 @@ const EXPECTED_TABLES = [
   'store_items',
   'member_purchases',
   'watch_stream_chunks',
+  'tenant_name_gifts',
 ] as const;
 
 const TABLE_DDLS: string[] = [
@@ -667,6 +668,18 @@ const TABLE_DDLS: string[] = [
     UNIQUE KEY \`uq_watch_chunks_seq\` (\`tenant_id\`, \`session_id\`, \`seq\`),
     KEY \`idx_watch_chunks_cleanup\` (\`created_at\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS \`tenant_name_gifts\` (
+    \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    \`tenant_id\` BIGINT UNSIGNED NOT NULL,
+    \`name\` VARCHAR(80) NOT NULL,
+    \`media_id\` CHAR(36) NULL,
+    \`image_url\` VARCHAR(500) NULL,
+    \`sort_order\` INT NOT NULL DEFAULT 0,
+    \`is_active\` BOOLEAN NOT NULL DEFAULT TRUE,
+    \`created_at\` DATETIME(3) NOT NULL,
+    KEY \`idx_tenant_name_gifts_tenant\` (\`tenant_id\`, \`is_active\`, \`sort_order\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 const ALTER_DDLS: string[] = [
@@ -696,6 +709,14 @@ const ALTER_DDLS: string[] = [
   'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `relay_latest_seq` INT NOT NULL DEFAULT -1',
   'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `media_summary` VARCHAR(240) NULL',
   'ALTER TABLE `watch_sessions` ADD COLUMN IF NOT EXISTS `access_code` VARCHAR(32) NULL',
+  'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `member_number` INT UNSIGNED NULL',
+  'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `row_bg_color` VARCHAR(32) NULL',
+  'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `nick_gradient` VARCHAR(32) NULL',
+  'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `active_name_gift_id` BIGINT UNSIGNED NULL',
+  'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `is_away` BOOLEAN NOT NULL DEFAULT FALSE',
+  'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `away_since_at` DATETIME(3) NULL',
+  'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `is_roomless` BOOLEAN NOT NULL DEFAULT FALSE',
+  'ALTER TABLE `tenant_members` ADD COLUMN IF NOT EXISTS `last_activity_at` DATETIME(3) NULL',
 ];
 
 async function migrate(): Promise<void> {
@@ -742,6 +763,100 @@ async function migrate(): Promise<void> {
           throw err;
         }
       }
+    }
+
+    // Ensure member_number index exists cleanly
+    try {
+      await conn.query(
+        'CREATE INDEX `idx_tenant_members_number` ON `tenant_members` (`tenant_id`, `member_number`)'
+      );
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'ER_DUP_KEYNAME') {
+        // ignore if already exists
+      }
+    }
+
+    // Backfill unique permanent member_number for existing registered members without a number
+    const [unnumberedRows] = await conn.query<mysql.RowDataPacket[]>(
+      'SELECT `id`, `tenant_id` FROM `tenant_members` WHERE `member_number` IS NULL ORDER BY `tenant_id` ASC, `is_guest` ASC, `id` ASC'
+    );
+    if (unnumberedRows.length > 0) {
+      const [maxRows] = await conn.query<mysql.RowDataPacket[]>(
+        'SELECT `tenant_id`, COALESCE(MAX(`member_number`), 100) AS max_num FROM `tenant_members` GROUP BY `tenant_id`'
+      );
+      const nextByTenant = new Map<number, number>();
+      for (const r of maxRows) {
+        nextByTenant.set(Number(r.tenant_id), Math.max(100, Number(r.max_num || 100)));
+      }
+      for (const row of unnumberedRows) {
+        const tid = Number(row.tenant_id);
+        const nextNum = (nextByTenant.get(tid) ?? 100) + 1;
+        nextByTenant.set(tid, nextNum);
+        await conn.query(
+          'UPDATE `tenant_members` SET `member_number` = ? WHERE `id` = ? AND `member_number` IS NULL',
+          [nextNum, Number(row.id)]
+        );
+      }
+      console.log(`[db:migrate] Backfilled member_number for ${unnumberedRows.length} existing member(s).`);
+    }
+
+    // Seed animated_gradient items into store_items for existing tenants cleanly (INSERT IGNORE)
+    const [tenantRows] = await conn.query<mysql.RowDataPacket[]>('SELECT `id` FROM `tenants`');
+    const nowSql = new Date();
+    const gradientSeeds = [
+      ['gradient_gold_royal', 'اسم متدرج متحرك — الذهبي السلطاني', 'تدرّج لوني ذهبي ملكي متحرك بفخامة وأناقة لاسمك في الشات والمتواجدين لمدة 72 ساعة', '👑', 'animated_gradient', 'gold_royal', 110, 72, 9],
+      ['gradient_violet_aurora', 'اسم متدرج متحرك — الشفق البنفسجي', 'تدرّج لوني أرجواني ووردي متحرك ناعم يميّز اسمك في كل مكان لمدة 72 ساعة', '🔮', 'animated_gradient', 'violet_aurora', 110, 72, 10],
+      ['gradient_ruby_fire', 'اسم متدرج متحرك — الياقوت المشتعل', 'تدرّج ياقوتي وذهبي متوهج ومتحرك يبرز حضورك في الغرف لمدة 72 ساعة', '🔥', 'animated_gradient', 'ruby_fire', 110, 72, 11],
+    ] as const;
+    for (const tr of tenantRows) {
+      const tid = Number(tr.id);
+      const [cntRow] = await conn.query<mysql.RowDataPacket[]>(
+        'SELECT COUNT(*) AS cnt FROM `store_items` WHERE `tenant_id` = ?',
+        [tid]
+      );
+      if (Number(cntRow[0]?.cnt ?? 0) > 0) {
+        for (const seed of gradientSeeds) {
+          await conn.query(
+            'INSERT IGNORE INTO `store_items` (`tenant_id`, `key_name`, `name_ar`, `description_ar`, `icon_emoji`, `effect_type`, `effect_value`, `price_points`, `duration_hours`, `is_active`, `sort_order`, `created_at`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?)',
+            [tid, ...seed, nowSql]
+          );
+        }
+      }
+    }
+
+    // Ensure existing system ranks (owner/super/moderator/vip) inherit new permissions bits 31 & 32
+    // without overwriting any higher custom bitmask already explicitly saved.
+    const BIT_SEND_PUBLIC_IMAGE = 1n << 31n;
+    const BIT_ANIMATED_GRADIENT = 1n << 32n;
+    const [rankRows] = await conn.query<mysql.RowDataPacket[]>(
+      "SELECT `id`, `key_name`, `permissions_mask` FROM `tenant_ranks` WHERE `key_name` IN ('owner', 'super', 'moderator', 'vip')"
+    );
+    let updatedRanksCount = 0;
+    for (const rr of rankRows) {
+      let mask = 0n;
+      try {
+        mask = BigInt(String(rr.permissions_mask || '0'));
+      } catch {
+        mask = 0n;
+      }
+      const key = String(rr.key_name);
+      let nextMask = mask;
+      if (key === 'owner' || key === 'super' || key === 'vip') {
+        nextMask = nextMask | BIT_SEND_PUBLIC_IMAGE | BIT_ANIMATED_GRADIENT;
+      } else if (key === 'moderator') {
+        nextMask = nextMask | BIT_SEND_PUBLIC_IMAGE;
+      }
+      if (nextMask !== mask) {
+        await conn.query(
+          'UPDATE `tenant_ranks` SET `permissions_mask` = ? WHERE `id` = ?',
+          [nextMask.toString(10), Number(rr.id)]
+        );
+        updatedRanksCount += 1;
+      }
+    }
+    if (updatedRanksCount > 0) {
+      console.log(`[db:migrate] Granted new image/gradient default bits to ${updatedRanksCount} system rank(s).`);
     }
 
     const [rows] = await conn.query<mysql.RowDataPacket[]>('SHOW TABLES');

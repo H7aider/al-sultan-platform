@@ -11,6 +11,7 @@ import {
   signTenantToken,
 } from '@/lib/auth';
 import { matchWordFilters } from '@/lib/arabic';
+import { detectCountryFromRequest } from '@/lib/countries';
 import { parsePermissionsMask } from '@/lib/permissions';
 import { createTenantScope, requireActiveTenantBySlug } from '@/lib/tenant-dal';
 import {
@@ -130,10 +131,7 @@ export async function POST(
     const memberRank = await scope.getRankByKey('member');
     const defaultRoomId = await resolveDefaultRoomId(scope);
     const passwordHash = await hashPassword(password);
-    const country =
-      typeof body.country === 'string' && /^[A-Z]{2,8}$/i.test(body.country.trim())
-        ? body.country.trim().toUpperCase()
-        : 'SA';
+    const country = detectCountryFromRequest(req, 'SA');
 
     const member = await scope.createMember({
       username: rawUser,

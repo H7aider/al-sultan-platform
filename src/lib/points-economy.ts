@@ -57,6 +57,7 @@ export function normalizePointsEconomy(raw: unknown): PointsEconomyConfig {
 export type StoreEffectType =
   | 'frame'
   | 'nick_glow'
+  | 'animated_gradient'
   | 'royal_entrance'
   | 'room_applause'
   | 'room_ambiance'
@@ -162,6 +163,39 @@ export const DEFAULT_STORE_ITEMS: readonly DefaultStoreItemSeed[] = [
     pricePoints: 150,
     durationHours: 72,
     sortOrder: 8,
+  },
+  {
+    keyName: 'gradient_gold_royal',
+    nameAr: 'اسم متدرج متحرك — الذهبي السلطاني',
+    descriptionAr: 'تدرّج لوني ذهبي ملكي متحرك بفخامة وأناقة لاسمك في الشات والمتواجدين لمدة 72 ساعة',
+    iconEmoji: '👑',
+    effectType: 'animated_gradient',
+    effectValue: 'gold_royal',
+    pricePoints: 110,
+    durationHours: 72,
+    sortOrder: 9,
+  },
+  {
+    keyName: 'gradient_violet_aurora',
+    nameAr: 'اسم متدرج متحرك — الشفق البنفسجي',
+    descriptionAr: 'تدرّج لوني أرجواني ووردي متحرك ناعم يميّز اسمك في كل مكان لمدة 72 ساعة',
+    iconEmoji: '🔮',
+    effectType: 'animated_gradient',
+    effectValue: 'violet_aurora',
+    pricePoints: 110,
+    durationHours: 72,
+    sortOrder: 10,
+  },
+  {
+    keyName: 'gradient_ruby_fire',
+    nameAr: 'اسم متدرج متحرك — الياقوت المشتعل',
+    descriptionAr: 'تدرّج ياقوتي وذهبي متوهج ومتحرك يبرز حضورك في الغرف لمدة 72 ساعة',
+    iconEmoji: '🔥',
+    effectType: 'animated_gradient',
+    effectValue: 'ruby_fire',
+    pricePoints: 110,
+    durationHours: 72,
+    sortOrder: 11,
   },
 ] as const;
 

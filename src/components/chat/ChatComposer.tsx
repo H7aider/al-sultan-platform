@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  DoorOpen,
   ImagePlus,
+  Lock,
   Send,
   Smile,
   Snowflake,
@@ -26,7 +28,11 @@ interface ChatComposerProps {
   replyTo: ChatMessageDTO | null;
   primaryColor: string;
   isClassic?: boolean;
+  isKhaleej?: boolean;
   smileys?: SmileyDTO[];
+  insertTextSignal?: { text: string; nonce: number } | null;
+  onLeaveRoom?: () => Promise<void> | void;
+  onOpenRoomsList?: () => void;
   onCancelReply: (expectedId?: number | null) => void;
   onSendMessage: (input: {
     content: string;
@@ -43,7 +49,11 @@ export function ChatComposer({
   replyTo,
   primaryColor,
   isClassic = false,
+  isKhaleej = false,
   smileys = [],
+  insertTextSignal = null,
+  onLeaveRoom,
+  onOpenRoomsList,
   onCancelReply,
   onSendMessage,
 }: ChatComposerProps) {
@@ -51,8 +61,20 @@ export function ChatComposer({
   const [showEmoji, setShowEmoji] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [leavingRoom, setLeavingRoom] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const isLight = isClassic || isKhaleej;
+
+  useEffect(() => {
+    if (!insertTextSignal?.text) return;
+    const t = window.setTimeout(() => {
+      setContent((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${insertTextSignal.text}`);
+      inputRef.current?.focus();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [insertTextSignal]);
 
   const isMuted =
     viewer.platformRole !== 'super_admin' &&
@@ -70,6 +92,10 @@ export function ChatComposer({
     viewer.platformRole !== 'super_admin' &&
     viewer.rankWeight < 50 &&
     !hasPermission(viewerActor, 'FREEZE_ROOM');
+  const canSendPublicImage =
+    viewer.platformRole === 'super_admin' ||
+    viewer.rankWeight >= 100 ||
+    hasPermission(viewerActor, 'SEND_PUBLIC_IMAGE');
 
   const isDisabled = isMuted || isFrozenBlocked || !activeRoom;
 
@@ -138,11 +164,32 @@ export function ChatComposer({
   return (
     <div
       className={
-        isClassic
-          ? 'shrink-0 border-t border-slate-300 bg-white px-2 py-2'
+        isLight
+          ? `shrink-0 border-t ${isKhaleej ? 'border-slate-200 bg-white' : 'border-slate-300 bg-white'} px-2 py-2`
           : 'shrink-0 border-t border-white/10 bg-slate-900/85 p-3'
       }
     >
+      {!activeRoom && (
+        <div
+          data-testid="composer-roomless-bar"
+          className={`mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+            isLight
+              ? 'border-amber-300 bg-amber-50 text-amber-900 font-bold'
+              : 'border-amber-500/35 bg-amber-950/50 text-amber-200'
+          }`}
+        >
+          <span>أنت خارج الغرف حالياً — اختر غرفة للكتابة في العام (الخاص والحائط يعملان بحرية)</span>
+          {onOpenRoomsList && (
+            <button
+              type="button"
+              onClick={onOpenRoomsList}
+              className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-amber-400"
+            >
+              الغرف
+            </button>
+          )}
+        </div>
+      )}
       {isMuted && (
         <div
           className={`mb-2 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
@@ -226,42 +273,93 @@ export function ChatComposer({
       )}
 
       <form onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2">
+        {/* Leave Room Button right next to Smileys */}
+        {activeRoom && onLeaveRoom && (
+          <button
+            type="button"
+            data-testid="composer-leave-room-btn"
+            disabled={leavingRoom}
+            onClick={async () => {
+              setLeavingRoom(true);
+              try {
+                await onLeaveRoom();
+              } finally {
+                setLeavingRoom(false);
+              }
+            }}
+            title="الخروج من الغرفة الحالية (وضع التصفح الحر)"
+            className={
+              isLight
+                ? 'rounded-lg border border-rose-300 bg-rose-50 p-2 text-rose-600 hover:bg-rose-100 disabled:opacity-50'
+                : 'rounded-xl border border-rose-500/30 bg-rose-500/15 p-2.5 text-rose-300 hover:bg-rose-500/25 disabled:opacity-50'
+            }
+          >
+            <DoorOpen className="h-4 w-4" />
+          </button>
+        )}
+
         <button
           type="button"
           disabled={isDisabled}
           onClick={() => setShowEmoji((v) => !v)}
           className={
-            isClassic
+            isLight
               ? 'rounded-lg border border-amber-400 bg-amber-300 p-2 text-slate-900 hover:bg-amber-200 disabled:opacity-50'
               : 'rounded-xl border border-white/10 bg-slate-950/70 p-2.5 text-slate-300 hover:text-white disabled:opacity-50'
           }
-          title="إيموجي"
+          title="السمايلات"
         >
           <Smile className="h-4 w-4" />
         </button>
 
-        <button
-          type="button"
-          disabled={isDisabled || uploading || sending}
-          onClick={() => fileInputRef.current?.click()}
-          className={
-            isClassic
-              ? 'rounded-lg border border-slate-800 bg-[#111318] p-2 text-white hover:bg-slate-800 disabled:opacity-50'
-              : 'rounded-xl border border-white/10 bg-slate-950/70 p-2.5 text-slate-300 hover:text-white disabled:opacity-50'
-          }
-          title="رفع صورة"
-        >
-          <ImagePlus className="h-4 w-4" />
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          onChange={handleFileSelect}
-          className="hidden"
-        />
+        {canSendPublicImage ? (
+          <>
+            <button
+              type="button"
+              data-testid="composer-image-btn"
+              disabled={isDisabled || uploading || sending}
+              onClick={() => fileInputRef.current?.click()}
+              className={
+                isLight
+                  ? `rounded-lg border ${
+                      isKhaleej
+                        ? 'border-[#2d3b4e] bg-[#2d3b4e] hover:bg-[#1e293b]'
+                        : 'border-slate-800 bg-[#111318] hover:bg-slate-800'
+                    } p-2 text-white disabled:opacity-50`
+                  : 'rounded-xl border border-white/10 bg-slate-950/70 p-2.5 text-slate-300 hover:text-white disabled:opacity-50'
+              }
+              title="رفع صورة في الشات العام"
+            >
+              <ImagePlus className="h-4 w-4" />
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              onChange={handleFileSelect}
+              className="hidden"
+            />
+          </>
+        ) : (
+          <button
+            type="button"
+            data-testid="composer-image-locked-btn"
+            onClick={() =>
+              setNotice('إرسال الصور في الشات العام متاح فقط للرتب المصرح لها بصلاحية إرسال الصور 🔒')
+            }
+            className={
+              isLight
+                ? 'rounded-lg border border-slate-200 bg-slate-100 p-2 text-slate-400 cursor-not-allowed'
+                : 'rounded-xl border border-white/5 bg-slate-950/40 p-2.5 text-slate-600 cursor-not-allowed'
+            }
+            title="إرسال الصور في العام متاح للرتب المصرح لها فقط"
+          >
+            <Lock className="h-4 w-4" />
+          </button>
+        )}
 
         <input
+          ref={inputRef}
           type="text"
           data-testid="chat-composer-input"
           disabled={isDisabled}
@@ -269,14 +367,16 @@ export function ChatComposer({
           value={content}
           onChange={(e) => setContent(e.target.value)}
           placeholder={
-            isFrozenBlocked
-              ? 'الغرفة مجمدة...'
-              : isMuted
-              ? 'أنت مكتوم مؤقتاً...'
-              : 'اكتب رسالتك هنا...'
+            !activeRoom
+              ? 'اختر غرفة أولاً للكتابة في الشات العام...'
+              : isFrozenBlocked
+                ? 'الغرفة مجمدة...'
+                : isMuted
+                  ? 'أنت مكتوم مؤقتاً...'
+                  : 'اكتب رسالتك هنا...'
           }
           className={
-            isClassic
+            isLight
               ? 'flex-1 min-w-0 rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-slate-700 focus:bg-white focus:outline-none disabled:opacity-50'
               : 'flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-950/80 px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none disabled:opacity-50'
           }
@@ -287,14 +387,16 @@ export function ChatComposer({
           data-testid="chat-composer-send"
           disabled={isDisabled || sending || uploading || content.trim().length === 0}
           className={
-            isClassic
-              ? 'inline-flex items-center gap-1.5 rounded-lg bg-[#111318] px-3.5 py-2 text-sm font-extrabold text-white shadow transition hover:bg-slate-800 disabled:opacity-45'
-              : 'inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-bold text-white shadow transition hover:opacity-95 disabled:opacity-50'
+            isKhaleej
+              ? 'inline-flex items-center gap-1.5 rounded-lg bg-[#2d3b4e] px-3.5 py-2 text-sm font-extrabold text-white shadow transition hover:bg-[#1e293b] disabled:opacity-45'
+              : isClassic
+                ? 'inline-flex items-center gap-1.5 rounded-lg bg-[#111318] px-3.5 py-2 text-sm font-extrabold text-white shadow transition hover:bg-slate-800 disabled:opacity-45'
+                : 'inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-bold text-white shadow transition hover:opacity-95 disabled:opacity-50'
           }
-          style={isClassic ? undefined : { backgroundColor: primaryColor }}
+          style={isLight ? undefined : { backgroundColor: primaryColor }}
         >
           <Send className="h-4 w-4" />
-          <span className={isClassic ? 'inline' : 'hidden sm:inline'}>إرسال</span>
+          <span className={isLight ? 'inline' : 'hidden sm:inline'}>إرسال</span>
         </button>
       </form>
     </div>

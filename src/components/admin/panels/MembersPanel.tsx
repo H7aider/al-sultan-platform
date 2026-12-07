@@ -43,6 +43,7 @@ export function MembersPanel({
   const [editDurationDays, setEditDurationDays] = useState<string>('');
   const [editLikes, setEditLikes] = useState<number>(0);
   const [editPoints, setEditPoints] = useState<number>(0);
+  const [editMemberNumber, setEditMemberNumber] = useState<string>('');
   const [editFeaturedVip, setEditFeaturedVip] = useState(false);
   const [editWatched, setEditWatched] = useState(false);
   const [newPassword, setNewPassword] = useState('');
@@ -105,6 +106,7 @@ export function MembersPanel({
     setEditDurationDays('');
     setEditLikes(m.likesCount);
     setEditPoints(m.points);
+    setEditMemberNumber(m.memberNumber ? String(m.memberNumber) : '');
     setEditFeaturedVip(m.isFeaturedVip);
     setEditWatched(m.isWatched);
     setNewPassword('');
@@ -138,6 +140,11 @@ export function MembersPanel({
       }
       if (newPassword.trim()) {
         payload.newPassword = newPassword.trim();
+      }
+      const trimmedNum = editMemberNumber.trim();
+      const origNum = selected.memberNumber ? String(selected.memberNumber) : '';
+      if (trimmedNum !== origNum && trimmedNum !== '') {
+        payload.memberNumber = Number(trimmedNum);
       }
       await adminFetch(`/api/t/${slug}/admin/members/${selected.id}`, {
         method: 'PATCH',
@@ -214,7 +221,7 @@ export function MembersPanel({
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث بالاسم المستعار أو اسم المستخدم..."
+            placeholder="بحث بالاسم المستعار أو اسم المستخدم أو #الرقم..."
             className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 ps-10 pe-3 text-sm text-white placeholder:text-slate-500"
           />
         </div>
@@ -280,8 +287,13 @@ export function MembersPanel({
                           <Sparkles className="h-4 w-4 text-amber-400" />
                         )}
                         <div>
-                          <div className="font-bold text-white">
-                            {m.decoratedNick || m.nickname}
+                          <div className="flex items-center gap-1.5 font-bold text-white">
+                            <span>{m.decoratedNick || m.nickname}</span>
+                            {m.memberNumber && (
+                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-amber-300 border border-amber-500/30">
+                                #{m.memberNumber}
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-slate-400">
                             @{m.username} {m.isGuest ? '• زائر' : ''}
@@ -515,6 +527,20 @@ export function MembersPanel({
                     value={editPoints}
                     onChange={(e) => setEditPoints(Number(e.target.value))}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-medium text-amber-300">
+                    رقم العضوية المميز (VIP Number مثل #1 أو #7 أو #77)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999999}
+                    value={editMemberNumber}
+                    onChange={(e) => setEditMemberNumber(e.target.value)}
+                    placeholder="مثال: 77"
+                    className="w-full rounded-xl border border-amber-500/30 bg-slate-950 px-3 py-2 font-mono text-sm text-amber-200"
                   />
                 </div>
               </div>

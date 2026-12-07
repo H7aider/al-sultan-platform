@@ -13,6 +13,7 @@ import {
 const VALID_EFFECT_TYPES = new Set<StoreEffectType>([
   'frame',
   'nick_glow',
+  'animated_gradient',
   'royal_entrance',
   'room_applause',
   'room_ambiance',

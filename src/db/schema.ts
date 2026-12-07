@@ -144,6 +144,8 @@ export const tenantMembers = mysqlTable(
     nickColor: varchar('nick_color', { length: 32 }).notNull().default('#ffffff'),
     msgColor: varchar('msg_color', { length: 32 }).notNull().default('#e2e8f0'),
     msgBg: varchar('msg_bg', { length: 32 }),
+    rowBgColor: varchar('row_bg_color', { length: 32 }),
+    nickGradient: varchar('nick_gradient', { length: 32 }),
     fontFamily: varchar('font_family', { length: 40 }).notNull().default('cairo'),
     fontSize: tinyint('font_size', { unsigned: true }).notNull().default(14),
     vipStyleJson: json('vip_style_json').$type<Record<string, unknown> | null>(),
@@ -151,6 +153,8 @@ export const tenantMembers = mysqlTable(
     avatarMediaId: char('avatar_media_id', { length: 36 }),
     coverMediaId: char('cover_media_id', { length: 36 }),
     nameBannerMediaId: char('name_banner_media_id', { length: 36 }),
+    activeNameGiftId: bigint('active_name_gift_id', { mode: 'number', unsigned: true }),
+    memberNumber: int('member_number', { unsigned: true }),
     statusBio: varchar('status_bio', { length: 255 }),
     country: varchar('country', { length: 64 }).notNull().default('SA'),
     likesCount: int('likes_count').notNull().default(0),
@@ -159,6 +163,9 @@ export const tenantMembers = mysqlTable(
     ratingCount: int('rating_count').notNull().default(0),
     pmDisabled: boolean('pm_disabled').notNull().default(false),
     alertsDisabled: boolean('alerts_disabled').notNull().default(false),
+    isAway: boolean('is_away').notNull().default(false),
+    awaySinceAt: datetime('away_since_at', { fsp: 3, mode: 'date' }),
+    isRoomless: boolean('is_roomless').notNull().default(false),
     isMutedUntil: datetime('is_muted_until', { fsp: 3, mode: 'date' }),
     isWatched: boolean('is_watched').notNull().default(false),
     isStealth: boolean('is_stealth').notNull().default(false),
@@ -168,12 +175,14 @@ export const tenantMembers = mysqlTable(
     previousNicksJson: json('previous_nicks_json').$type<string[] | null>(),
     badgesJson: json('badges_json').$type<string[] | null>(),
     lastDailyRewardAt: datetime('last_daily_reward_at', { fsp: 3, mode: 'date' }),
+    lastActivityAt: datetime('last_activity_at', { fsp: 3, mode: 'date' }),
     lastSeenAt: datetime('last_seen_at', { fsp: 3, mode: 'date' }),
     createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
   },
   (t) => [
     uniqueIndex('uq_tenant_members_user').on(t.tenantId, t.usernameNormalized),
     index('idx_tenant_members_nick').on(t.tenantId, t.nicknameNormalized),
+    index('idx_tenant_members_number').on(t.tenantId, t.memberNumber),
     index('idx_tenant_members_platform').on(t.tenantId, t.platformUserId),
     index('idx_tenant_members_online').on(t.tenantId, t.lastSeenAt),
     index('idx_tenant_members_room').on(t.tenantId, t.currentRoomId),
@@ -914,6 +923,22 @@ export const watchStreamChunks = mysqlTable(
   ]
 );
 
+// 38. tenant_name_gifts (custom/animated icons uploaded by admin and awarded in front of member names)
+export const tenantNameGifts = mysqlTable(
+  'tenant_name_gifts',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    tenantId: bigint('tenant_id', { mode: 'number', unsigned: true }).notNull(),
+    name: varchar('name', { length: 80 }).notNull(),
+    mediaId: char('media_id', { length: 36 }),
+    imageUrl: varchar('image_url', { length: 500 }),
+    sortOrder: int('sort_order').notNull().default(0),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: datetime('created_at', { fsp: 3, mode: 'date' }).notNull(),
+  },
+  (t) => [index('idx_tenant_name_gifts_tenant').on(t.tenantId, t.isActive, t.sortOrder)]
+);
+
 export const schema = {
   platformUsers,
   tenants,
@@ -947,6 +972,7 @@ export const schema = {
   memberStories,
   scheduledAnnouncements,
   tenantSmileys,
+  tenantNameGifts,
   watchSessions,
   memberStreaks,
   storeItems,

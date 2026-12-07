@@ -22,6 +22,7 @@ import {
   rooms,
   tenantMedia,
   tenantMembers,
+  tenantNameGifts,
   tenantRanks,
   tenantSessions,
   tenantSmileys,
@@ -46,6 +47,8 @@ import type {
   ChatMemberDTO,
   ChatMessageDTO,
   ChatRoomDTO,
+  MemberPresenceStatus,
+  NameGiftDTO,
   PlatformBadgeType,
   PlatformRoleType,
   RoomMicDTO,
@@ -178,20 +181,78 @@ export function toPlatformBadge(role: PlatformRoleType | null): PlatformBadgeTyp
   return null;
 }
 
+export function serializeNameGiftRow(
+  row: typeof tenantNameGifts.$inferSelect,
+  slug: string
+): NameGiftDTO {
+  const src = row.mediaId
+    ? `/api/t/${encodeURIComponent(slug)}/media/${row.mediaId}`
+    : row.imageUrl || '';
+  return {
+    id: row.id,
+    name: row.name,
+    src,
+    mediaId: row.mediaId ?? null,
+    imageUrl: row.imageUrl ?? null,
+    sortOrder: row.sortOrder ?? 0,
+    isActive: row.isActive,
+  };
+}
+
+export function computeMemberPresenceStatus(
+  member: typeof tenantMembers.$inferSelect,
+  nowMs = Date.now()
+): {
+  presenceStatus: MemberPresenceStatus;
+  isAway: boolean;
+  awaySinceAt: Date | null;
+} {
+  const lastSeenMs = member.lastSeenAt ? member.lastSeenAt.getTime() : 0;
+  const lastActMs = member.lastActivityAt
+    ? member.lastActivityAt.getTime()
+    : lastSeenMs;
+  const isDisconnected = lastSeenMs > 0 && nowMs - lastSeenMs > 12_000;
+  const autoAway =
+    !member.isAway && lastActMs > 0 && nowMs - lastActMs > 5 * 60_000;
+  const isAway = Boolean(member.isAway || autoAway);
+  const awaySinceAt = member.isAway
+    ? (member.awaySinceAt ?? (lastActMs > 0 ? new Date(lastActMs) : null))
+    : autoAway
+      ? new Date(lastActMs + 5 * 60_000)
+      : null;
+
+  let presenceStatus: MemberPresenceStatus = 'online';
+  if (isDisconnected) {
+    presenceStatus = 'disconnected';
+  } else if (member.pmDisabled) {
+    presenceStatus = 'pm_closed';
+  } else if (isAway) {
+    presenceStatus = 'away';
+  }
+
+  return { presenceStatus, isAway, awaySinceAt };
+}
+
 export function mapMemberToDTO(
   member: typeof tenantMembers.$inferSelect,
   ranksMap: Map<number, typeof tenantRanks.$inferSelect>,
   platformRole: PlatformRoleType | null,
-  joinedAtDate?: Date | null
+  joinedAtDate?: Date | null,
+  nameGiftsMap?: Map<number, NameGiftDTO>
 ): ChatMemberDTO {
   const eff = resolveMemberEffectiveRank(member, ranksMap, platformRole);
   const resolvedBanner = member.nameBannerMediaId ?? eff.rankBannerMediaId ?? null;
   const effectiveJoinedAt = joinedAtDate ?? member.createdAt;
+  const nameGift = member.activeNameGiftId && nameGiftsMap
+    ? nameGiftsMap.get(member.activeNameGiftId) ?? null
+    : null;
+  const presence = computeMemberPresenceStatus(member);
   return {
     id: member.id,
     username: member.username,
     nickname: member.nickname,
     decoratedNick: member.decoratedNick ?? member.nickname,
+    memberNumber: member.memberNumber ?? null,
     isGuest: member.isGuest,
     rankId: member.rankId,
     rankKey: eff.roleKey,
@@ -209,6 +270,11 @@ export function mapMemberToDTO(
     nickColor: member.nickColor,
     msgColor: member.msgColor,
     msgBg: member.msgBg,
+    rowBgColor: member.rowBgColor ?? null,
+    nickGradient: member.nickGradient ?? null,
+    activeNameGiftId: nameGift?.id ?? member.activeNameGiftId ?? null,
+    activeNameGiftSrc: nameGift?.src ?? null,
+    activeNameGiftName: nameGift?.name ?? null,
     fontFamily: member.fontFamily || 'cairo',
     vipStyleJson: member.vipStyleJson ?? null,
     isFeaturedVip: member.isFeaturedVip,
@@ -222,6 +288,10 @@ export function mapMemberToDTO(
     ratingCount: member.ratingCount,
     pmDisabled: member.pmDisabled,
     alertsDisabled: member.alertsDisabled,
+    isAway: presence.isAway,
+    awaySinceAt: presence.awaySinceAt ? presence.awaySinceAt.toISOString() : null,
+    isRoomless: Boolean(member.isRoomless),
+    presenceStatus: presence.presenceStatus,
     isMutedUntil: member.isMutedUntil ? member.isMutedUntil.toISOString() : null,
     isWatched: member.isWatched,
     isStealth: member.isStealth,
@@ -239,9 +309,11 @@ export async function getEnrichedOnlineMembers(
     roomId?: number;
     search?: string;
     limit?: number;
+    slug?: string;
+    nameGiftsMap?: Map<number, NameGiftDTO>;
   }
 ): Promise<ChatMemberDTO[]> {
-  const [membersList, ranksList] = await Promise.all([
+  const [membersList, ranksList, rawNameGifts] = await Promise.all([
     scope.listOnlineMembers({
       includeStealth: opts.includeStealth,
       roomId: opts.roomId,
@@ -249,7 +321,23 @@ export async function getEnrichedOnlineMembers(
       limit: opts.limit ?? 200,
     }),
     scope.listRanks(),
+    opts.nameGiftsMap
+      ? Promise.resolve(null)
+      : opts.slug
+        ? scope.listNameGifts(true)
+        : Promise.resolve(null),
   ]);
+
+  const resolvedNameGiftsMap =
+    opts.nameGiftsMap ??
+    (rawNameGifts && opts.slug
+      ? new Map(
+          rawNameGifts.map((g) => {
+            const dto = serializeNameGiftRow(g, opts.slug!);
+            return [dto.id, dto] as const;
+          })
+        )
+      : undefined);
 
   const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
   const platformIds = membersList
@@ -265,7 +353,13 @@ export async function getEnrichedOnlineMembers(
     // Only super_admin / support get platformBadge override; owner uses tenant rank
     const effectivePlatformRole =
       pRole === 'super_admin' || pRole === 'support' ? pRole : null;
-    return mapMemberToDTO(m, ranksMap, effectivePlatformRole, joinedAtMap.get(m.id) ?? m.createdAt);
+    return mapMemberToDTO(
+      m,
+      ranksMap,
+      effectivePlatformRole,
+      joinedAtMap.get(m.id) ?? m.createdAt,
+      resolvedNameGiftsMap
+    );
   });
 
   // Sort strictly by rankWeight DESC, then seniority / join precedence (earlier joinedAt ASC), then id ASC
@@ -829,12 +923,14 @@ export async function emitRoomPresenceMessage(
     };
     kind: 'join' | 'move' | 'leave_room' | 'leave_chat';
     roomName?: string | null;
+    targetRoomId?: number | null;
     targetRoomName?: string | null;
   }
 ) {
   if (input.member.isStealth) return null;
   const nick = input.member.decoratedNick ?? input.member.nickname;
   let content: string;
+  let metadataJson: Record<string, unknown> | null = { presenceKind: input.kind };
   if (input.kind === 'join') {
     const resolvedRoomName =
       input.roomName || (await scope.getRoomById(input.roomId))?.name || 'الغرفة العامة';
@@ -860,8 +956,20 @@ export async function emitRoomPresenceMessage(
     content = hasRoyalEntrance
       ? `👑✨ دخول ملكي — هذا المستخدم قد دخل ${resolvedRoomName}`
       : `هذا المستخدم قد دخل ${resolvedRoomName}`;
+    metadataJson = {
+      presenceKind: 'join',
+      targetRoomId: input.roomId,
+      targetRoomName: resolvedRoomName,
+      royalEntrance: hasRoyalEntrance,
+    };
   } else if (input.kind === 'move') {
-    content = `هذا المستخدم انتقل إلى ${input.targetRoomName || 'غرفة أخرى'}`;
+    const targetName = input.targetRoomName || 'غرفة أخرى';
+    content = `هذا المستخدم انتقل إلى ${targetName}`;
+    metadataJson = {
+      presenceKind: 'move',
+      targetRoomId: input.targetRoomId ?? null,
+      targetRoomName: targetName,
+    };
   } else if (input.kind === 'leave_room') {
     content = '( هذا المستخدم غادر الغرفة )';
   } else {
@@ -874,6 +982,7 @@ export async function emitRoomPresenceMessage(
     senderColorSnapshot: input.member.nickColor ?? '#38bdf8',
     kind: 'system',
     content,
+    metadataJson,
   });
 }
 
@@ -921,9 +1030,17 @@ export function mapRanksToDTO(
 export function serializeSelfContext(
   authCtx: TenantAuthContext,
   member: typeof tenantMembers.$inferSelect,
-  ranksMap: Map<number, typeof tenantRanks.$inferSelect>
+  ranksMap: Map<number, typeof tenantRanks.$inferSelect>,
+  opts?: {
+    canUseAnimatedGradient?: boolean;
+    nameGift?: NameGiftDTO | null;
+  }
 ): SerializableViewer {
   const eff = resolveMemberEffectiveRank(member, ranksMap, authCtx.platformRole);
+  const presence = computeMemberPresenceStatus(member);
+  const canUseGrad =
+    opts?.canUseAnimatedGradient ??
+    hasPermission(authCtx, 'ANIMATED_GRADIENT_NAME');
   return {
     tenantId: authCtx.tenant.id,
     slug: authCtx.tenant.slug,
@@ -932,6 +1049,7 @@ export function serializeSelfContext(
     username: member?.username ?? authCtx.username,
     nickname: member?.nickname ?? authCtx.nickname,
     decoratedNick: member ? member.decoratedNick ?? member.nickname : authCtx.decoratedNick,
+    memberNumber: member.memberNumber ?? null,
     roleKey: eff.roleKey,
     rankNameAr: eff.rankNameAr,
     rankColor: eff.rankColor,
@@ -950,12 +1068,21 @@ export function serializeSelfContext(
     nickColor: member.nickColor,
     msgColor: member.msgColor,
     msgBg: member.msgBg,
+    rowBgColor: member.rowBgColor ?? null,
+    nickGradient: member.nickGradient ?? null,
+    canUseAnimatedGradient: canUseGrad,
+    activeNameGiftId: opts?.nameGift?.id ?? member.activeNameGiftId ?? null,
+    activeNameGiftSrc: opts?.nameGift?.src ?? null,
+    activeNameGiftName: opts?.nameGift?.name ?? null,
     fontFamily: member.fontFamily || 'cairo',
     fontSize: Math.max(11, Math.min(22, Number(member.fontSize ?? 14))),
     statusBio: member.statusBio,
     country: member.country,
     pmDisabled: member.pmDisabled,
     alertsDisabled: member.alertsDisabled,
+    isAway: presence.isAway,
+    awaySinceAt: presence.awaySinceAt ? presence.awaySinceAt.toISOString() : null,
+    isRoomless: Boolean(member.isRoomless),
     likesCount: member.likesCount,
     points: member.points,
     currentRoomId: member.currentRoomId,

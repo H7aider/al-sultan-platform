@@ -6,6 +6,7 @@ import {
   Heart,
   Lock,
   MessageSquare,
+  Mic,
   Pencil,
   Plus,
   Snowflake,
@@ -34,6 +35,8 @@ interface RoomSidebarProps {
   wallUnreadCount?: number;
   sidebarBanners: BannerDTO[];
   primaryColor: string;
+  isClassic?: boolean;
+  isKhaleej?: boolean;
   onSelectCenterTab: (tab: 'chat' | 'wall' | 'events') => void;
   onJoinRoom: (roomId: number, password?: string) => Promise<{ ok: boolean; error?: string; code?: string }>;
   onRoomCreated: () => Promise<void>;
@@ -48,10 +51,13 @@ export function RoomSidebar({
   wallUnreadCount = 0,
   sidebarBanners,
   primaryColor,
+  isClassic = false,
+  isKhaleej = false,
   onSelectCenterTab,
   onJoinRoom,
   onRoomCreated,
 }: RoomSidebarProps) {
+  const isLight = isClassic || isKhaleej;
   // Create modal state (full Room Manager options)
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [roomName, setRoomName] = useState('');
@@ -300,9 +306,23 @@ export function RoomSidebar({
   }
 
   return (
-    <aside className="flex h-full flex-col border-l border-white/10 bg-slate-900 p-3">
+    <aside
+      className={`flex h-full flex-col border-l p-3 ${
+        isKhaleej
+          ? 'border-slate-200 bg-[#f8fafc] text-slate-900'
+          : isClassic
+            ? 'border-slate-200 bg-white text-slate-900'
+            : 'border-white/10 bg-slate-900'
+      }`}
+    >
       {/* Desktop center-tab switcher */}
-      <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-slate-950/70 p-1 border border-white/5">
+      <div
+        className={`mb-3 grid grid-cols-3 gap-1 rounded-xl p-1 border ${
+          isLight
+            ? 'border-slate-200 bg-slate-100'
+            : 'border-white/5 bg-slate-950/70'
+        }`}
+      >
         <button
           type="button"
           onClick={() => onSelectCenterTab('chat')}
@@ -354,7 +374,11 @@ export function RoomSidebar({
 
       {/* Header + Create button */}
       <div className="mb-2.5 flex items-center justify-between px-1">
-        <h2 className="text-xs font-extrabold uppercase tracking-wide text-slate-300">
+        <h2
+          className={`text-xs font-extrabold uppercase tracking-wide ${
+            isLight ? 'text-slate-700' : 'text-slate-300'
+          }`}
+        >
           غرف الشات ({rooms.length})
         </h2>
         {canCreateTemp && (
@@ -382,13 +406,18 @@ export function RoomSidebar({
           const isActive = room.id === activeRoomId;
           const editable = canEditRoom(room);
           const roomMaxMics = Math.max(0, Math.min(10, Number(room.maxMics ?? 5)));
+          const hasVoice = room.voiceEnabled && roomMaxMics > 0;
           return (
             <div
               key={room.id}
               className={`group flex items-stretch gap-1 rounded-xl border transition ${
                 isActive
-                  ? 'border-amber-400/50 bg-amber-500/15 shadow-md'
-                  : 'border-white/5 bg-slate-950/50 hover:border-white/15 hover:bg-slate-900/90'
+                  ? isLight
+                    ? 'border-amber-400 bg-amber-50 shadow-sm'
+                    : 'border-amber-400/50 bg-amber-500/15 shadow-md'
+                  : isLight
+                    ? 'border-slate-200 bg-white hover:bg-slate-50'
+                    : 'border-white/5 bg-slate-950/50 hover:border-white/15 hover:bg-slate-900/90'
               }`}
             >
               <button
@@ -403,13 +432,32 @@ export function RoomSidebar({
                       className="h-2.5 w-2.5 shrink-0 rounded-full"
                       style={{ backgroundColor: room.color || primaryColor }}
                     />
-                    <span className="truncate text-xs font-bold text-white">
+                    <span
+                      className={`truncate text-xs font-bold ${
+                        isLight ? 'text-slate-900' : 'text-white'
+                      }`}
+                    >
                       {room.name}
                     </span>
                   </div>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-300 shrink-0">
-                    <Users className="h-3 w-3 text-emerald-400" />
-                    {room.onlineCount}
+                  {/* Color-Coded Khaleej-Pro Occupancy Badge: Red+Mic = Voice, Blue = Text */}
+                  <span
+                    data-testid={`room-occupancy-badge-${room.id}`}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-extrabold text-white shrink-0 shadow-xs ${
+                      hasVoice
+                        ? 'bg-rose-600'
+                        : 'bg-sky-600'
+                    }`}
+                  >
+                    {room.isPasswordProtected && <Lock className="h-2.5 w-2.5" />}
+                    {hasVoice ? (
+                      <Mic className="h-2.5 w-2.5" />
+                    ) : (
+                      <Users className="h-2.5 w-2.5" />
+                    )}
+                    <span>
+                      {room.onlineCount}/{room.maxUsers}
+                    </span>
                   </span>
                 </div>
 

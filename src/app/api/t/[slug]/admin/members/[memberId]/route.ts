@@ -281,6 +281,38 @@ export async function PATCH(
       patch.isFeaturedVip = body.isFeaturedVip;
       changedFields.push('isFeaturedVip');
     }
+    if (body.memberNumber !== undefined) {
+      if (!isFullOwnerOrSuper && !hasPermission(actorPermObj, 'CHANGE_NICK')) {
+        throw new AdminValidationError(
+          403,
+          'FORBIDDEN_ROLE',
+          'لا تملك صلاحية تعديل أرقام العضوية المميزة'
+        );
+      }
+      if (body.memberNumber === null || body.memberNumber === '') {
+        patch.memberNumber = await ctx.scope.allocateMemberNumber(target.isGuest);
+        changedFields.push('memberNumber');
+      } else {
+        const num = Number(body.memberNumber);
+        if (!Number.isSafeInteger(num) || num < 1 || num > 999_999) {
+          throw new AdminValidationError(
+            400,
+            'INVALID_MEMBER_NUMBER',
+            'رقم العضوية يجب أن يكون رقماً صحيحاً بين 1 و 999999'
+          );
+        }
+        const taken = await ctx.scope.isMemberNumberTaken(num, target.id);
+        if (taken) {
+          throw new AdminValidationError(
+            409,
+            'MEMBER_NUMBER_TAKEN',
+            `رقم العضوية #${num} محجوز مسبقاً لعضو مسجل آخر`
+          );
+        }
+        patch.memberNumber = num;
+        changedFields.push('memberNumber');
+      }
+    }
     if (body.vipStyleJson !== undefined) {
       patch.vipStyleJson =
         body.vipStyleJson && typeof body.vipStyleJson === 'object'

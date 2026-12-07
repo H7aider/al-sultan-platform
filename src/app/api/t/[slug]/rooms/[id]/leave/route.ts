@@ -6,7 +6,6 @@ import {
   getRouteParams,
   mapMessageToDTO,
   releaseMemberMics,
-  resolveDefaultRoomId,
 } from '@/components/chat/server/chat-helpers';
 
 export async function POST(
@@ -27,8 +26,6 @@ export async function POST(
     }
 
     const member = await scope.getMemberById(authCtx.memberId);
-    const defaultRoomId = await resolveDefaultRoomId(scope);
-    const fallbackRoomId = defaultRoomId !== roomId ? defaultRoomId : null;
 
     let leaveMessageRow = null;
     if (member && !member.isStealth) {
@@ -41,32 +38,20 @@ export async function POST(
 
     await releaseMemberMics(tenant.id, authCtx.memberId, roomId);
     await scope.updateMember(authCtx.memberId, {
-      currentRoomId: fallbackRoomId,
+      currentRoomId: null,
+      isRoomless: true,
     });
 
     const tempRoomDeleted = await deleteTempRoomIfEmpty(scope, roomId);
 
-    let joinMessageRow = null;
-    if (fallbackRoomId && member && !member.isStealth) {
-      joinMessageRow = await emitRoomPresenceMessage(scope, {
-        roomId: fallbackRoomId,
-        member,
-        kind: 'join',
-      });
-    }
-    const roomCursorId = joinMessageRow
-      ? joinMessageRow.id
-      : fallbackRoomId
-        ? await scope.getLatestMessageId(fallbackRoomId)
-        : 0;
-
     return NextResponse.json({
       left: true,
+      isRoomless: true,
       tempRoomDeleted,
-      fallbackRoomId,
+      fallbackRoomId: null,
       leaveMessage: leaveMessageRow ? mapMessageToDTO(leaveMessageRow) : null,
-      joinMessage: joinMessageRow ? mapMessageToDTO(joinMessageRow) : null,
-      roomCursorId,
+      joinMessage: null,
+      roomCursorId: 0,
     });
   } catch (err) {
     return authErrorResponse(err);

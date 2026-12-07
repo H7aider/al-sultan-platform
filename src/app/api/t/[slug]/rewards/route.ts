@@ -191,6 +191,15 @@ export async function POST(
             storeGlowExpiresAt: purchase?.expiresAt?.toISOString() ?? null,
           },
         });
+      } else if (effectType === 'animated_gradient') {
+        await scope.updateMember(member.id, {
+          nickGradient: item.effectValue || 'gold_royal',
+          vipStyleJson: {
+            ...currentVipStyle,
+            storeGradientKey: item.effectValue || 'gold_royal',
+            storeGradientExpiresAt: purchase?.expiresAt?.toISOString() ?? null,
+          },
+        });
       } else if (effectType === 'vip_badge') {
         await scope.updateMember(member.id, {
           isFeaturedVip: true,

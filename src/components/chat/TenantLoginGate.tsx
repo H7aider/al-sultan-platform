@@ -21,6 +21,8 @@ import {
   buildTenantFetchHeaders,
   getOrCreateDeviceFingerprint,
 } from './fingerprint';
+import { CountryFlag } from './CountryFlag';
+import { getNickGradientClass } from '@/lib/name-gradients';
 import type {
   BanNotice,
   BannerDTO,
@@ -41,21 +43,6 @@ interface TenantLoginGateProps {
 
 type AuthTab = 'guest' | 'login' | 'register';
 
-const COUNTRIES = [
-  { code: 'SA', label: 'السعودية' },
-  { code: 'IQ', label: 'العراق' },
-  { code: 'AE', label: 'الإمارات' },
-  { code: 'KW', label: 'الكويت' },
-  { code: 'QA', label: 'قطر' },
-  { code: 'BH', label: 'البحرين' },
-  { code: 'OM', label: 'عُمان' },
-  { code: 'JO', label: 'الأردن' },
-  { code: 'SY', label: 'سوريا' },
-  { code: 'LB', label: 'لبنان' },
-  { code: 'EG', label: 'مصر' },
-  { code: 'MA', label: 'المغرب' },
-];
-
 export function TenantLoginGate({
   tenant,
   initialLobby,
@@ -67,21 +54,19 @@ export function TenantLoginGate({
   );
   const [lobby, setLobby] = useState(initialLobby);
 
-  // Guest form
+  // Guest form (country auto-detected by server from visitor IP)
   const [guestNick, setGuestNick] = useState('');
-  const [guestCountry, setGuestCountry] = useState('SA');
 
   // Member login form
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [isStealth, setIsStealth] = useState(false);
 
-  // Register form
+  // Register form (country auto-detected by server from visitor IP)
   const [regUsername, setRegUsername] = useState('');
   const [regNick, setRegNick] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirm, setRegConfirm] = useState('');
-  const [regCountry, setRegCountry] = useState('SA');
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -130,7 +115,6 @@ export function TenantLoginGate({
           headers: buildTenantFetchHeaders({ 'content-type': 'application/json' }),
           body: JSON.stringify({
             nickname: guestNick.trim(),
-            country: guestCountry,
             deviceFingerprint: getOrCreateDeviceFingerprint(),
           }),
         }
@@ -197,7 +181,6 @@ export function TenantLoginGate({
             username: regUsername.trim(),
             nickname: regNick.trim(),
             password: regPassword,
-            country: regCountry,
             deviceFingerprint: getOrCreateDeviceFingerprint(),
           }),
         }
@@ -431,21 +414,12 @@ export function TenantLoginGate({
                         className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
                       />
                     </div>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-slate-300">
-                        الدولة
-                      </label>
-                      <select
-                        value={guestCountry}
-                        onChange={(e) => setGuestCountry(e.target.value)}
-                        className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white focus:border-amber-500 focus:outline-none"
-                      >
-                        {COUNTRIES.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.label}
-                          </option>
-                        ))}
-                      </select>
+                    <div
+                      data-testid="auto-ip-country-hint"
+                      className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/50 px-3.5 py-2 text-[11px] text-slate-300"
+                    >
+                      <span>🌍</span>
+                      <span>يتم تحديد علم دولتك ورقم دخولك تلقائياً حسب موقعك (IP)</span>
                     </div>
                     <button
                       type="submit"
@@ -605,21 +579,9 @@ export function TenantLoginGate({
                       </div>
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-300">
-                        الدولة
-                      </label>
-                      <select
-                        value={regCountry}
-                        onChange={(e) => setRegCountry(e.target.value)}
-                        className="w-full rounded-xl border border-white/10 bg-slate-950/80 px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
-                      >
-                        {COUNTRIES.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.label}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/50 px-3.5 py-2 text-[11px] text-slate-300">
+                      <span>🌍</span>
+                      <span>علم دولتك يُحدّد تلقائياً عبر IP ويُمنح لك رقم عضوية دائم محفوظ</span>
                     </div>
 
                     <button
@@ -704,39 +666,57 @@ export function TenantLoginGate({
                         </div>
                       )}
                       <div className="min-w-0">
-                        <p
-                          className="truncate text-xs font-bold"
-                          style={{ color: m.nickColor || '#ffffff' }}
-                        >
-                          {m.decoratedNick}
-                        </p>
+                        <div className="flex items-center gap-1 min-w-0">
+                          {m.activeNameGiftSrc && (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={m.activeNameGiftSrc}
+                              alt={m.activeNameGiftName || 'هدية'}
+                              className="h-4 w-4 shrink-0 object-contain"
+                            />
+                          )}
+                          <p
+                            className={`truncate text-xs font-bold ${getNickGradientClass(m.nickGradient)}`}
+                            style={m.nickGradient ? undefined : { color: m.nickColor || '#ffffff' }}
+                          >
+                            {m.decoratedNick}
+                          </p>
+                        </div>
                         <p className="text-[10px] text-slate-400">{m.rankNameAr}</p>
                       </div>
                     </div>
 
-                    {m.platformBadge === 'super_admin' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold text-amber-300 shrink-0">
-                        <Crown className="h-3 w-3" />
-                        إدارة المنصة
-                      </span>
-                    ) : m.platformBadge === 'support' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2 py-0.5 text-[10px] font-bold text-cyan-300 shrink-0">
-                        <Headphones className="h-3 w-3" />
-                        دعم فني
-                      </span>
-                    ) : (
-                      <span
-                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border shrink-0"
-                        style={{
-                          color: m.rankColor,
-                          borderColor: `${m.rankColor}55`,
-                          backgroundColor: `${m.rankColor}15`,
-                        }}
-                      >
-                        <Shield className="h-2.5 w-2.5" />
-                        {m.rankNameAr}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {m.memberNumber && (
+                        <span className="font-mono text-[10px] font-bold text-slate-400">
+                          #{m.memberNumber}
+                        </span>
+                      )}
+                      {m.country && <CountryFlag code={m.country} size={16} />}
+                      {m.platformBadge === 'super_admin' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold text-amber-300 shrink-0">
+                          <Crown className="h-3 w-3" />
+                          إدارة المنصة
+                        </span>
+                      ) : m.platformBadge === 'support' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2 py-0.5 text-[10px] font-bold text-cyan-300 shrink-0">
+                          <Headphones className="h-3 w-3" />
+                          دعم فني
+                        </span>
+                      ) : (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border shrink-0"
+                          style={{
+                            color: m.rankColor,
+                            borderColor: `${m.rankColor}55`,
+                            backgroundColor: `${m.rankColor}15`,
+                          }}
+                        >
+                          <Shield className="h-2.5 w-2.5" />
+                          {m.rankNameAr}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

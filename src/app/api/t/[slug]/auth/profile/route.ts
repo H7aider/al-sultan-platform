@@ -4,8 +4,11 @@ import { matchWordFilters } from '@/lib/arabic';
 import { checkLikeRequirement } from '@/lib/like-gates';
 import { normalizeChatFontId, normalizeChatFontSize } from '@/lib/chat-fonts';
 import { fetchTenantMedia } from '@/lib/media';
+import { normalizeNickGradient } from '@/lib/name-gradients';
+import { hasPermission } from '@/lib/permissions';
 import {
   getRouteParams,
+  serializeNameGiftRow,
   serializeSelfContext,
 } from '@/components/chat/server/chat-helpers';
 
@@ -34,6 +37,8 @@ export async function PATCH(
       nickColor?: string;
       msgColor?: string;
       msgBg?: string | null;
+      rowBgColor?: string | null;
+      nickGradient?: string | null;
       fontFamily?: string;
       fontSize?: number;
       statusBio?: string | null;
@@ -42,6 +47,7 @@ export async function PATCH(
       coverMediaId?: string | null;
       pmDisabled?: boolean;
       alertsDisabled?: boolean;
+      isAway?: boolean;
     };
 
     const patch: Record<string, unknown> = {};
@@ -174,6 +180,46 @@ export async function PATCH(
       patch.msgBg = body.msgBg.trim();
     }
 
+    if (body.rowBgColor === null || body.rowBgColor === '') {
+      patch.rowBgColor = null;
+    } else if (typeof body.rowBgColor === 'string' && HEX_COLOR_RE.test(body.rowBgColor.trim())) {
+      patch.rowBgColor = body.rowBgColor.trim();
+    }
+
+    const hasGradientPurchase = await scope.hasActivePurchaseEffect(
+      authCtx.memberId,
+      'animated_gradient'
+    );
+    const canUseAnimatedGradient =
+      authCtx.platformRole === 'super_admin' ||
+      authCtx.rankWeight >= 100 ||
+      hasPermission(authCtx, 'ANIMATED_GRADIENT_NAME') ||
+      hasGradientPurchase;
+
+    if (body.nickGradient !== undefined) {
+      if (body.nickGradient === null || body.nickGradient === '') {
+        patch.nickGradient = null;
+      } else {
+        if (!canUseAnimatedGradient) {
+          return NextResponse.json(
+            {
+              error: 'الاسم المتدرّج المتحرك متاح لأصحاب الصلاحية أو عبر الشراء من متجر النقاط ✨',
+              code: 'ANIMATED_GRADIENT_FORBIDDEN',
+            },
+            { status: 403 }
+          );
+        }
+        const normalizedGrad = normalizeNickGradient(body.nickGradient);
+        if (!normalizedGrad) {
+          return NextResponse.json(
+            { error: 'نمط التدرج المتحرك غير صالح', code: 'INVALID_GRADIENT' },
+            { status: 400 }
+          );
+        }
+        patch.nickGradient = normalizedGrad;
+      }
+    }
+
     if (body.statusBio !== undefined) {
       if (body.statusBio === null || body.statusBio.trim() === '') {
         patch.statusBio = null;
@@ -230,18 +276,34 @@ export async function PATCH(
     if (typeof body.alertsDisabled === 'boolean') {
       patch.alertsDisabled = body.alertsDisabled;
     }
+    if (typeof body.isAway === 'boolean') {
+      patch.isAway = body.isAway;
+      patch.awaySinceAt = body.isAway ? new Date() : null;
+      if (!body.isAway) {
+        patch.lastActivityAt = new Date();
+      }
+    }
 
     const updated =
       Object.keys(patch).length > 0
         ? await scope.updateMember(authCtx.memberId, patch)
         : member;
 
-    const ranksList = await scope.listRanks();
+    const finalMember = updated ?? member;
+    const [ranksList, activeGiftRow] = await Promise.all([
+      scope.listRanks(),
+      finalMember.activeNameGiftId
+        ? scope.getNameGiftById(finalMember.activeNameGiftId)
+        : Promise.resolve(null),
+    ]);
     const ranksMap = new Map(ranksList.map((r) => [r.id, r]));
 
     return NextResponse.json({
       ok: true,
-      self: serializeSelfContext(authCtx, updated ?? member, ranksMap),
+      self: serializeSelfContext(authCtx, finalMember, ranksMap, {
+        canUseAnimatedGradient,
+        nameGift: activeGiftRow ? serializeNameGiftRow(activeGiftRow, authCtx.tenant.slug) : null,
+      }),
     });
   } catch (err) {
     return authErrorResponse(err);

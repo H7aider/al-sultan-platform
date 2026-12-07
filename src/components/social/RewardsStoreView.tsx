@@ -11,6 +11,7 @@ import {
   Star,
 } from 'lucide-react';
 import { buildTenantFetchHeaders } from '@/components/chat/fingerprint';
+import { getNickGradientClass } from '@/lib/name-gradients';
 import type { PointsEconomyConfig } from '@/lib/points-economy';
 import type {
   MemberPurchaseDTO,
@@ -296,6 +297,16 @@ export function RewardsStoreView({
                       <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
                         {item.descriptionAr}
                       </p>
+                      {item.effectType === 'animated_gradient' && (
+                        <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-slate-900/90 px-2.5 py-1">
+                          <span className="text-[10px] text-slate-400">معاينة:</span>
+                          <span
+                            className={`text-xs font-black ${getNickGradientClass(item.effectValue)}`}
+                          >
+                            السلطان ✨
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
 

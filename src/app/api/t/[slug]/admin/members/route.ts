@@ -35,11 +35,16 @@ export async function GET(
 
     if (search) {
       const q = `%${search}%`;
-      const cond = or(
+      const strippedNum = Number(search.replace(/^#/, ''));
+      const conds = [
         like(tenantMembers.username, q),
         like(tenantMembers.nickname, q),
-        like(tenantMembers.decoratedNick, q)
-      );
+        like(tenantMembers.decoratedNick, q),
+      ];
+      if (Number.isSafeInteger(strippedNum) && strippedNum > 0) {
+        conds.push(eq(tenantMembers.memberNumber, strippedNum));
+      }
+      const cond = or(...conds);
       if (cond) conditions.push(cond);
     }
 

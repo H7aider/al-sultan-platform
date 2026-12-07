@@ -112,12 +112,14 @@ export async function POST(
           roomId: prevRoomId,
           member,
           kind: 'move',
+          targetRoomId: room.id,
           targetRoomName: room.name,
         });
       }
     }
 
     await scope.touchPresence(authCtx.memberId, authCtx.sessionId, roomId);
+    await scope.touchActivity(authCtx.memberId);
     await scope.updateRoom(roomId, { lastActivityAt: new Date() });
 
     let prevTempDeleted = false;
