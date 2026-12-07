@@ -626,7 +626,7 @@ export function WallPanel({
 
                     {/* Left Side Action Column (Exact Banoota Red Like + Dark Comment pills) */}
                     <div className="flex shrink-0 flex-col items-end gap-1">
-                      <span className="text-[10px] text-slate-400">
+                      <span suppressHydrationWarning className="text-[10px] text-slate-400">
                         {formatRelMin(post.createdAt)}
                       </span>
 

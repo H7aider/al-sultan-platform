@@ -115,6 +115,14 @@ function parsePresenceContent(content: string): {
   return { isPresence: false, isRoyal: false, prefix: content, roomBadge: null };
 }
 
+function safeAvatarInitial(name?: string | null): string {
+  const raw = (name ?? '').trim();
+  if (!raw) return 'م';
+  const stripped = raw.replace(/^[\p{Extended_Pictographic}\p{Emoji_Component}\s]+/u, '').trim();
+  const chars = Array.from(stripped || raw);
+  return chars[0] || 'م';
+}
+
 function hexToRowTint(hex: string | null | undefined, alpha = 0.06): string | undefined {
   if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return undefined;
   const r = parseInt(hex.slice(1, 3), 16);
@@ -452,7 +460,7 @@ export function ChatFeed({
                                 : msg.senderColorSnapshot || '#38bdf8',
                             }}
                           >
-                            {msg.senderNickSnapshot.slice(0, 1)}
+                            {safeAvatarInitial(msg.senderNickSnapshot)}
                           </div>
                         )}
                       </button>
@@ -492,6 +500,7 @@ export function ChatFeed({
                             )}
                           </button>
                           <span
+                            suppressHydrationWarning
                             className={`mr-auto text-[10px] ${
                               isLight ? 'font-semibold text-slate-400' : 'text-slate-500'
                             }`}
@@ -615,7 +624,11 @@ export function ChatFeed({
                             إعلان
                           </span>
                         </div>
-                        <span className="text-[10px] opacity-65 shrink-0" style={{ color: annTextColor }}>
+                        <span
+                          suppressHydrationWarning
+                          className="text-[10px] opacity-65 shrink-0"
+                          style={{ color: annTextColor }}
+                        >
                           {formatRelMin(msg.createdAt)}
                         </span>
                       </div>
@@ -751,7 +764,7 @@ export function ChatFeed({
                             : msg.senderColorSnapshot || '#38bdf8',
                         }}
                       >
-                        {msg.senderNickSnapshot.slice(0, 1)}
+                        {safeAvatarInitial(msg.senderNickSnapshot)}
                       </div>
                     )}
                   </button>
@@ -806,7 +819,7 @@ export function ChatFeed({
                       {msg.platformBadge === 'super_admin' ? (
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                            isClassic
+                            isLight
                               ? 'border-amber-400 bg-amber-100 text-amber-900'
                               : 'border-amber-400/50 bg-amber-500/20 text-amber-300'
                           }`}
@@ -817,7 +830,7 @@ export function ChatFeed({
                       ) : msg.platformBadge === 'support' ? (
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                            isClassic
+                            isLight
                               ? 'border-cyan-400 bg-cyan-100 text-cyan-900'
                               : 'border-cyan-400/50 bg-cyan-500/20 text-cyan-300'
                           }`}
@@ -828,7 +841,7 @@ export function ChatFeed({
                       ) : msg.senderRankSnapshot ? (
                         <span
                           className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                            isClassic
+                            isLight
                               ? 'border-slate-200 bg-slate-100 text-slate-700'
                               : 'border-white/10 bg-white/5 text-slate-300'
                           }`}
@@ -838,11 +851,12 @@ export function ChatFeed({
                       ) : null}
 
                       <span
+                        suppressHydrationWarning
                         className={`mr-auto text-[10px] ${
-                          isClassic ? 'font-semibold text-slate-400' : 'text-slate-500'
+                          isLight ? 'font-semibold text-slate-400' : 'text-slate-500'
                         }`}
                       >
-                        {isClassic
+                        {isLight
                           ? formatRelMin(msg.createdAt)
                           : new Date(msg.createdAt).toLocaleTimeString('ar-SA', {
                               hour: '2-digit',
@@ -854,14 +868,14 @@ export function ChatFeed({
                     {replyTarget && (
                       <div
                         className={`mt-1 rounded-lg border-r-2 px-2.5 py-1 text-[11px] ${
-                          isClassic
+                          isLight
                             ? 'border-slate-900 bg-slate-100 text-slate-700'
                             : 'border-amber-400 bg-slate-950/60 text-slate-300'
                         }`}
                       >
                         <span
                           className={`font-bold ${
-                            isClassic ? 'text-slate-900' : 'text-amber-300'
+                            isLight ? 'text-slate-900' : 'text-amber-300'
                           }`}
                         >
                           رداً على {replyTarget.senderNickSnapshot}:{' '}
@@ -873,10 +887,10 @@ export function ChatFeed({
                     {msg.content && (
                       <p
                         className={`mt-0.5 whitespace-pre-wrap break-words leading-snug ${
-                          isClassic ? 'font-bold' : ''
+                          isLight ? 'font-bold' : ''
                         }`}
                         style={{
-                          color: isClassic
+                          color: isLight
                             ? readableOnLight(sender?.msgColor, '#111827')
                             : sender?.msgColor || '#e2e8f0',
                           fontSize: `${viewerFontSize}px`,
@@ -938,10 +952,10 @@ export function ChatFeed({
                             onClick={() => onReactMessage(msg.id, emoji)}
                             className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition ${
                               users.includes(viewer.memberId)
-                                ? isClassic
+                                ? isLight
                                   ? 'border-rose-400 bg-rose-50 text-rose-700 font-bold'
                                   : 'border-amber-400/50 bg-amber-500/20 text-amber-200'
-                                : isClassic
+                                : isLight
                                   ? 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
                                   : 'border-white/10 bg-slate-950/50 text-slate-300 hover:bg-slate-800'
                             }`}
@@ -958,7 +972,7 @@ export function ChatFeed({
                             type="button"
                             onClick={() => onReactMessage(msg.id, em)}
                             className={`rounded-md px-1 py-0.5 text-xs ${
-                              isClassic ? 'hover:bg-slate-200' : 'hover:bg-white/10'
+                              isLight ? 'hover:bg-slate-200' : 'hover:bg-white/10'
                             }`}
                             title={`تفاعل ${em}`}
                           >
@@ -969,7 +983,7 @@ export function ChatFeed({
                           type="button"
                           onClick={() => onReplyMessage(msg)}
                           className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] ${
-                            isClassic
+                            isLight
                               ? 'text-slate-500 hover:bg-slate-200 hover:text-slate-900'
                               : 'text-slate-400 hover:bg-white/10 hover:text-white'
                           }`}
@@ -982,7 +996,7 @@ export function ChatFeed({
                             type="button"
                             onClick={() => onDeleteMessage(msg.id)}
                             className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] ${
-                              isClassic
+                              isLight
                                 ? 'text-rose-600 hover:bg-rose-100'
                                 : 'text-rose-400 hover:bg-rose-500/20'
                             }`}

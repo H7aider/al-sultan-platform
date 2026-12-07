@@ -386,7 +386,11 @@ export function RoomSidebar({
             type="button"
             data-testid="create-room-btn"
             onClick={() => setShowCreateModal(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/25 transition"
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+              isLight
+                ? 'border-amber-500/50 bg-amber-100 text-amber-900 hover:bg-amber-200'
+                : 'border-amber-500/30 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+            }`}
           >
             <Plus className="h-3.5 w-3.5" />
             <span>غرفة جديدة</span>
