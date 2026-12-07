@@ -737,7 +737,10 @@ export function MemberContextMenu({
             <button
               type="button"
               data-testid="profile-tab-moments"
-              onClick={() => setProfileTab('moments')}
+              onClick={() => {
+                setProfileTab('moments');
+                void loadMomentsAndGallery();
+              }}
               className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition ${
                 profileTab === 'moments'
                   ? 'bg-amber-500 text-slate-950 shadow'
@@ -761,7 +764,10 @@ export function MemberContextMenu({
             <button
               type="button"
               data-testid="profile-tab-gallery"
-              onClick={() => setProfileTab('gallery')}
+              onClick={() => {
+                setProfileTab('gallery');
+                void loadMomentsAndGallery();
+              }}
               className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition ${
                 profileTab === 'gallery'
                   ? 'bg-amber-500 text-slate-950 shadow'
