@@ -516,6 +516,21 @@ export function ChatWorkspace({
     setMobileTab('chat');
   }, []);
 
+  // Root rem UI Zoom scaling (85% - 120%): scales all Tailwind rem UI elements
+  // proportionally across Chrome/Safari/Firefox while keeping h-[100dvh], fixed drawers,
+  // and mobile visualViewport 100% flush with ZERO blank bottom space!
+  useEffect(() => {
+    const html = document.documentElement;
+    if (uiZoom === 100) {
+      html.style.fontSize = '';
+    } else {
+      html.style.fontSize = `${((16 * uiZoom) / 100).toFixed(2)}px`;
+    }
+    return () => {
+      html.style.fontSize = '';
+    };
+  }, [uiZoom]);
+
   // Mobile virtual-keyboard viewport lock:
   // Keeps the fixed chat shell + bottom tab bar + drawers flush with visualViewport
   // so there is NEVER a blank gap underneath or hidden send buttons when typing.
@@ -1698,10 +1713,9 @@ export function ChatWorkspace({
     <div
       ref={workspaceRootRef}
       data-theme-preset={effectiveThemePreset}
+      data-ui-zoom={uiZoom}
       style={{
         fontFamily: resolveChatFontCss(chatFontFamily),
-        zoom: uiZoom !== 100 ? `${uiZoom}%` : undefined,
-        height: uiZoom !== 100 ? `calc(100dvh / ${uiZoom / 100})` : undefined,
       }}
       className={`fixed inset-x-0 top-0 flex h-[100dvh] flex-col overflow-hidden ${
         isKhaleej
