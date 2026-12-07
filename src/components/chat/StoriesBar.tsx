@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Eye, ImagePlus, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { hasPermission } from '@/lib/permissions';
+import { getAvatarInitial } from '@/lib/avatar-initial';
 import { buildTenantFetchHeaders } from './fingerprint';
 import { uploadTenantMediaClient } from './media-client';
 import type { SerializableViewer, StoryDTO } from './types';
@@ -218,7 +219,7 @@ export function StoriesBar({ slug, viewer, isClassic = false }: StoriesBarProps)
                 }`}
                 style={{ backgroundColor: st.memberRankColor }}
               >
-                {st.memberNick.slice(0, 1)}
+                {getAvatarInitial(st.memberNick)}
               </div>
             )}
             <span className="max-w-[90px] truncate text-[11px] font-bold">
@@ -249,7 +250,7 @@ export function StoriesBar({ slug, viewer, isClassic = false }: StoriesBarProps)
                   />
                 ) : (
                   <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-sm font-extrabold">
-                    {viewing.memberNick.slice(0, 1)}
+                    {getAvatarInitial(viewing.memberNick)}
                   </div>
                 )}
                 <div className="min-w-0">

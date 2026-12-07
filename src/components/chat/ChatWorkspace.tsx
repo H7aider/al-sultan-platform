@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { getAvatarInitial } from '@/lib/avatar-initial';
 import {
   Bell,
   BookOpen,
@@ -1314,7 +1315,7 @@ export function ChatWorkspace({
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold text-white"
               style={{ backgroundColor: tenant.settings.primaryColor }}
             >
-              {tenant.settings.chatTitle.slice(0, 1)}
+              {getAvatarInitial(tenant.settings.chatTitle, 'س')}
             </div>
           )}
 
@@ -2206,7 +2207,7 @@ export function ChatWorkspace({
                         isLikeAlert ? 'bg-rose-500' : 'bg-[#111318]'
                       }`}
                     >
-                      {senderName.slice(0, 1)}
+                      {getAvatarInitial(senderName)}
                     </div>
                   )}
                   <div className="min-w-0 flex-1">

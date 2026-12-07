@@ -22,6 +22,7 @@ import {
   getOrCreateDeviceFingerprint,
 } from './fingerprint';
 import { CountryFlag } from './CountryFlag';
+import { getAvatarInitial } from '@/lib/avatar-initial';
 import { getNickGradientClass } from '@/lib/name-gradients';
 import type {
   BanNotice,
@@ -297,7 +298,7 @@ export function TenantLoginGate({
                   className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-white text-2xl font-extrabold shadow-lg"
                   style={{ backgroundColor: tenant.settings.primaryColor }}
                 >
-                  {tenant.settings.chatTitle.slice(0, 1)}
+                  {getAvatarInitial(tenant.settings.chatTitle, 'س')}
                 </div>
               )}
               <div>
@@ -662,7 +663,7 @@ export function TenantLoginGate({
                           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
                           style={{ backgroundColor: m.nickColor || '#38bdf8' }}
                         >
-                          {m.nickname.slice(0, 1)}
+                          {getAvatarInitial(m.nickname)}
                         </div>
                       )}
                       <div className="min-w-0">

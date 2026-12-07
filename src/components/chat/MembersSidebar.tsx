@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { matchesCountryQuery } from '@/lib/countries';
+import { getAvatarInitial } from '@/lib/avatar-initial';
 import { getNickGradientClass } from '@/lib/name-gradients';
 import { CountryFlag } from './CountryFlag';
 import type {
@@ -245,7 +246,7 @@ export function MembersSidebar({
               }`}
               style={{ backgroundColor: m.nickColor || '#38bdf8' }}
             >
-              {m.nickname.slice(0, 1)}
+              {getAvatarInitial(m.nickname)}
             </div>
           )}
 

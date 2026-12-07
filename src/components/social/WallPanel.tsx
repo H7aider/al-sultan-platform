@@ -20,6 +20,7 @@ import { buildTenantFetchHeaders } from '@/components/chat/fingerprint';
 import { CountryFlag } from '@/components/chat/CountryFlag';
 import { uploadTenantMediaClient } from '@/components/chat/media-client';
 import { SmileyPickerPanel, SmileyText } from '@/components/chat/SmileyText';
+import { getAvatarInitial } from '@/lib/avatar-initial';
 import { getNickGradientClass } from '@/lib/name-gradients';
 import type { SerializableViewer, SmileyDTO } from '@/components/chat/types';
 import type { PodiumPeriod, WallPodiumLeaderDTO, WallPostDTO } from './types';
@@ -529,7 +530,7 @@ export function WallPanel({
                         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-sm font-extrabold text-white"
                         style={{ backgroundColor: post.author.nickColor }}
                       >
-                        {post.author.nickname.slice(0, 1)}
+                        {getAvatarInitial(post.author.nickname)}
                       </div>
                     )}
 

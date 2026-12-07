@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { getAvatarInitial } from '@/lib/avatar-initial';
 import {
   AtSign,
   Ban,
@@ -463,7 +464,7 @@ export function MemberContextMenu({
                 className="flex h-28 w-28 items-center justify-center rounded-2xl text-4xl font-black text-white shadow-2xl border-2 border-white/25"
                 style={{ backgroundColor: target.nickColor || '#38bdf8' }}
               >
-                {target.nickname.slice(0, 1)}
+                {getAvatarInitial(target.nickname)}
               </div>
             )}
           </div>

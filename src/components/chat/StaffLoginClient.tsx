@@ -15,6 +15,7 @@ import {
   buildTenantFetchHeaders,
   getOrCreateDeviceFingerprint,
 } from './fingerprint';
+import { getAvatarInitial } from '@/lib/avatar-initial';
 import type { TenantPublicInfo } from './types';
 
 export interface StaffRosterItem {
@@ -249,7 +250,7 @@ export function StaffLoginClient({ tenant, roster }: StaffLoginClientProps) {
                           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
                           style={{ backgroundColor: staff.rankColor }}
                         >
-                          {staff.nickname.slice(0, 1)}
+                          {getAvatarInitial(staff.nickname)}
                         </div>
                       )}
                       <span className="truncate text-xs font-bold text-white">

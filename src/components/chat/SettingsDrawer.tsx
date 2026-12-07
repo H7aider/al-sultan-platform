@@ -2,6 +2,7 @@
 
 import React, { useRef, useState } from 'react';
 import Link from 'next/link';
+import { getAvatarInitial } from '@/lib/avatar-initial';
 import {
   Camera,
   Eye,
@@ -522,7 +523,7 @@ export function SettingsDrawer({
                   className="flex h-12 w-12 items-center justify-center rounded-xl text-lg font-bold text-white"
                   style={{ backgroundColor: viewer.nickColor }}
                 >
-                  {viewer.nickname.slice(0, 1)}
+                  {getAvatarInitial(viewer.nickname)}
                 </div>
               )}
               <div>

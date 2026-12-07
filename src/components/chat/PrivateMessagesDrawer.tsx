@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getAvatarInitial } from '@/lib/avatar-initial';
 import {
   ImagePlus,
   Maximize2,
@@ -195,7 +196,7 @@ export function PrivateMessagesDrawer({
                       className="flex h-12 w-12 items-center justify-center rounded-lg text-sm font-extrabold text-white"
                       style={{ backgroundColor: conv.nickColor }}
                     >
-                      {conv.nickname.slice(0, 1)}
+                      {getAvatarInitial(conv.nickname)}
                     </div>
                   )}
                   {conv.unreadCount > 0 && (
@@ -436,7 +437,7 @@ export function PrivateChatDockedWindow({
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white"
               style={{ backgroundColor: fallbackMeta.nickColor }}
             >
-              {fallbackMeta.nickname.slice(0, 1)}
+              {getAvatarInitial(fallbackMeta.nickname)}
             </span>
           )}
           <div className="min-w-0">
@@ -533,7 +534,7 @@ export function PrivateChatDockedWindow({
                     className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white"
                     style={{ backgroundColor: senderColor || '#38bdf8' }}
                   >
-                    {senderName.slice(0, 1)}
+                    {getAvatarInitial(senderName)}
                   </div>
                 )}
 
